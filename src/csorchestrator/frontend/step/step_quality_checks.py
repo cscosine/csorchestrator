@@ -1,4 +1,4 @@
-"""The step of the quality checks of a csCMake build (csCMake 1.3.0 and later): ``tidy``, ``coverage``, ``sanitize``,
+"""The steps of the quality checks of a csCMake build (csCMake 1.3.0 and later): ``tidy``, ``coverage``, ``sanitize``,
 in the variants of ``variants`` only (the other variants of the matrix skip it).
 
 The logic is in ``csorchestrator.portable.quality_checks``: the same code runs locally and in the generated GitHub
@@ -64,13 +64,13 @@ class StepQualityChecks(StepBase):
     """The quality checks of the build of ``source_dir`` (repository ``repo``), configured and built before (the
     build of its variant, StepCMakeWorkflow), in the variants of ``variants`` only: each check of its
     ``cscmake-checks.json`` (csCMake 1.3.0 and later), the workflow preset ``workflow-<variant>-<check>``. clang-tidy:
-    the one on PATH, else the version of the project (pyproject.toml) installed in a venv in ``tools_dir``. The coverage
-    report goes in ``reports_dir/<repo>-coverage`` (in GitHub, an artifact), the summaries in the job summary."""
+    the version of the project (pyproject.toml), from the project's ``.venv`` (StepProjectVenv before), given to
+    csCMake (``CSCMAKE_CLANG_TIDY``). The coverage report
+    goes in ``reports_dir/<repo>-coverage`` (in GitHub, an artifact), the summaries in the job summary."""
 
     repo: str
     source_dir: Path
     variants: list[ContextOsArchitectureCompilerGenerator]
-    tools_dir: Path
     reports_dir: Path
     _variant_ids: list[str] = field(init=False, default_factory=list)
 
@@ -82,6 +82,45 @@ class StepQualityChecks(StepBase):
     @property
     def variant_ids(self) -> list[str]:
         return list(self._variant_ids)
+
+
+@dataclass
+class StepProjectVenvCapabilityGithubWorkflow(StepCapabilityGithubWorkflow):
+    step: "StepProjectVenv"
+
+    def to_githubwf(
+        self, wf_job: JobOrchestratorMatrixExecutionContext, reporter_sink: ReporterSinkBase
+    ) -> OptionalListGithubStepsWithReport:
+        steps: list[GithubStepInterface] = [
+            StepRunCommand(
+                name=self.step.name,
+                shell_type="bash",
+                run=["./setup.sh"],
+                if_str=quality_variants_if_str(self.step.variants),
+            )
+        ]
+        return OptionalListGithubStepsWithReport.create_result_and_report(steps, Report())
+
+
+@dataclass
+class StepProjectVenvCapabilityLocalExecution(StepCapabilityLocalExecution):
+    step: "StepProjectVenv"
+
+    def execute_locally(self, context: ContextLocalExecution, reporter_sink: ReporterSinkBase) -> Report:
+        return Report().append_info(f"{self.step.name}: the .venv of the project, made by its setup (./setup.sh)")
+
+
+@dataclass(kw_only=True)
+class StepProjectVenv(StepBase):
+    """The ``.venv`` of the project, as a developer has it: its setup script (``./setup.sh``: the project with its dev
+    dependencies, csorchestrator), in the variants of ``variants`` only. In GitHub, before the quality checks (the jobs
+    run without it); locally, the developer's own."""
+
+    variants: list[ContextOsArchitectureCompilerGenerator]
+
+    def __post_init__(self) -> None:
+        self.add_capability(StepProjectVenvCapabilityGithubWorkflow(self), StepCapabilityGithubWorkflow)
+        self.add_capability(StepProjectVenvCapabilityLocalExecution(self), StepCapabilityLocalExecution)
 
 
 def execute_step_quality_checks(step: StepQualityChecks, context: ContextLocalExecution) -> Report:
@@ -98,7 +137,6 @@ def execute_step_quality_checks(step: StepQualityChecks, context: ContextLocalEx
         name=step.repo,
         variant=variant,
         project_dir=base,
-        tools_dir=base / step.tools_dir,
         reports_dir=base / step.reports_dir,
         summary_file=None,
         log=report.append_info,
@@ -147,7 +185,6 @@ def step_quality_checks_to_githubwf(
             "source_dir": fix_path_repr(repr(step.source_dir)),
             "name": repr(step.repo),
             "variant": repr(variant),
-            "tools_dir": fix_path_repr(repr(step.tools_dir)),
             "reports_dir": fix_path_repr(repr(step.reports_dir)),
         },
     )

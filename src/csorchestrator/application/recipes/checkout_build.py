@@ -35,7 +35,7 @@ from csorchestrator.frontend.step.step_get_repository import (
 from csorchestrator.frontend.step.step_get_versions_from_cmake_config_package_version import (
     StepGetVersionsFromCMakeConfigPackageVersion,
 )
-from csorchestrator.frontend.step.step_quality_checks import StepQualityChecks
+from csorchestrator.frontend.step.step_quality_checks import StepProjectVenv, StepQualityChecks
 from csorchestrator.frontend.step.step_upload_artifacts import (
     StepUploadArtifacts,
 )
@@ -159,8 +159,9 @@ def check_repos_quality(
     """The quality checks (``tidy``, ``coverage``, ``sanitize``: ``cscmake-checks.json`` of csCMake 1.3.0 and later) of
     each repository of ``repos``, built before (``build_repos``), in ``variants`` only (default:
     ``get_default_quality_context_list()``, Ubuntu 24.04 x64 Clang; every variant with the checks:
-    ``get_quality_context_list()``). Each variant must be in the matrix of the orchestrator. A failed check fails the
-    job, so the release."""
+    ``get_quality_context_list()``). Each variant must be in the matrix of the orchestrator. The last steps of its job:
+    the project's ``.venv`` (``./setup.sh``: clang-tidy of the dev dependencies), then the checks. A failed check fails
+    the job, so the release."""
     if variants is None:
         variants = get_default_quality_context_list()
     for variant in variants:
@@ -171,6 +172,8 @@ def check_repos_quality(
         reports_dir = base_target_dir / "quality-reports"
 
     p = orchestrator.create_phase(quality_phase_name)
+    # the jobs run without the .venv of the project: made here, for the checks (clang-tidy of the dev dependencies)
+    p.add_step(StepProjectVenv(name="project .venv", description="./setup.sh", variants=variants))
     for repo in repos:
         p.add_step(
             StepQualityChecks(
@@ -179,7 +182,6 @@ def check_repos_quality(
                 repo=repo,
                 source_dir=base_target_dir / repo,
                 variants=variants,
-                tools_dir=base_target_dir / "tools",
                 reports_dir=reports_dir,
             )
         )

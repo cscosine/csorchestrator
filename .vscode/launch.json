@@ -1822,12 +1822,32 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_clang_tidy_version_of",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_clang_tidy_version_of"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_clang_tidy_version_of_the_project",
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
       "args": [
         "tests/csorchestrator/step/test_step_quality_checks.py::test_clang_tidy_version_of_the_project"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_github_step_of_the_project_venv",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_github_step_of_the_project_venv"
       ],
       "justMyCode": false
     },
@@ -1858,6 +1878,16 @@
       "module": "pytest",
       "args": [
         "tests/csorchestrator/step/test_step_quality_checks.py::test_run_quality_checks"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_clang_tidy_of_the_project_venv",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_the_clang_tidy_of_the_project_venv"
       ],
       "justMyCode": false
     },

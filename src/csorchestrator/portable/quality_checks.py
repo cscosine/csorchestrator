@@ -8,11 +8,11 @@ A csCMake build writes ``cscmake-checks.json`` in its top build folder at config
 Each check is the csCMake workflow preset ``workflow-<variant>-<check>`` (the quality presets of csCMake, Linux Clang
 variants). A check the build does not list is reported as not enabled; a build without the file (no csCMake, or an
 older one) has no checks. The summaries (``<build>/tidy/summary.md``, ``<build>/coverage/summary.md``) go in the
-summary file (in GitHub, the job summary); the HTML report of the coverage is copied to ``reports_dir``.
+summary file (in GitHub, the job summary); the HTML report of the coverage is copied to ``reports_dir``. clang-tidy:
+the version the project pins (its pyproject.toml), from its ``.venv``, given to csCMake (``CSCMAKE_CLANG_TIDY``).
 """
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -62,35 +62,37 @@ def _scripts_dir(venv: Path) -> Path:
     return venv / ("Scripts" if sys.platform == "win32" else "bin")
 
 
-def ensure_clang_tidy(project_dir: Path, tools_dir: Path, log: Log) -> tuple[dict[str, str], str | None]:
-    """The environment of the checks: clang-tidy on PATH (csCMake takes it from PATH when the top source folder of the
-    build has no ``.venv``). One already on PATH is kept; else the version of the project is installed in a venv in
-    ``tools_dir``. Returns the environment and an error."""
-    environment = dict(os.environ)
-    if shutil.which("clang-tidy") is not None:
-        return environment, None
+def clang_tidy_version_of(executable: str) -> str | None:
+    """The version of a clang-tidy (``LLVM version X.Y.Z`` of ``--version``), None when it does not run."""
+    try:
+        result = subprocess.run([executable, "--version"], capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    match = re.search(r"LLVM version ([0-9.]+)", result.stdout)
+    return match.group(1) if match else None
+
+
+def find_clang_tidy(project_dir: Path) -> tuple[Path | None, str | None]:
+    """The clang-tidy of the checks, the version the project pins (``clang_tidy_version``): the one of the project's
+    ``.venv`` (its setup script installs the dev dependencies), else the one on PATH, when it is that version. Returns
+    its path and an error."""
     version = clang_tidy_version(project_dir)
-    venv = tools_dir / f"clang-tidy-{version}"
-    scripts = _scripts_dir(venv)
-    if shutil.which("clang-tidy", path=str(scripts)) is None:
-        log(f"installing clang-tidy {version} in {venv}")
-        for command in (
-            [sys.executable, "-m", "venv", str(venv)],
-            [str(scripts / "python"), "-m", "pip", "install", "--quiet", f"clang-tidy=={version}"],
-        ):
-            result = subprocess.run(command, check=False)
-            if result.returncode != 0:
-                return environment, f"installing clang-tidy {version} failed: {' '.join(command)}"
-    environment["PATH"] = str(scripts) + os.pathsep + environment.get("PATH", "")
-    return environment, None
+    venv_scripts = _scripts_dir(project_dir / ".venv")
+    for candidate in (shutil.which("clang-tidy", path=str(venv_scripts)), shutil.which("clang-tidy")):
+        if candidate is not None and clang_tidy_version_of(candidate) == version:
+            return Path(candidate), None
+    return None, (
+        f"no clang-tidy {version} in {project_dir / '.venv'} nor on PATH: run the setup of the project (setup.sh), its "
+        "dev dependencies pin clang-tidy"
+    )
 
 
-def _configure(source_dir: Path, variant: str, environment: dict[str, str], log: Log) -> tuple[Path | None, str | None]:
-    """Configure the build of the variant again (already configured by its build: fast), return its folder."""
+def _configure(source_dir: Path, variant: str, clang_tidy: Path, log: Log) -> tuple[Path | None, str | None]:
+    """Configure the build of the variant again (already configured by its build: fast), with the clang-tidy of the
+    checks (``CSCMAKE_CLANG_TIDY``, kept in the cache for the workflow presets); return its folder."""
     result = subprocess.run(
-        ["cmake", "--preset", variant],
+        ["cmake", "--preset", variant, f"-DCSCMAKE_CLANG_TIDY={clang_tidy.as_posix()}"],
         cwd=source_dir,
-        env=environment,
         capture_output=True,
         text=True,
         check=False,
@@ -105,13 +107,13 @@ def _configure(source_dir: Path, variant: str, environment: dict[str, str], log:
 
 
 def _summary_of(build_dir: Path, check: str, passed: bool) -> str:
+    """The section of a check: a line with its result, then its own summary (Markdown) when it writes one."""
+    mark = "✅" if passed else "❌"
+    text = f"{mark} **{check}**: {'passed' if passed else 'failed'}"
     summary_file = build_dir / check / "summary.md"
     if summary_file.is_file():
-        text = summary_file.read_text(encoding="utf-8").strip()
-    else:
-        text = "passed" if passed else "failed"
-    mark = "✅" if passed else "❌"
-    return f"{mark} {check}: {text}"
+        text += "\n\n" + summary_file.read_text(encoding="utf-8").strip() + "\n"
+    return text
 
 
 def run_quality_checks(
@@ -119,7 +121,6 @@ def run_quality_checks(
     name: str,
     variant: str,
     project_dir: Path,
-    tools_dir: Path,
     reports_dir: Path,
     summary_file: Path | None,
     log: Log = print,
@@ -127,10 +128,10 @@ def run_quality_checks(
     """Run the checks of the build of ``source_dir`` (repository ``name``) in ``variant``: every check of its
     ``cscmake-checks.json``, each even when another failed. Append a section to ``summary_file`` (Markdown) and copy the
     coverage report to ``reports_dir/<name>-coverage``. Returns the errors (a failed check is one)."""
-    environment, error = ensure_clang_tidy(project_dir, tools_dir, log)
-    if error is not None:
-        return [error]
-    build_dir, error = _configure(source_dir, variant, environment, log)
+    clang_tidy, error = find_clang_tidy(project_dir)
+    if error is not None or clang_tidy is None:
+        return [error or "no clang-tidy"]
+    build_dir, error = _configure(source_dir, variant, clang_tidy, log)
     if error is not None or build_dir is None:
         return [error or f"{source_dir}: no build folder"]
 
@@ -143,13 +144,11 @@ def run_quality_checks(
     else:
         for check in QUALITY_CHECKS:
             if check not in checks:
-                lines.append(f"➖ {check}: not enabled")
+                lines.append(f"➖ **{check}**: not enabled")
                 continue
             preset = f"workflow-{variant}-{check}"
             log(f"{name}: {check} ({checks[check]}): cmake --workflow --preset {preset}")
-            result = subprocess.run(
-                ["cmake", "--workflow", "--preset", preset], cwd=source_dir, env=environment, check=False
-            )
+            result = subprocess.run(["cmake", "--workflow", "--preset", preset], cwd=source_dir, check=False)
             passed = result.returncode == 0
             if not passed:
                 errors.append(f"{name}: {check} failed (cmake --workflow --preset {preset})")

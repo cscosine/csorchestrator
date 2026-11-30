@@ -26,11 +26,19 @@ from csorchestrator.frontend.github_workflow_translation.github_workflow_steps_t
 from csorchestrator.frontend.github_workflow_translation.matrix_execution_context import (
     JobOrchestratorMatrixExecutionContext,
 )
-from csorchestrator.frontend.step.step_quality_checks import StepQualityChecks, step_quality_checks_to_githubwf
+from csorchestrator.frontend.reporters.reporter_sink_dummy import ReporterSinkDummy
+from csorchestrator.frontend.step.step_quality_checks import (
+    StepProjectVenv,
+    StepProjectVenvCapabilityGithubWorkflow,
+    StepQualityChecks,
+    step_quality_checks_to_githubwf,
+)
 from csorchestrator.portable.quality_checks import (
     CLANG_TIDY_DEFAULT_VERSION,
     build_dir_of_configure_output,
     clang_tidy_version,
+    clang_tidy_version_of,
+    find_clang_tidy,
     read_checks,
     run_quality_checks,
 )
@@ -67,6 +75,15 @@ def test_a_variant_without_the_checks_is_refused() -> None:
         )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake clang-tidy is a script with a shebang")
+def test_clang_tidy_version_of(tmp_path: Path) -> None:
+    clang_tidy = tmp_path / "clang-tidy"
+    clang_tidy.write_text("#!/bin/sh\necho 'Ubuntu LLVM version 18.1.3'\n", encoding="utf-8")
+    clang_tidy.chmod(0o755)
+    assert clang_tidy_version_of(str(clang_tidy)) == "18.1.3"
+    assert clang_tidy_version_of(str(tmp_path / "missing")) is None
+
+
 def test_build_dir_of_configure_output() -> None:
     output = "-- Configuring done\n-- Generating done\n-- Build files have been written to: /w/_csw/build/v1/lib\n"
     assert build_dir_of_configure_output(output) == Path("/w/_csw/build/v1/lib")
@@ -97,6 +114,8 @@ def _fake_tools(folder: Path, build_dir: Path, failing: str) -> None:
 import sys
 args = sys.argv[1:]
 if args[:1] == ["--preset"]:
+    with open({str(folder / "configure.txt")!r}, "a") as configure:
+        configure.write(" ".join(args) + "\\n")
     print("-- Build files have been written to: {build_dir.as_posix()}")
     sys.exit(0)
 with open({str(folder / "calls.txt")!r}, "a") as calls:
@@ -107,7 +126,7 @@ sys.exit(1 if args[-1].endswith("-{failing}") else 0)
     )
     cmake.chmod(0o755)
     clang_tidy = folder / "clang-tidy"
-    clang_tidy.write_text("#!/bin/sh\n", encoding="utf-8")
+    clang_tidy.write_text(f"#!/bin/sh\necho 'LLVM version {CLANG_TIDY_DEFAULT_VERSION}'\n", encoding="utf-8")
     clang_tidy.chmod(0o755)
 
 
@@ -132,7 +151,6 @@ def test_run_quality_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         name="lib",
         variant=VARIANT,
         project_dir=tmp_path,
-        tools_dir=tmp_path / "venvs",
         reports_dir=tmp_path / "reports",
         summary_file=summary,
         log=lambda _: None,
@@ -143,11 +161,12 @@ def test_run_quality_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert calls == [f"--workflow --preset workflow-{VARIANT}-tidy", f"--workflow --preset workflow-{VARIANT}-coverage"]
     text = summary.read_text(encoding="utf-8")
     assert f"### lib ({VARIANT})" in text
-    assert "❌ tidy: clang-tidy (Paranoid): 2 errors, 0 warnings" in text
-    assert "✅ coverage: lines 99.00 %" in text
-    assert "➖ sanitize: not enabled" in text
+    assert "❌ **tidy**: failed\n\nclang-tidy (Paranoid): 2 errors, 0 warnings\n" in text
+    assert "✅ **coverage**: passed\n\nlines 99.00 %\n" in text
+    assert "➖ **sanitize**: not enabled" in text
     assert (tmp_path / "reports" / "lib-coverage" / "index.html").is_file()
-    assert not (tmp_path / "venvs").exists()  # clang-tidy on PATH: nothing installed
+    configure = (tools / "configure.txt").read_text(encoding="utf-8")
+    assert f"--preset {VARIANT} -DCSCMAKE_CLANG_TIDY={(tools / 'clang-tidy').as_posix()}" in configure
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake tools are scripts with a shebang")
@@ -159,9 +178,7 @@ def test_a_build_without_the_checks_file_has_no_checks(tmp_path: Path, monkeypat
     monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ.get("PATH", ""))
     summary = tmp_path / "summary.md"
 
-    errors = run_quality_checks(
-        tmp_path, "lib", VARIANT, tmp_path, tmp_path / "v", tmp_path / "r", summary, lambda _: None
-    )
+    errors = run_quality_checks(tmp_path, "lib", VARIANT, tmp_path, tmp_path / "r", summary, lambda _: None)
 
     assert errors == []
     assert not (tools / "calls.txt").exists()
@@ -182,7 +199,6 @@ def test_github_steps_of_the_quality_checks() -> None:
         repo="lib",
         source_dir=Path("_csw/lib"),
         variants=get_default_quality_context_list(),
-        tools_dir=Path("_csw/tools"),
         reports_dir=Path("_csw/quality-reports"),
     )
 
@@ -204,3 +220,30 @@ def test_github_steps_of_the_quality_checks() -> None:
     assert upload.with_path == ["_csw/quality-reports/lib-coverage"]
     assert upload.with_name.startswith("app-1.0.0-") and upload.with_name.endswith("-lib-coverage")
     assert upload.to_dict()["with"]["if-no-files-found"] == "ignore"
+
+
+def test_github_step_of_the_project_venv() -> None:
+    """The setup of the project (its .venv), in the quality variants only, before the checks."""
+    step = StepProjectVenv(name="project .venv", description="", variants=get_default_quality_context_list())
+
+    steps = StepProjectVenvCapabilityGithubWorkflow(step).to_githubwf(_job(), ReporterSinkDummy()).result_or([])
+
+    assert len(steps) == 1 and isinstance(steps[0], StepRunCommand)
+    assert steps[0].run == ["./setup.sh"]
+    assert steps[0].if_str is not None and "matrix.os_version == 'ubuntu24.04'" in steps[0].if_str
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake clang-tidy is a script with a shebang")
+def test_the_clang_tidy_of_the_project_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The .venv of the project first; another version (e.g. of the runner, on PATH) is not taken."""
+    monkeypatch.setenv("PATH", "")
+    assert find_clang_tidy(tmp_path)[0] is None
+    scripts = tmp_path / ".venv" / "bin"
+    scripts.mkdir(parents=True)
+    clang_tidy = scripts / "clang-tidy"
+    clang_tidy.write_text("#!/bin/sh\necho 'LLVM version 18.1.3'\n", encoding="utf-8")
+    clang_tidy.chmod(0o755)
+    path, error = find_clang_tidy(tmp_path)
+    assert path is None and error is not None and f"no clang-tidy {CLANG_TIDY_DEFAULT_VERSION}" in error
+    clang_tidy.write_text(f"#!/bin/sh\necho 'LLVM version {CLANG_TIDY_DEFAULT_VERSION}'\n", encoding="utf-8")
+    assert find_clang_tidy(tmp_path) == (clang_tidy, None)
