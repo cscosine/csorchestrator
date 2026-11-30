@@ -1,9 +1,11 @@
 # clang-tidy: the checks of the cscosine C++ rules (the cs-cpp-rules skill of cscosine/.github), run by csCMake's
 # `tidy` target, by clangd in the editor, and always in CI. Shared file of cs-project-template: change it there, every
 # repository gets it with `copier update`.
-# Which findings are errors is decided by the level of each target (csCMake `cscmake_checks_<level>` gives clang-tidy
-# its `--warnings-as-errors`: T1 from basic, T1 + T2 from standard, everything in strict), never here: no
-# `WarningsAsErrors` in this file. Measured on clang-tidy 20.1 (2026-11-30).
+# Which findings are errors is decided by the level of the target owning each file (csCMake `cscmake_checks_<level>`:
+# the report of the `tidy` target makes T1 an error from basic, T1 + T2 from standard, everything in strict), never
+# here: no `WarningsAsErrors` in this file. clangd in the editor shows every finding as a warning. A folder of copied
+# upstream code: level `cscmake_checks_none` and its own .clang-tidy with `Checks: '-*'` (for clangd and manual runs).
+# Measured on clang-tidy 20.1 (2026-11-30).
 Checks: >
   -*,
   clang-analyzer-core.*,
