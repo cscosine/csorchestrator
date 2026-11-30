@@ -178,6 +178,35 @@ def get_context_list_linux(os_version: str) -> list[ContextOsArchitectureCompile
     return ret_list
 
 
+def get_quality_context_list() -> list[ContextOsArchitectureCompilerGenerator]:
+    """Every variant with the quality checks of csCMake (its quality presets, csCMake 1.3.0 and later): Linux Clang,
+    every Ubuntu version (x64 Ninja Multi-Config, arm64 Ninja)."""
+    return [
+        context
+        for os_version in get_all_supported_os_version_list(OS.LINUX)
+        for context in get_context_list_linux(os_version)
+        if context.context_compiler_generator.compiler_family == Compiler.CLANG
+    ]
+
+
+def get_default_quality_context_list() -> list[ContextOsArchitectureCompilerGenerator]:
+    """The variant of the quality checks by default: Ubuntu 24.04 x64 Clang Ninja Multi-Config (the checks give the same
+    findings in every variant: clang-tidy is pinned, the tests are the same)."""
+    return [
+        context
+        for context in get_quality_context_list()
+        if context.context_os_architecture.os_version == UbuntuVersions.UBUNTU_24_04.value
+        and context.context_os_architecture.architecture == Architecture.X64
+    ]
+
+
+def is_quality_context(context: ContextOsArchitectureCompilerGenerator) -> bool:
+    """The variant has the quality checks of csCMake (``get_quality_context_list``)."""
+    return create_context_os_architecture_compiler_generator_string(context) in {
+        create_context_os_architecture_compiler_generator_string(c) for c in get_quality_context_list()
+    }
+
+
 def get_context_list_macos(
     os_version: str, generators: list[GeneratorWithType] | None = None
 ) -> list[ContextOsArchitectureCompilerGenerator]:

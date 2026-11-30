@@ -64,6 +64,7 @@ checkout_repos(o, base_target_dir=Path("_csw"),
                release_archive_list=[create_cscmake_release_archive("1.1.0")])  # csCMake by release
 install_<name>_build_dependencies(...)          # from <name>_config.py: providers' packages into _csw/libs
 build_repos(o, base_target_dir=Path("_csw"), repo_build_config_dict=..., build_self=BuildConfig.DEBUG_RELEASE)
+check_repos_quality(o, base_target_dir=Path("_csw"), repos=[...])   # csCMake tidy, coverage, sanitize
 create_and_upload_artifacts(o, base_install_dir=..., repos_auto_search_list=[...])
 create_and_upload_deployments(o, base_build_dir=..., build_config=..., output_dir=...)   # csCMake cs_deployment
 add_gui_deployment_smoke_test_return_0(o, deployment="app", executable="bin/app", ...)  # runs the deployment
@@ -82,6 +83,7 @@ writes them, they must agree with the layout.
 | prebuilt libraries of another project | `<name>_config.py`: a `ManifestGithub(org="cscosine", git_repo=..., project_name=..., project_version=..., release_tag="v...")` per provider, and `external_dependencies = {provider: {"<my lib>": ["<their lib>", ...]}}`; the provider's own mapping function by name (e.g. csqt6: `"qt6_mapping"`) |
 | weekly run | `schedule=Cron.weekly(...)` (UTC): a slot after the projects it depends on, never the default (Monday 03:00 UTC); the queue is in `cscosine/.github` `ECOSYSTEM.md` |
 | triggers | default: push to `main`, tags `v*.*.*`; no PR builds |
+| quality checks | `check_repos_quality(o, base_target_dir, repos, variants=...)` after `build_repos`: each check of the build's `cscmake-checks.json` (csCMake 1.3.0+: `tidy`, `coverage`, `sanitize`, the project's `DEFAULT_CONFIG`), in one variant by default (`get_default_quality_context_list()`: Ubuntu 24.04 x64 Clang Ninja Multi-Config; any of `get_quality_context_list()`, in the matrix); a failed check fails the job and the release; summaries in the job summary, the coverage report an artifact; clang-tidy: the project's pin in `pyproject.toml` |
 
 ## Releases
 

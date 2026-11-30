@@ -1,0 +1,86 @@
+# clang-tidy: the checks of the cscosine C++ rules (the cs-cpp-rules skill of cscosine/.github), run by csCMake's
+# `tidy` target, by clangd in the editor, and always in CI. Shared file of cs-project-template: change it there, every
+# repository gets it with `copier update`.
+# Which findings are errors is decided by the level of each target (csCMake `cscmake_checks_<level>` gives clang-tidy
+# its `--warnings-as-errors`: T1 from basic, T1 + T2 from standard, everything in strict), never here: no
+# `WarningsAsErrors` in this file. Measured on clang-tidy 20.1 (2026-11-30).
+Checks: >
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  clang-analyzer-deadcode.*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  misc-redundant-expression,
+  performance-*,
+  -performance-enum-size,
+  modernize-use-override,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-no-malloc,
+  readability-identifier-naming,
+  modernize-concat-nested-namespaces,
+  modernize-type-traits,
+  modernize-use-nullptr,
+  modernize-use-using,
+  modernize-use-equals-default,
+  modernize-use-equals-delete,
+  modernize-loop-convert,
+  modernize-make-unique,
+  modernize-use-nodiscard,
+  readability-else-after-return,
+  readability-redundant-*,
+  readability-container-size-empty,
+  readability-make-member-function-const,
+  readability-implicit-bool-conversion,
+  google-readability-casting,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  google-build-using-namespace,
+  misc-const-correctness,
+  misc-include-cleaner
+# The project's own headers only (third-party headers come in as system headers).
+HeaderFilterRegex: '.*'
+SystemHeaders: false
+CheckOptions:
+  # Naming (cs-cpp-rules, "Naming"). Short mathematical names (R, J, Jl, Cxy) are allowed for variables, parameters and
+  # public members; standard-library-like traits and aliases (float32_t, is_float32_t, pi_v) for types and constants.
+  readability-identifier-naming.NamespaceCase: camelBack
+  readability-identifier-naming.NamespaceIgnoredRegexp: '^_private$'
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.ClassIgnoredRegexp: '^[a-z0-9_]+_t$'
+  readability-identifier-naming.StructIgnoredRegexp: '^[a-z0-9_]+_t$'
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TypeAliasIgnoredRegexp: '^[a-z0-9_]+_t$'
+  readability-identifier-naming.TypedefIgnoredRegexp: '^[a-z0-9_]+_t$'
+  readability-identifier-naming.TypeTemplateParameterCase: CamelCase
+  readability-identifier-naming.TemplateTemplateParameterCase: CamelCase
+  readability-identifier-naming.ValueTemplateParameterCase: camelBack
+  readability-identifier-naming.ValueTemplateParameterIgnoredRegexp: '^[A-Z][A-Za-z0-9]{0,3}$'
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.MethodCase: camelBack
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.ParameterIgnoredRegexp: '^[A-Z][A-Za-z0-9]{0,3}$'
+  readability-identifier-naming.LocalVariableCase: camelBack
+  readability-identifier-naming.LocalVariableIgnoredRegexp: '^[A-Z][A-Za-z0-9]{0,3}$'
+  readability-identifier-naming.LocalConstantCase: camelBack
+  readability-identifier-naming.LocalConstantIgnoredRegexp: '^[A-Z][A-Za-z0-9]{0,3}$'
+  readability-identifier-naming.VariableCase: camelBack
+  readability-identifier-naming.PrivateMemberCase: camelBack
+  readability-identifier-naming.PrivateMemberPrefix: m_
+  readability-identifier-naming.ProtectedMemberCase: camelBack
+  readability-identifier-naming.ProtectedMemberPrefix: m_
+  readability-identifier-naming.PublicMemberCase: camelBack
+  readability-identifier-naming.PublicMemberIgnoredRegexp: '^[A-Z][A-Za-z0-9]{0,3}$'
+  readability-identifier-naming.GlobalConstantCase: CamelCase
+  readability-identifier-naming.GlobalConstantPrefix: k
+  readability-identifier-naming.GlobalConstantIgnoredRegexp: '^[a-z0-9_]+_v$'
+  readability-identifier-naming.ClassConstantCase: CamelCase
+  readability-identifier-naming.ClassConstantPrefix: k
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.EnumConstantPrefix: k
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  # Eigen is used through its module headers (<Eigen/Core>), never its internal ones.
+  misc-include-cleaner.IgnoreHeaders: 'Eigen/.*;eigen3/.*'

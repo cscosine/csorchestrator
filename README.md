@@ -189,6 +189,7 @@ After installation (`pip install -e .`), you can:
     from csorchestrator.application.factory.factory import OptionalOrchestratorWithReport
     from csorchestrator.application.recipes.checkout_build import (
         build_repos,
+        check_repos_quality,
         checkout_repos,
         create_and_upload_artifacts,
     )
@@ -237,6 +238,13 @@ After installation (`pip install -e .`), you can:
             orchestrator=o,
             base_target_dir=base_target_dir,
             repo_build_config_dict=extract_build_config_dict(repos),
+        )
+
+        # optional: the quality checks of csCMake (tidy, coverage, sanitize) in Ubuntu 24.04 x64 Clang
+        check_repos_quality(
+            orchestrator=o,
+            base_target_dir=base_target_dir,
+            repos=extract_repo_list_build_non_none(extract_build_config_dict(repos)),
         )
 
         create_and_upload_artifacts(

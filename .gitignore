@@ -25,6 +25,9 @@ out/
 .cache/
 CMakeUserPresets.json
 
+# Claude Code: the settings of the developer (and the temporary copies Claude Code writes of them)
+.claude/settings.local.json*
+
 # operating systems
 .DS_Store
 Thumbs.db

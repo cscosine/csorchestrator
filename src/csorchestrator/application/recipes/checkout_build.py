@@ -9,9 +9,17 @@ from csorchestrator.application.recipes.repos_config import (
     extract_repo_list_build_non_none,
     extract_repo_ref_dict,
 )
+from csorchestrator.domain.context.context_os_architecture_compiler_generator import (
+    ContextOsArchitectureCompilerGenerator,
+    create_context_os_architecture_compiler_generator_string,
+)
 from csorchestrator.domain.orchestrator.orchestrator import Orchestrator
 from csorchestrator.foundation.git.resolve_url import RepoUrlParts
-from csorchestrator.frontend.cscmake_presets.supported_variants import BuildConfig
+from csorchestrator.frontend.cscmake_presets.supported_variants import (
+    BuildConfig,
+    get_default_quality_context_list,
+    is_quality_context,
+)
 from csorchestrator.frontend.local_execution.step_utils import StepExecuteOnlyOncePerMatrix
 from csorchestrator.frontend.step.github_release_download import DownloadGithubFileEntry
 from csorchestrator.frontend.step.step_cmake_command import StepCMakeWorkflow
@@ -27,6 +35,7 @@ from csorchestrator.frontend.step.step_get_repository import (
 from csorchestrator.frontend.step.step_get_versions_from_cmake_config_package_version import (
     StepGetVersionsFromCMakeConfigPackageVersion,
 )
+from csorchestrator.frontend.step.step_quality_checks import StepQualityChecks
 from csorchestrator.frontend.step.step_upload_artifacts import (
     StepUploadArtifacts,
 )
@@ -137,6 +146,43 @@ def build_repos(
                     config=build_config,
                 )
             )
+
+
+def check_repos_quality(
+    orchestrator: Orchestrator,
+    base_target_dir: Path,
+    repos: list[str],
+    variants: list[ContextOsArchitectureCompilerGenerator] | None = None,
+    quality_phase_name: str = "Quality checks",
+    reports_dir: Path | None = None,
+) -> None:
+    """The quality checks (``tidy``, ``coverage``, ``sanitize``: ``cscmake-checks.json`` of csCMake 1.3.0 and later) of
+    each repository of ``repos``, built before (``build_repos``), in ``variants`` only (default:
+    ``get_default_quality_context_list()``, Ubuntu 24.04 x64 Clang; every variant with the checks:
+    ``get_quality_context_list()``). Each variant must be in the matrix of the orchestrator. A failed check fails the
+    job, so the release."""
+    if variants is None:
+        variants = get_default_quality_context_list()
+    for variant in variants:
+        if not is_quality_context(variant):
+            variant_id = create_context_os_architecture_compiler_generator_string(variant)
+            raise ValueError(f"{variant_id}: no quality checks in this variant (see get_quality_context_list)")
+    if reports_dir is None:
+        reports_dir = base_target_dir / "quality-reports"
+
+    p = orchestrator.create_phase(quality_phase_name)
+    for repo in repos:
+        p.add_step(
+            StepQualityChecks(
+                name=f"{repo} quality checks",
+                description=f"tidy, coverage, sanitize of {repo} (those of its cscmake-checks.json)",
+                repo=repo,
+                source_dir=base_target_dir / repo,
+                variants=variants,
+                tools_dir=base_target_dir / "tools",
+                reports_dir=reports_dir,
+            )
+        )
 
 
 def create_and_upload_artifacts(

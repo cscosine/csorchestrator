@@ -75,6 +75,15 @@ The commands for each case: [CONTRIBUTING.md](https://github.com/cscosine/.githu
 - Recipes name their refs: inner repositories at `main` (or a `feature/*` while working on it), released providers by
   tag, csCMake by release. An exact rebuild of a release comes from its tags and its manifest.
 
+### C++
+
+- C++ code follows the `cs-cpp-rules` skill (plugin `cs-org`) at the level of its target: the `cscmake_checks_*`
+  profile in `DEFAULT_COMPILE_PROFILES` of `cs_initialize_project`, lowered for a folder with
+  `CSCMAKE_DEFAULT_COMPILE_PROFILES` before its targets. A header takes the level of the target that owns it.
+- The clang-tidy checks are `.clang-tidy` (template-owned, the same everywhere); which findings are errors comes from
+  the level. Copied upstream code is at level `cscmake_checks_none`, with a `.clang-tidy` of `Checks: '-*'` in its
+  folder.
+
 ### Where things belong
 
 - Generic behaviour goes in csCMake or csorchestrator; they never contain the names of cscosine projects. What a

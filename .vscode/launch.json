@@ -1792,6 +1792,96 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_a_build_without_the_checks_file_has_no_checks",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_a_build_without_the_checks_file_has_no_checks"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_a_variant_without_the_checks_is_refused",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_a_variant_without_the_checks_is_refused"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_build_dir_of_configure_output",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_build_dir_of_configure_output"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_clang_tidy_version_of_the_project",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_clang_tidy_version_of_the_project"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_github_steps_of_the_quality_checks",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_github_steps_of_the_quality_checks"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_read_checks",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_read_checks"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_run_quality_checks",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_run_quality_checks"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_default_variant_is_ubuntu_2404_x64_clang",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_the_default_variant_is_ubuntu_2404_x64_clang"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_quality_variants_are_the_linux_clang_ones",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_the_quality_variants_are_the_linux_clang_ones"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/csorchestrator/utils/filesystem/test_directory \u2192 test_creates_directory",
       "type": "debugpy",
       "request": "launch",

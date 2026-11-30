@@ -187,6 +187,9 @@ class StepGitHubUploadArtifacts(GithubStepInterface):
     uses: str = "actions/upload-artifact@v7"
     # overwrite an existing artifact with the same name in the same workflow run.
     overwrite: bool = True
+    if_str: str | None = None
+    # warn (the action's default), error or ignore
+    if_no_files_found: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         with_dict: dict[str, Any] = {
@@ -197,8 +200,12 @@ class StepGitHubUploadArtifacts(GithubStepInterface):
         if self.overwrite:
             with_dict["overwrite"] = True
 
-        return {
-            "name": self.name,
-            "uses": self.uses,
-            "with": with_dict,
-        }
+        if self.if_no_files_found is not None:
+            with_dict["if-no-files-found"] = self.if_no_files_found
+
+        step_dict: dict[str, Any] = {"name": self.name}
+        if self.if_str is not None:
+            step_dict["if"] = self.if_str
+        step_dict["uses"] = self.uses
+        step_dict["with"] = with_dict
+        return step_dict
