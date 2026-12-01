@@ -1862,6 +1862,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_nothing_to_check_is_refused",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_nothing_to_check_is_refused"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_read_checks",
       "type": "debugpy",
       "request": "launch",
@@ -1898,6 +1908,16 @@
       "module": "pytest",
       "args": [
         "tests/csorchestrator/step/test_step_quality_checks.py::test_the_default_variant_is_ubuntu_2404_x64_clang"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_project_itself_is_checked_with_check_self",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_the_project_itself_is_checked_with_check_self"
       ],
       "justMyCode": false
     },

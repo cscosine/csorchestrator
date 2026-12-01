@@ -75,6 +75,21 @@ def test_a_variant_without_the_checks_is_refused() -> None:
         )
 
 
+def test_the_project_itself_is_checked_with_check_self() -> None:
+    """check_self: the project's own build (./, named as the orchestrator) first, then the repositories."""
+    orchestrator = Orchestrator("app", "1.0.0", create_default_execution_matrix([]))
+
+    check_repos_quality(orchestrator, Path("_csw"), ["lib"], check_self=True)
+
+    checks = [s for s in orchestrator.phases[-1].steps if isinstance(s, StepQualityChecks)]
+    assert [(s.repo, s.source_dir) for s in checks] == [("app", Path("./")), ("lib", Path("_csw/lib"))]
+
+
+def test_nothing_to_check_is_refused() -> None:
+    with pytest.raises(ValueError, match="nothing to check"):
+        check_repos_quality(Orchestrator("app", "1.0.0", create_default_execution_matrix([])), Path("_csw"))
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake clang-tidy is a script with a shebang")
 def test_clang_tidy_version_of(tmp_path: Path) -> None:
     clang_tidy = tmp_path / "clang-tidy"

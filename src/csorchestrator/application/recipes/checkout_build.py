@@ -151,17 +151,23 @@ def build_repos(
 def check_repos_quality(
     orchestrator: Orchestrator,
     base_target_dir: Path,
-    repos: list[str],
+    repos: list[str] | None = None,
     variants: list[ContextOsArchitectureCompilerGenerator] | None = None,
     quality_phase_name: str = "Quality checks",
     reports_dir: Path | None = None,
+    check_self: bool = False,
 ) -> None:
     """The quality checks (``tidy``, ``coverage``, ``sanitize``: ``cscmake-checks.json`` of csCMake 1.3.0 and later) of
-    each repository of ``repos``, built before (``build_repos``), in ``variants`` only (default:
+    each repository of ``repos`` and, with ``check_self``, of the project itself (``./``, as ``build_self`` of
+    ``build_repos``; named as the orchestrator), built before (``build_repos``), in ``variants`` only (default:
     ``get_default_quality_context_list()``, Ubuntu 24.04 x64 Clang; every variant with the checks:
     ``get_quality_context_list()``). Each variant must be in the matrix of the orchestrator. The last steps of its job:
     the project's ``.venv`` (``./setup.sh``: clang-tidy of the dev dependencies), then the checks. A failed check fails
     the job, so the release."""
+    if repos is None:
+        repos = []
+    if not repos and not check_self:
+        raise ValueError("check_repos_quality: nothing to check (no repos, check_self False)")
     if variants is None:
         variants = get_default_quality_context_list()
     for variant in variants:
@@ -175,13 +181,16 @@ def check_repos_quality(
     # the jobs run without the .venv of the project: made here, for the checks (clang-tidy of the dev dependencies)
     venv = StepProjectVenv(name="project .venv", description="./setup.sh", variants=variants)
     p.add_step(venv)
-    for repo in repos:
+    # (name, source folder): the project itself first, as build_repos builds it first
+    checked = [(orchestrator.name, Path("./"))] if check_self else []
+    checked += [(repo, base_target_dir / repo) for repo in repos]
+    for name, source_dir in checked:
         p.add_step(
             StepQualityChecks(
-                name=f"{repo} quality checks",
-                description=f"tidy, coverage, sanitize of {repo} (those of its cscmake-checks.json)",
-                repo=repo,
-                source_dir=base_target_dir / repo,
+                name=f"{name} quality checks",
+                description=f"tidy, coverage, sanitize of {name} (those of its cscmake-checks.json)",
+                repo=name,
+                source_dir=source_dir,
                 variants=variants,
                 reports_dir=reports_dir,
                 venv_step_id=venv.step_id,
