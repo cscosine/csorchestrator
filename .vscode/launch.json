@@ -1902,6 +1902,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_quality_checks_follow_the_venv_step_of_their_id",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/step/test_step_quality_checks.py::test_the_quality_checks_follow_the_venv_step_of_their_id"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/csorchestrator/step/test_step_quality_checks \u2192 test_the_quality_variants_are_the_linux_clang_ones",
       "type": "debugpy",
       "request": "launch",

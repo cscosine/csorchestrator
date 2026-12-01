@@ -59,6 +59,16 @@ class StepQualityChecksCapabilityLocalExecution(StepCapabilityLocalExecution):
         return execute_step_quality_checks(self.step, context)
 
 
+# the default id of StepProjectVenv in the job (GitHub step id: one per job)
+PROJECT_VENV_STEP_ID = "cs_project_venv"
+
+
+def quality_checks_if_str(venv_step_id: str) -> str:
+    """The ``if:`` of the quality checks: after the ``.venv`` step ``venv_step_id`` succeeded (so in the variants of the
+    checks, after a successful build), also after a failed check of another repository."""
+    return f"!cancelled() && steps.{venv_step_id}.outcome == 'success'"
+
+
 @dataclass(kw_only=True)
 class StepQualityChecks(StepBase):
     """The quality checks of the build of ``source_dir`` (repository ``repo``), configured and built before (the
@@ -66,12 +76,14 @@ class StepQualityChecks(StepBase):
     ``cscmake-checks.json`` (csCMake 1.3.0 and later), the workflow preset ``workflow-<variant>-<check>``. clang-tidy:
     the version of the project (pyproject.toml), from the project's ``.venv`` (StepProjectVenv before), given to
     csCMake (``CSCMAKE_CLANG_TIDY``). The coverage report
-    goes in ``reports_dir/<repo>-coverage`` (in GitHub, an artifact), the summaries in the job summary."""
+    goes in ``reports_dir/<repo>-coverage`` (in GitHub, an artifact), the summaries in the job summary. In GitHub, it
+    runs after the step ``venv_step_id`` (StepProjectVenv.step_id) succeeded."""
 
     repo: str
     source_dir: Path
     variants: list[ContextOsArchitectureCompilerGenerator]
     reports_dir: Path
+    venv_step_id: str = PROJECT_VENV_STEP_ID
     _variant_ids: list[str] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
@@ -94,6 +106,7 @@ class StepProjectVenvCapabilityGithubWorkflow(StepCapabilityGithubWorkflow):
         steps: list[GithubStepInterface] = [
             StepRunCommand(
                 name=self.step.name,
+                id=self.step.step_id,
                 shell_type="bash",
                 run=["./setup.sh"],
                 if_str=quality_variants_if_str(self.step.variants),
@@ -114,9 +127,10 @@ class StepProjectVenvCapabilityLocalExecution(StepCapabilityLocalExecution):
 class StepProjectVenv(StepBase):
     """The ``.venv`` of the project, as a developer has it: its setup script (``./setup.sh``: the project with its dev
     dependencies, csorchestrator), in the variants of ``variants`` only. In GitHub, before the quality checks (the jobs
-    run without it); locally, the developer's own."""
+    run without it), its step id ``step_id`` (unique in the job); locally, the developer's own."""
 
     variants: list[ContextOsArchitectureCompilerGenerator]
+    step_id: str = PROJECT_VENV_STEP_ID
 
     def __post_init__(self) -> None:
         self.add_capability(StepProjectVenvCapabilityGithubWorkflow(self), StepCapabilityGithubWorkflow)
@@ -178,7 +192,7 @@ def step_quality_checks_to_githubwf(
 ) -> OptionalListGithubStepsWithReport:
     variant = create_context_os_architecture_compiler_generator_string_github_matrix()
     description = wf_job.orchestrator_description
-    if_str = quality_variants_if_str(step.variants)
+    if_str = quality_checks_if_str(step.venv_step_id)
     lines = _template(
         "run_quality_checks.py",
         {
@@ -200,7 +214,7 @@ def step_quality_checks_to_githubwf(
         # also after a failed check: the report shows what failed
         StepGitHubUploadArtifacts(
             name=f"{step.name}: coverage report",
-            if_str=f"!cancelled() && ({if_str})",
+            if_str=if_str,
             with_name=f"{description.name_and_version_string}-{variant}-{step.repo}-coverage",
             with_path=[(step.reports_dir / f"{step.repo}-coverage").as_posix()],
             if_no_files_found="ignore",

@@ -191,8 +191,8 @@ def _job() -> JobOrchestratorMatrixExecutionContext:
 
 
 def test_github_steps_of_the_quality_checks() -> None:
-    """A Python step running the portable code (valid Python) in the quality variants only, then the upload of the
-    coverage report, also after a failed check."""
+    """A Python step running the portable code (valid Python), then the upload of the coverage report: both after the
+    .venv of the project (in the quality variants only), also after a failed check."""
     step = StepQualityChecks(
         name="lib quality checks",
         description="",
@@ -211,15 +211,32 @@ def test_github_steps_of_the_quality_checks() -> None:
     compile(code, "run_quality_checks.py", "exec")
     assert "from csorchestratorsdk.portable.quality_checks import run_quality_checks" in code
     assert "name = 'lib'" in code
-    assert run.if_str == (
-        "(matrix.os == 'linux' && matrix.os_version == 'ubuntu24.04' && matrix.architecture == 'x64' && "
-        "matrix.architecture_variant == 'generic' && matrix.compiler == 'clang' && matrix.compiler_version == 'default'"
-        " && matrix.generator == 'ninjamulticonfig')"
-    )
-    assert upload.if_str == f"!cancelled() && ({run.if_str})"
+    assert run.if_str == "!cancelled() && steps.cs_project_venv.outcome == 'success'"
+    assert upload.if_str == run.if_str
     assert upload.with_path == ["_csw/quality-reports/lib-coverage"]
     assert upload.with_name.startswith("app-1.0.0-") and upload.with_name.endswith("-lib-coverage")
     assert upload.to_dict()["with"]["if-no-files-found"] == "ignore"
+
+
+def test_the_quality_checks_follow_the_venv_step_of_their_id() -> None:
+    """Another id of the .venv step: the step and the checks given it use it."""
+    venv = StepProjectVenv(name="venv", description="", variants=get_default_quality_context_list(), step_id="my_venv")
+    step = StepQualityChecks(
+        name="lib quality checks",
+        description="",
+        repo="lib",
+        source_dir=Path("_csw/lib"),
+        variants=get_default_quality_context_list(),
+        reports_dir=Path("_csw/quality-reports"),
+        venv_step_id=venv.step_id,
+    )
+
+    venv_steps = StepProjectVenvCapabilityGithubWorkflow(venv).to_githubwf(_job(), ReporterSinkDummy()).result_or([])
+    run, upload = step_quality_checks_to_githubwf(step, _job()).result_or([])
+
+    assert isinstance(venv_steps[0], StepRunCommand) and venv_steps[0].id == "my_venv"
+    assert isinstance(run, StepRunCommand) and isinstance(upload, StepGitHubUploadArtifacts)
+    assert run.if_str == upload.if_str == "!cancelled() && steps.my_venv.outcome == 'success'"
 
 
 def test_github_step_of_the_project_venv() -> None:
@@ -230,7 +247,12 @@ def test_github_step_of_the_project_venv() -> None:
 
     assert len(steps) == 1 and isinstance(steps[0], StepRunCommand)
     assert steps[0].run == ["./setup.sh"]
-    assert steps[0].if_str is not None and "matrix.os_version == 'ubuntu24.04'" in steps[0].if_str
+    assert steps[0].id == "cs_project_venv"
+    assert steps[0].if_str == (
+        "(matrix.os == 'linux' && matrix.os_version == 'ubuntu24.04' && matrix.architecture == 'x64' && "
+        "matrix.architecture_variant == 'generic' && matrix.compiler == 'clang' && matrix.compiler_version == 'default'"
+        " && matrix.generator == 'ninjamulticonfig')"
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake clang-tidy is a script with a shebang")

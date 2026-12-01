@@ -173,7 +173,8 @@ def check_repos_quality(
 
     p = orchestrator.create_phase(quality_phase_name)
     # the jobs run without the .venv of the project: made here, for the checks (clang-tidy of the dev dependencies)
-    p.add_step(StepProjectVenv(name="project .venv", description="./setup.sh", variants=variants))
+    venv = StepProjectVenv(name="project .venv", description="./setup.sh", variants=variants)
+    p.add_step(venv)
     for repo in repos:
         p.add_step(
             StepQualityChecks(
@@ -183,6 +184,7 @@ def check_repos_quality(
                 source_dir=base_target_dir / repo,
                 variants=variants,
                 reports_dir=reports_dir,
+                venv_step_id=venv.step_id,
             )
         )
 
