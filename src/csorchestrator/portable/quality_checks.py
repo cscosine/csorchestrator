@@ -7,9 +7,10 @@ A csCMake build writes ``cscmake-checks.json`` in its top build folder at config
 
 Each check is the csCMake workflow preset ``workflow-<variant>-<check>`` (the quality presets of csCMake, Linux Clang
 variants). A check the build does not list is reported as not enabled; a build without the file (no csCMake, or an
-older one) has no checks. The summaries (``<build>/tidy/summary.md``, ``<build>/coverage/summary.md``) go in the
-summary file (in GitHub, the job summary); the HTML report of the coverage is copied to ``reports_dir``. clang-tidy:
-the version the project pins (its pyproject.toml), from its ``.venv``, given to csCMake (``CSCMAKE_CLANG_TIDY``).
+older one) has no checks. The summaries (``<build>/tidy/summary.md``, ``<build>/coverage/summary.md``) and the errors
+of clang-tidy (``<build>/tidy/findings.txt``) go in the summary file (in GitHub, the job summary); the HTML report
+of the coverage is copied to ``reports_dir``. clang-tidy: the version the project pins (its pyproject.toml), from its
+``.venv``, given to csCMake (``CSCMAKE_CLANG_TIDY``).
 """
 
 import json
@@ -106,13 +107,41 @@ def _configure(source_dir: Path, variant: str, clang_tidy: Path, log: Log) -> tu
     return build_dir, None
 
 
-def _summary_of(build_dir: Path, check: str, passed: bool) -> str:
-    """The section of a check: a line with its result, then its own summary (Markdown) when it writes one."""
+# the most errors of clang-tidy listed in the summary (all of them: the log of the step)
+TIDY_ERRORS_IN_SUMMARY = 50
+
+
+def _tidy_errors(build_dir: Path, source_dir: Path) -> list[str]:
+    """The errors of clang-tidy (``<build>/tidy/findings.txt`` of csCMake: ``file:line:column: error: ...``), their
+    files relative to ``source_dir``."""
+    findings = build_dir / "tidy" / "findings.txt"
+    if not findings.is_file():
+        return []
+    prefixes = {f"{source_dir.as_posix()}/", f"{source_dir.resolve().as_posix()}/"}
+    errors = []
+    for line in findings.read_text(encoding="utf-8").splitlines():
+        if ": error: " not in line:
+            continue
+        for prefix in prefixes:
+            line = line.removeprefix(prefix)
+        errors.append(line)
+    return errors
+
+
+def _summary_of(build_dir: Path, check: str, passed: bool, source_dir: Path) -> str:
+    """The section of a check: a line with its result, then its own summary (Markdown) when it writes one; for tidy,
+    its errors (at most TIDY_ERRORS_IN_SUMMARY)."""
     mark = "✅" if passed else "❌"
     text = f"{mark} **{check}**: {'passed' if passed else 'failed'}"
     summary_file = build_dir / check / "summary.md"
     if summary_file.is_file():
         text += "\n\n" + summary_file.read_text(encoding="utf-8").strip() + "\n"
+    errors = _tidy_errors(build_dir, source_dir) if check == "tidy" else []
+    if errors:
+        shown = errors[:TIDY_ERRORS_IN_SUMMARY]
+        text += "\n```text\n" + "\n".join(shown) + "\n```\n"
+        if len(errors) > len(shown):
+            text += f"\n{len(errors) - len(shown)} more: the log of this step\n"
     return text
 
 
@@ -152,7 +181,7 @@ def run_quality_checks(
             passed = result.returncode == 0
             if not passed:
                 errors.append(f"{name}: {check} failed (cmake --workflow --preset {preset})")
-            lines.append(_summary_of(build_dir, check, passed))
+            lines.append(_summary_of(build_dir, check, passed, source_dir))
         html = build_dir / "coverage" / "html"
         if "coverage" in checks and html.is_dir():
             destination = reports_dir / f"{name}-coverage"

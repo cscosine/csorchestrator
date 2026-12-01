@@ -132,12 +132,18 @@ sys.exit(1 if args[-1].endswith("-{failing}") else 0)
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake tools are scripts with a shebang")
 def test_run_quality_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every check of the build runs, also after a failed one; the summary lists each (not enabled too); the coverage
-    report is copied."""
+    """Every check of the build runs, also after a failed one; the summary lists each (not enabled too), with the
+    errors of tidy; the coverage report is copied."""
     build_dir = tmp_path / "build" / "lib"
     _checks(build_dir, {"tidy": "Paranoid", "coverage": "Coverage"})
     (build_dir / "tidy").mkdir()
-    (build_dir / "tidy" / "summary.md").write_text("clang-tidy (Paranoid): 2 errors, 0 warnings\n", encoding="utf-8")
+    (build_dir / "tidy" / "summary.md").write_text("clang-tidy (Paranoid): 2 errors, 1 warnings\n", encoding="utf-8")
+    (build_dir / "tidy" / "findings.txt").write_text(
+        f"{tmp_path.as_posix()}/lib/A.hpp:3:1: error: use nullptr [modernize-use-nullptr] (lib: strict)\n"
+        f"{tmp_path.as_posix()}/lib/B.cpp:5:2: warning: use auto [modernize-use-auto] (libTests: basic)\n"
+        f"{tmp_path.as_posix()}/lib/B.cpp:9:4: error: use after move [bugprone-use-after-move] (libTests: basic)\n",
+        encoding="utf-8",
+    )
     (build_dir / "coverage" / "html").mkdir(parents=True)
     (build_dir / "coverage" / "html" / "index.html").write_text("<html/>", encoding="utf-8")
     (build_dir / "coverage" / "summary.md").write_text("lines 99.00 %\n", encoding="utf-8")
@@ -161,7 +167,12 @@ def test_run_quality_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert calls == [f"--workflow --preset workflow-{VARIANT}-tidy", f"--workflow --preset workflow-{VARIANT}-coverage"]
     text = summary.read_text(encoding="utf-8")
     assert f"### lib ({VARIANT})" in text
-    assert "❌ **tidy**: failed\n\nclang-tidy (Paranoid): 2 errors, 0 warnings\n" in text
+    # the errors of tidy, their files relative to the source folder; not the warnings
+    assert (
+        "❌ **tidy**: failed\n\nclang-tidy (Paranoid): 2 errors, 1 warnings\n\n```text\n"
+        "lib/A.hpp:3:1: error: use nullptr [modernize-use-nullptr] (lib: strict)\n"
+        "lib/B.cpp:9:4: error: use after move [bugprone-use-after-move] (libTests: basic)\n```\n"
+    ) in text
     assert "✅ **coverage**: passed\n\nlines 99.00 %\n" in text
     assert "➖ **sanitize**: not enabled" in text
     assert (tmp_path / "reports" / "lib-coverage" / "index.html").is_file()
