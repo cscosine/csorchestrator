@@ -20,7 +20,6 @@ Checks: >
   cppcoreguidelines-owning-memory,
   cppcoreguidelines-no-malloc,
   readability-identifier-naming,
-  modernize-concat-nested-namespaces,
   modernize-type-traits,
   modernize-use-nullptr,
   modernize-use-using,
