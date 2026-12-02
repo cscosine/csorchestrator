@@ -1,0 +1,50 @@
+# Changelog
+
+The changes of each csorchestrator release that matter to the projects using it. Releases: GitHub Releases of this
+repository (tags `vX.Y.Z`, release candidates `vX.Y.Z-rcN`). A project chooses its version with the
+`csorchestrator_version` answer of its template.
+
+## v0.1.3 (2026-12-01)
+
+- **New: quality checks of csCMake builds.** `check_repos_quality(orchestrator, base_target_dir, repos, variants=...)`,
+  after `build_repos`, runs each check the build lists in its `cscmake-checks.json` (csCMake 1.3.0 or newer: `tidy`,
+  `coverage`, `sanitize`) through its workflow preset `workflow-<variant>-<check>`, in the chosen variants only
+  (default `get_default_quality_context_list()`: Ubuntu 24.04 x64 Clang Ninja Multi-Config;
+  `get_quality_context_list()`: every Linux Clang variant). `check_self=True` also checks the project's own build
+  (an application), before the repositories.
+  - Every check runs, of every repository, even after a failed one; never after a failed build. A failed check fails
+    the job, so the release.
+  - The job summary has one line per check with its summary, and the errors of clang-tidy (at most 50); the coverage
+    report is an artifact.
+  - The quality phase first makes the project's `.venv` (`./setup.sh`, the step `StepProjectVenv`); clang-tidy is
+    only the version the project pins, from that `.venv` (or `PATH` when it is that version).
+  - The logic is portable (`csorchestratorsdk`): the same locally and in CI.
+- **New:** the upload-artifact steps take an optional `if` and `if-no-files-found`.
+
+## v0.1.2 (2026-11-23)
+
+- **Removed: the check of `base_target_dir` against a standalone csCMake layout** (added in 0.1.1). It ran on local
+  runs only and put csCMake knowledge in the generic CMake step. A recipe gives its folders (e.g. `_csw`) itself, as
+  before 0.1.1.
+
+## v0.1.1 (2026-11-23)
+
+- **New: the Claude Code plugin `csorchestrator`** (`agent-plugin/`, the `cscosine` marketplace), with the skill
+  `csorchestrator-usage` for the projects using csorchestrator.
+- **New:** a local run stops before configuring a project whose `csCMakeProjectSetup.json` declares a standalone
+  csCMake layout in another folder than the recipe's `base_target_dir` (removed again in 0.1.2). The examples use
+  `_csw`, the standalone workspace of csCMake 1.1.0.
+- The README's stale names and example fixed.
+
+## v0.1.0 (2026-11-22)
+
+The first release. A project describes its build in one Python script (`create_orchestrator()`), and csorchestrator:
+
+- validates it and runs it locally (`csorchestrator run`, or the script itself), over an execution matrix of
+  operating system × architecture × compiler / generator (the csCMake variants);
+- generates its GitHub Actions workflow (`generate-github-workflow`): the matrix job, a release job on tags, the
+  weekly schedule, and the portable SDK (`csorchestratorsdk`) copied next to the script;
+- recipes for the usual steps: checking out repositories, building them with their CMake workflow presets, using the
+  releases of other projects (providers) through their manifests, creating the archives and the release with its
+  `*.csOrchestratorManifest`, deployments and their smoke runs (GUI applications too);
+- reports to the console and as markdown (`--markdown`).
