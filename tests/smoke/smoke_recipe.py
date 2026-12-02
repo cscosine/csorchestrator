@@ -1,7 +1,7 @@
 """The smoke project (plan section 5): fake steps, offline, for the engine, the CLI, and the TUI / GUI by hand.
 
-    csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke describe
-    csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke run -p happy
+    csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
+    csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy      # writes in tests/smoke/_csw only
 
 It grows with the slices (bare repositories, tiny csCMake projects, a local release store).
 """

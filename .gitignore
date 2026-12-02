@@ -33,6 +33,5 @@ CMakeUserPresets.json
 Thumbs.db
 
 # --- project ---
-# what csorchestrator writes in a workspace (run records, bug reports), the developer's own settings and profiles
-.csorchestrator/
+# the developer's own settings and profiles (csorchestrator; the workspace _csw is ignored above)
 cs-workspace.local.toml

@@ -35,7 +35,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - S0d: profiles and the command line.
   - `csorchestrator --recipe <script> run -p <profile>` and `describe [-p <profile>]`; a project script with
     `create_recipe() -> Recipe` (its steps, backend, own profiles and plan rules) can also call `main()` itself.
-    The workspace (default: the script's folder) is created when missing, and said so. Ctrl-C stops the run (its commands killed, the rest skipped); destructive actions are confirmed (`--yes`); exit
+    Two folders, as CMake's source and build folders: the project folder (the script, the developer's
+    `cs-workspace.local.toml`) and the workspace (everything written, `.csorchestrator/` included), by default
+    `<project>/_csw`, made absolute, created when missing and said so; a workspace that is or contains the project
+    folder is refused. Ctrl-C stops the run (its commands killed, the rest skipped); destructive actions are confirmed (`--yes`); exit
     codes: 0 success, 1 failed, 2 nothing ran (wrong recipe, profile or plan), 70 a csorchestrator bug (with its bug
     report), 130 stopped.
   - Profiles: `all`, the recipe's own, the developer's `[profiles.<name>]` in `cs-workspace.local.toml` next to the

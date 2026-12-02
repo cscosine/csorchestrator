@@ -148,9 +148,9 @@ def _local_profile(name: str, table: Any, path: Path) -> Result[Profile]:
     return Result.success(profile)
 
 
-def load_local_profiles(workspace: Path) -> Result[tuple[Profile, ...]]:
+def load_local_profiles(project: Path) -> Result[tuple[Profile, ...]]:
     """The developer's profiles; none when the file is not there."""
-    path = workspace / LOCAL_FILE
+    path = project / LOCAL_FILE
     if not path.is_file():
         return Result.success(())
     try:
@@ -174,9 +174,9 @@ def load_local_profiles(workspace: Path) -> Result[tuple[Profile, ...]]:
     return Result.failure(errors) if errors else Result.success(tuple(profiles))
 
 
-def available_profiles(recipe: tuple[Profile, ...], workspace: Path) -> Result[tuple[Available, ...]]:
+def available_profiles(recipe: tuple[Profile, ...], project: Path) -> Result[tuple[Available, ...]]:
     """Every profile a run can use, by origin; a name used twice is an error (nothing silently overrides)."""
-    local = load_local_profiles(workspace)
+    local = load_local_profiles(project)
     if local.value is None:
         return Result.failure(local.diagnostics)
     found = [

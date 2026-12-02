@@ -14,8 +14,15 @@ SMOKE = Path(smoke_recipe.__file__)
 
 
 class Cli:
-    def __init__(self, workspace: Path) -> None:
-        self.workspace = workspace
+    """The smoke recipe copied into a project folder of its own: the default workspace is ``<project>/_csw``."""
+
+    def __init__(self, tmp_path: Path, *options: str) -> None:
+        self.project = tmp_path / "project"
+        self.project.mkdir()
+        self.script = self.project / "smoke_project.py"
+        self.script.write_text(SMOKE.read_text(encoding="utf-8"), encoding="utf-8")
+        self.options = options
+        self.workspace = self.project / "_csw"
         self.out = io.StringIO()
         self.err = io.StringIO()
         self.questions: list[str] = []
@@ -24,7 +31,7 @@ class Cli:
     def __call__(self, *argv: str) -> int:
         self.out, self.err = io.StringIO(), io.StringIO()
         return main(
-            ["--recipe", str(SMOKE), "--workspace", str(self.workspace), *argv],
+            ["--recipe", str(self.script), *self.options, *argv],
             out=self.out,
             err=self.err,
             confirm=self._confirm,
@@ -35,7 +42,7 @@ class Cli:
         return self.answer
 
     def local(self, text: str) -> None:
-        (self.workspace / LOCAL_FILE).write_text(text, encoding="utf-8")
+        (self.project / LOCAL_FILE).write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
@@ -88,6 +95,7 @@ def test_destructive_actions_are_confirmed(run: Cli) -> None:
     run.local(
         '[profiles.tidy]\nselect = [{ step = "sleep", actions = ["nap"] }, { step = "shell", actions = ["clean"] }]\n'
     )
+    run.workspace.mkdir()
     (run.workspace / smoke_recipe.OUTPUT).write_text("x")
     assert run("run", "-p", "tidy") == ExitCode.INVALID
     assert run.questions == ["destructive: shell (clean). Go on?"]
@@ -165,8 +173,38 @@ def test_the_console_script(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exited.value.code == ExitCode.OK
 
 
-def test_a_missing_workspace_is_created(tmp_path: Path) -> None:
-    run = Cli(tmp_path / "new" / "workspace")
+def test_the_workspace_is_created_where_asked(tmp_path: Path) -> None:
+    run = Cli(tmp_path, "--workspace", str(tmp_path / "elsewhere" / "ws"))
+    run.workspace = tmp_path / "elsewhere" / "ws"
     assert run("run", "-p", "happy") == ExitCode.OK
     assert "workspace" in run.err.getvalue() and "created" in run.err.getvalue()
     assert (run.workspace / smoke_recipe.OUTPUT).exists()
+
+
+def test_relative_paths_are_made_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "p_project.py").write_text(SMOKE.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    out = io.StringIO()
+    code = main(["--recipe", "project/p_project.py", "run", "-p", "happy"], out=out, err=io.StringIO())
+    assert code == ExitCode.OK, out.getvalue()
+    assert (project / "_csw" / smoke_recipe.OUTPUT).read_text() == "smoke"  # the default workspace
+    assert not (project / smoke_recipe.OUTPUT).exists()  # never in the sources
+
+
+@pytest.mark.parametrize("where", [".", ".."])
+def test_a_workspace_that_is_or_contains_the_project_is_refused(tmp_path: Path, where: str) -> None:
+    run = Cli(tmp_path)
+    run.options = ("--workspace", str(run.project / where))
+    assert run("run", "-p", "happy") == ExitCode.INVALID
+    assert "it would write into the sources" in run.err.getvalue()
+    assert not (run.project / smoke_recipe.OUTPUT).exists()
+
+
+def test_the_default_workspace_is_csw_in_the_project(run: Cli) -> None:
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert (run.project / "_csw" / smoke_recipe.OUTPUT).exists()
+    assert (run.project / "_csw" / ".csorchestrator" / "runs").is_dir()
+    written = sorted(p.name for p in run.project.iterdir() if p.name != "__pycache__")  # Python's, on import
+    assert written == ["_csw", "smoke_project.py"]

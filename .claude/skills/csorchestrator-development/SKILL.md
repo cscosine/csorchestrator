@@ -65,9 +65,9 @@ pytest --cov                   # coverage at least 80% (pyproject.toml)
 pre-commit run --all-files     # ruff, mypy strict, import-linter, the launch.json generator
 gh workflow run ci.yml --ref next   # CI on this branch: on demand only
 
-# the smoke project (fake steps, offline), in a scratch workspace
-csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke describe
-csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke run -p happy   # or faults
+# the smoke project (fake steps, offline); it writes only in tests/smoke/_csw (git-ignored)
+csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
+csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy   # or faults
 ```
 
 `.vscode/launch.json` is written by `tools/generate_vscode_launch.py` (a pre-commit hook): never by hand.

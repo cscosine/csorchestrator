@@ -1,5 +1,10 @@
 """The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``.
 
+Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
+developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
+``.csorchestrator/``), by default ``<project>/_csw``; a workspace that is or contains the project folder is refused,
+so the sources are never written to.
+
 A project script can also call ``main(recipe=create_recipe())`` itself. Every command is guarded (B19): an
 unexpected exception is a bug report and the exit code ``INTERNAL``, never a traceback.
 """
@@ -29,6 +34,7 @@ from csorchestrator.engine.profiles import Available, available_profiles, find_p
 from csorchestrator.engine.run_record import RunRecordSink
 
 Confirm = Callable[[str], bool]
+WORKSPACE = "_csw"  # the default workspace in the project folder: csCMake's standalone layout (plan B14)
 
 
 class ExitCode(IntEnum):
@@ -139,7 +145,9 @@ def _describe(session: _Session, args: argparse.Namespace) -> ExitCode:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
     parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
-    parser.add_argument("--workspace", type=Path, help="where it works (default: the folder of the project script)")
+    parser.add_argument(
+        "--workspace", type=Path, help=f"where everything is written (default: {WORKSPACE} next to the project script)"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run the steps a profile selects")
     run.add_argument("-p", "--profile", default=ALL.name, help=f"the profile (default: {ALL.name})")
@@ -158,14 +166,23 @@ def main(
     err: TextIO | None = None,
     confirm: Confirm = _ask,
 ) -> int:
-    """``recipe`` given: the project script calls this itself (``script``: its path, for the default workspace)."""
+    """``recipe`` given: the project script calls this itself (``script``: its path, for the project folder)."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
         args = _parser().parse_args(argv)
     except SystemExit as e:  # argparse: --help, or a usage error it has already printed
         return ExitCode.OK if e.code == 0 else ExitCode.INVALID
     script = args.recipe or script
-    workspace: Path = args.workspace or (script.parent if script is not None else Path.cwd())
+    # absolute: commands run inside the workspace, a relative path would be read from there a second time
+    project = (script.parent if script is not None else Path.cwd()).resolve()
+    workspace: Path = (args.workspace or project / WORKSPACE).resolve()
+    if workspace == project or workspace in project.parents:
+        print(
+            f"error: the workspace {workspace} is or contains the project folder {project}: it would write into the"
+            f" sources\n  hint: leave --workspace out ({WORKSPACE} in the project folder) or give a folder outside",
+            file=err,
+        )
+        return ExitCode.INVALID
     try:
         if recipe is None:
             if script is None:
@@ -179,7 +196,7 @@ def main(
         if not workspace.is_dir():
             workspace.mkdir(parents=True)
             print(f"workspace {workspace} created", file=err)
-        available = available_profiles(recipe.profiles, workspace)
+        available = available_profiles(recipe.profiles, project)
         if available.value is None:
             print("\n".join(diagnostic_lines(available.diagnostics)), file=err)
             return ExitCode.INVALID

@@ -92,22 +92,32 @@
       "justMyCode": false
     },
     {
-      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_missing_workspace_is_created",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "pytest",
-      "args": [
-        "tests/application/test_cli.py::test_a_missing_workspace_is_created"
-      ],
-      "justMyCode": false
-    },
-    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_project_script_calls_main_itself",
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
       "args": [
         "tests/application/test_cli.py::test_a_project_script_calls_main_itself"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_workspace_that_is_or_contains_the_project_is_refused[..]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_a_workspace_that_is_or_contains_the_project_is_refused[..]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_workspace_that_is_or_contains_the_project_is_refused[.]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_a_workspace_that_is_or_contains_the_project_is_refused[.]"
       ],
       "justMyCode": false
     },
@@ -192,6 +202,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_relative_paths_are_made_absolute",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_relative_paths_are_made_absolute"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_run_the_happy_steps",
       "type": "debugpy",
       "request": "launch",
@@ -208,6 +228,26 @@
       "module": "pytest",
       "args": [
         "tests/application/test_cli.py::test_the_console_script"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_default_workspace_is_csw_in_the_project",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_default_workspace_is_csw_in_the_project"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_workspace_is_created_where_asked",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_workspace_is_created_where_asked"
       ],
       "justMyCode": false
     },
