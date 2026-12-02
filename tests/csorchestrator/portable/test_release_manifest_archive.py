@@ -16,10 +16,10 @@ def _install_tree(base: Path) -> Path:
     """An installed library (base/<variant>/mylib) with files at several depths, and its single-variant manifest."""
     lib = base / VARIANT / "mylib"
     (lib / "include" / "mylib" / "detail").mkdir(parents=True)
-    (lib / "include" / "mylib" / "mylib.hpp").write_text("// mylib\n")
-    (lib / "include" / "mylib" / "detail" / "impl.hpp").write_text("// impl\n")
+    (lib / "include" / "mylib" / "mylib.hpp").write_bytes(b"// mylib\n")
+    (lib / "include" / "mylib" / "detail" / "impl.hpp").write_bytes(b"// impl\n")
     (lib / "lib" / "cmake" / "mylib").mkdir(parents=True)
-    (lib / "lib" / "cmake" / "mylib" / "mylibConfig.cmake").write_text("# config\n")
+    (lib / "lib" / "cmake" / "mylib" / "mylibConfig.cmake").write_bytes(b"# config\n")
     (lib / "lib" / "libmylib.a").write_bytes(b"\0" * 64)
     # a shared library and its links, as installed on Linux (libmylib.so -> libmylib.so.2 -> libmylib.so.2.0.0)
     (lib / "lib" / "libmylib.so.2.0.0").write_bytes(b"\1" * 64)
