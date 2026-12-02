@@ -236,9 +236,9 @@ def test_the_run_record(tmp_path: Path) -> None:
         Shell(id="c", script="print(1)"),
     ]
     Executor(plan=_plan(steps), backend=backend, bus=bus, workspace=tmp_path).run()
-    assert record.path is not None and record.path.parent == tmp_path / ".csorchestrator" / "runs"
+    assert record.path is not None and record.path.parent.parent == tmp_path / ".csorchestrator" / "runs"
     data = json.loads(record.path.read_text(encoding="utf-8"))
-    assert data["profile"] == "all" and data["status"] == "failed" and data["notices"] == []
+    assert data["profile"] == "all" and data["state"] == "failed" and data["notices"] == []
     assert [(s["step"]["id"], s["status"]) for s in data["steps"]] == [
         ("c1", "success"),
         ("c2", "reused"),

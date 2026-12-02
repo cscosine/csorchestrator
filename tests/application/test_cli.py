@@ -78,8 +78,8 @@ def test_run_the_happy_steps(run: Cli) -> None:
     assert run("run", "-p", "happy") == ExitCode.OK
     assert (run.workspace / smoke_recipe.OUTPUT).read_text() == "smoke"
     assert "< build [release] (run) success" in run.out.getvalue()
-    (record,) = (run.workspace / ".csorchestrator" / "runs").iterdir()
-    assert json.loads(record.read_text())["status"] == "success"
+    (folder,) = (run.workspace / ".csorchestrator" / "runs").iterdir()
+    assert json.loads((folder / "record.json").read_text())["state"] == "success"
 
 
 def test_a_failure_and_a_bug(run: Cli) -> None:
@@ -208,3 +208,64 @@ def test_the_default_workspace_is_csw_in_the_project(run: Cli) -> None:
     assert (run.project / "_csw" / ".csorchestrator" / "runs").is_dir()
     written = sorted(p.name for p in run.project.iterdir() if p.name != "__pycache__")  # Python's, on import
     assert written == ["_csw", "smoke_project.py"]
+
+
+def test_the_runs_of_the_workspace(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert run("runs") == ExitCode.OK and "0 run(s) in" in run.out.getvalue()
+    assert run("runs", "show") == ExitCode.INVALID and "no run in" in run.err.getvalue()
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert run("run", "-p", "faults") == ExitCode.FAILED
+    assert run("runs") == ExitCode.OK
+    listed = run.out.getvalue().splitlines()
+    assert "faults" in listed[0] and "failed" in listed[0] and "happy" in listed[1] and "2 run(s)" in listed[2]
+    last = run.out.getvalue().split()[0]
+    assert run("runs", "show") == ExitCode.OK
+    shown = run.out.getvalue()
+    assert f"run {last}: profile faults" in shown and "error: failed on purpose [smoke.fail]" in shown
+    assert run("runs", "show", last[:-2], "--log") == ExitCode.OK and run.out.getvalue() == shown
+    first = listed[1].split()[0]
+    assert run("runs", "show", first) == ExitCode.OK
+    assert "log " in run.out.getvalue() and "| " not in run.out.getvalue()
+    assert run("runs", "show", first, "--log") == ExitCode.OK and "        | " in run.out.getvalue()
+    assert run("runs", "show", "nope") == ExitCode.INVALID and "matches none" in run.err.getvalue()
+    assert run("runs", "clean") == ExitCode.INVALID and run.questions[-1].startswith("delete every run")
+    run.answer = True
+    assert run("runs", "clean") == ExitCode.OK and "2 run(s) deleted" in run.out.getvalue()
+
+
+def test_the_runs_do_not_load_the_recipe(run: Cli) -> None:
+    run.script.write_text("raise SystemExit('not loaded')", encoding="utf-8")
+    assert run("runs", "clean", "--yes") == ExitCode.OK
+
+
+def test_a_run_prunes_the_history(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "KEEP", 2)
+    for _ in range(3):
+        assert run("run", "-p", "happy") == ExitCode.OK
+    assert len(list((run.workspace / ".csorchestrator" / "runs").iterdir())) == 2
+
+
+def test_show_a_record_with_notices_and_a_missing_log(run: Cli) -> None:
+    runs = run.workspace / ".csorchestrator" / "runs"
+    diagnostic = {"level": "error", "code": "x.y", "message": "it broke", "step": None, "hint": "do this"}
+    step = {"id": "a", "scope": "common", "label": "a"}
+    record = {
+        "run_id": "r1",
+        "profile": "all",
+        "started": "t",
+        "state": "running",
+        "steps": [{"number": 1, "step": step, "action_number": 1, "action": "run", "status": "failed",
+                   "duration_s": 1.0, "diagnostics": [diagnostic], "log": "logs/1.1-a.run.log"},
+                  {"number": 2, "step": {**step, "label": "b"}, "status": "reused", "by": step}],
+        "notices": [diagnostic],
+    }  # fmt: skip
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "record.json").write_text(json.dumps(record), encoding="utf-8")
+    (runs / "r0").mkdir()
+    assert run("runs") == ExitCode.OK
+    assert "r1  all" in run.out.getvalue() and "running" in run.out.getvalue()
+    assert "warning: the record of run r0 cannot be read" in run.err.getvalue()
+    assert run("runs", "show", "r1", "--log") == ExitCode.OK
+    shown = run.out.getvalue()
+    assert "b                                reused      done by a" in shown
+    assert "1.1-a.run.log: missing" in shown and "  notices:\n    error: it broke [x.y]\n      hint: do this" in shown

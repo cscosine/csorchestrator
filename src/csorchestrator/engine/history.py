@@ -1,0 +1,172 @@
+"""The history of the runs: the run folders of a workspace, read back for display, pruned, cleaned (B17: never read
+to decide what runs)."""
+
+import json
+import shutil
+from dataclasses import dataclass
+from enum import Enum, StrEnum
+from pathlib import Path
+from typing import Any
+
+from csorchestrator.domain.diagnostic import Diagnostic, Level
+from csorchestrator.domain.result import Result
+from csorchestrator.engine.run_record import RECORD, RUNS
+
+KEEP = 50  # the runs kept by the automatic pruning
+
+
+class HistoryCode(StrEnum):
+    NO_RUNS = "history.none"
+    RUN_UNKNOWN = "history.run.unknown"
+    RUN_AMBIGUOUS = "history.run.ambiguous"
+    RECORD_UNREADABLE = "history.record.unreadable"
+
+
+class RunState(Enum):
+    RUNNING = "running"  # not ended: still running, or stopped by a crash
+    SUCCESS = "success"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+class StepOutcome(Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    SKIPPED = "skipped"
+    REUSED = "reused"
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordedDiagnostic:
+    """A diagnostic as recorded: its code is the recorded text (display only)."""
+
+    level: Level
+    code: str
+    message: str
+    hint: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordedStep:
+    number: int  # the step's position in the plan
+    action_number: int | None  # the action's position in the step; none for a skipped or reused step
+    label: str
+    outcome: StepOutcome
+    action: str | None  # none for a skipped or reused step
+    duration_s: float | None
+    reason: str | None  # why it was skipped
+    by: str | None  # the step that did its work
+    diagnostics: tuple[RecordedDiagnostic, ...]
+    log: Path | None  # absolute; none when the action wrote nothing
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordedRun:
+    run_id: str
+    folder: Path
+    profile: str
+    started: str
+    state: RunState
+    duration_s: float | None
+    steps: tuple[RecordedStep, ...]
+    notices: tuple[RecordedDiagnostic, ...]
+    diagnostics: tuple[RecordedDiagnostic, ...]
+
+
+def _diagnostics(items: list[dict[str, Any]]) -> tuple[RecordedDiagnostic, ...]:
+    return tuple(
+        RecordedDiagnostic(level=Level(d["level"]), code=d["code"], message=d["message"], hint=d.get("hint"))
+        for d in items
+    )
+
+
+def _run(folder: Path, data: dict[str, Any]) -> RecordedRun:
+    steps = tuple(
+        RecordedStep(
+            number=s["number"],
+            action_number=s.get("action_number"),
+            label=s["step"]["label"],
+            outcome=StepOutcome(s["status"]),
+            action=s.get("action"),
+            duration_s=s.get("duration_s"),
+            reason=s.get("reason"),
+            by=s["by"]["label"] if "by" in s else None,
+            diagnostics=_diagnostics(s.get("diagnostics", [])),
+            log=folder / s["log"] if s.get("log") else None,
+        )
+        for s in data["steps"]
+    )
+    return RecordedRun(
+        run_id=data["run_id"],
+        folder=folder,
+        profile=data["profile"],
+        started=data["started"],
+        state=RunState(data["state"]),
+        duration_s=data.get("duration_s"),
+        steps=steps,
+        notices=_diagnostics(data.get("notices", [])),
+        diagnostics=_diagnostics(data.get("diagnostics", [])),
+    )
+
+
+class RunHistory:
+    def __init__(self, workspace: Path) -> None:
+        self.root = workspace / RUNS
+
+    def _folders(self) -> list[Path]:
+        """Newest first: a run id starts with its UTC time."""
+        if not self.root.is_dir():
+            return []
+        return sorted((p for p in self.root.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True)
+
+    def read(self, folder: Path) -> Result[RecordedRun]:
+        try:
+            data = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+            return Result.success(_run(folder, data))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return Result.failure(
+                [
+                    Diagnostic.error(
+                        HistoryCode.RECORD_UNREADABLE,
+                        f"the record of run {folder.name} cannot be read: {type(e).__name__}: {e}",
+                        hint="runs clean deletes the history",
+                    )
+                ]
+            )
+
+    def runs(self) -> Result[tuple[RecordedRun, ...]]:
+        """Every run, newest first; an unreadable record is a warning, the others are still listed."""
+        runs: list[RecordedRun] = []
+        warnings: list[Diagnostic] = []
+        for folder in self._folders():
+            read = self.read(folder)
+            if read.value is not None:
+                runs.append(read.value)
+            warnings += [Diagnostic.warning(d.code, d.message, hint=d.hint) for d in read.errors]
+        return Result.success(tuple(runs), warnings)
+
+    def find(self, run_id: str | None) -> Result[RecordedRun]:
+        """A run by its id or a unique start of it; the last run without one."""
+        folders = self._folders()
+        if not folders:
+            return Result.failure([Diagnostic.error(HistoryCode.NO_RUNS, f"no run in {self.root}")])
+        if run_id is None:
+            return self.read(folders[0])
+        matches = [f for f in folders if f.name.startswith(run_id)]
+        if len(matches) == 1:
+            return self.read(matches[0])
+        code = HistoryCode.RUN_AMBIGUOUS if matches else HistoryCode.RUN_UNKNOWN
+        found = ", ".join(f.name for f in matches) if matches else "none"
+        return Result.failure([Diagnostic.error(code, f"run {run_id!r}: matches {found}", hint="runs lists them")])
+
+    def prune(self, keep: int = KEEP) -> int:
+        """Delete all but the newest ``keep`` runs; how many were deleted."""
+        old = self._folders()[keep:]
+        for folder in old:
+            shutil.rmtree(folder, ignore_errors=True)
+        return len(old)
+
+    def clean(self) -> int:
+        """Delete every run; how many were deleted."""
+        return self.prune(keep=0)

@@ -21,8 +21,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - `Backend[C]`: handlers per step type, its context type, its state across the run (`begin` / `finish`).
     `LocalBackend` and `LocalContext.run()`: commands in their own process group, no stdin, output line by line,
     killed with their whole tree on a stop (the step `interrupted`; the command's result `process.interrupted`).
-  - `EventBus` (ordered, thread-safe), the console sink, the run record (`.csorchestrator/runs/<run id>.json`). An
-    output that fails is dropped without stopping the run, and told at once (`RunNotice`) and at the end.
+  - `EventBus` (ordered, thread-safe), the console sink, the run record. An output that fails is dropped without
+    stopping the run, and told at once (`RunNotice`) and at the end.
   - The plan validates the whole recipe whatever the profile selects: a step's own rules (`Step.validate()`), claims
     (`Step.claims()`: two steps writing one place differently is an error; the same work is done once, `Reused`;
     `StepContext.claim()` at run time, checked at once), plan rules across steps (`make_plan(rules=)`).
@@ -47,6 +47,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     common step is in every variant). A name defined twice or an unknown key is an error. No string is parsed: in
     code a profile is built from types (`Selection`, `StepTarget`, `NamedActions`, `OnlyVariants`). Tags are
     validated like step ids.
+  - The history of the runs: a folder per run in `<workspace>/.csorchestrator/runs/<run id>/` (the id starts with
+    the UTC start time), with `record.json` (each step and action: status, duration, diagnostics; written whole, at
+    the start with the state `running` and at the end) and `logs/<n>.<m>-<step>.<action>.log` (the whole output of
+    each action, numbered by the step's and the action's position, in the order they ran). The last 50 runs are
+    kept. `runs` lists them, `runs show [ID] [--log]` shows one (the last by default, or a unique start of its id;
+    `--log` with the output), `runs clean [--yes]` deletes them; none of them loads the recipe.
   - The smoke project, `tests/smoke/smoke_recipe.py`: `Sleep` (extra `nap`), `Shell` (extra `clean`, destructive),
     `LongOutput`, two variants of one step, `Fail`, `Raise`; profiles `happy` and `faults`.
 

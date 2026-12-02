@@ -68,6 +68,7 @@ gh workflow run ci.yml --ref next   # CI on this branch: on demand only
 # the smoke project (fake steps, offline); it writes only in tests/smoke/_csw (git-ignored)
 csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
 csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy   # or faults
+csorchestrator --recipe tests/smoke/smoke_recipe.py runs show --log  # the last run, with each step's output
 ```
 
 `.vscode/launch.json` is written by `tools/generate_vscode_launch.py` (a pre-commit hook): never by hand.

@@ -43,7 +43,8 @@ T = TypeVar("T")
 
 
 def new_run_id() -> str:
-    return f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+    """``20261203T101215.123Z-1a2b3c``: the UTC start to the millisecond first, so that the ids sort by time."""
+    return f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S.%f')[:-3]}Z-{uuid.uuid4().hex[:6]}"
 
 
 @dataclass(frozen=True, kw_only=True)

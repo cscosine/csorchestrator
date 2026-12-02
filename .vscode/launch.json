@@ -102,6 +102,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_run_prunes_the_history",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_a_run_prunes_the_history"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_workspace_that_is_or_contains_the_project_is_refused[..]",
       "type": "debugpy",
       "request": "launch",
@@ -222,6 +232,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_show_a_record_with_notices_and_a_missing_log",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_show_a_record_with_notices_and_a_missing_log"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_console_script",
       "type": "debugpy",
       "request": "launch",
@@ -238,6 +258,26 @@
       "module": "pytest",
       "args": [
         "tests/application/test_cli.py::test_the_default_workspace_is_csw_in_the_project"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_runs_do_not_load_the_recipe",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_runs_do_not_load_the_recipe"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_runs_of_the_workspace",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_runs_of_the_workspace"
       ],
       "justMyCode": false
     },
@@ -932,6 +972,46 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/engine/test_history \u2192 test_a_run_read_back",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_history.py::test_a_run_read_back"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_history \u2192 test_an_unreadable_record_is_a_warning_in_the_list",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_history.py::test_an_unreadable_record_is_a_warning_in_the_list"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_history \u2192 test_find_by_a_unique_start_of_the_id",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_history.py::test_find_by_a_unique_start_of_the_id"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_history \u2192 test_prune_and_clean",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_history.py::test_prune_and_clean"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/engine/test_profiles \u2192 test_a_name_used_twice_is_an_error",
       "type": "debugpy",
       "request": "launch",
@@ -1152,6 +1232,56 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/engine/test_run_record \u2192 test_a_log_still_open_at_the_end_is_closed",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_run_record.py::test_a_log_still_open_at_the_end_is_closed"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_run_record \u2192 test_log_names",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_run_record.py::test_log_names"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_run_record \u2192 test_the_numbering_of_a_plan",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_run_record.py::test_the_numbering_of_a_plan"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_run_record \u2192 test_the_record_says_running_until_the_end",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_run_record.py::test_the_record_says_running_until_the_end"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/engine/test_run_record \u2192 test_the_run_folder_numbers_the_logs_in_the_order_they_ran",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/engine/test_run_record.py::test_the_run_folder_numbers_the_logs_in_the_order_they_ran"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/foundation/test_cancel \u2192 test_a_callback_registered_after_cancel_runs_at_once",
       "type": "debugpy",
       "request": "launch",
@@ -1178,6 +1308,26 @@
       "module": "pytest",
       "args": [
         "tests/foundation/test_cancel.py::test_sleep_runs_out_when_not_cancelled"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_files \u2192 test_a_failed_write_keeps_the_old_content",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_files.py::test_a_failed_write_keeps_the_old_content"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_files \u2192 test_written_whole_in_a_new_folder",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_files.py::test_written_whole_in_a_new_folder"
       ],
       "justMyCode": false
     },

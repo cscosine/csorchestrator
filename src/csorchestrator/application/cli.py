@@ -1,4 +1,4 @@
-"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``.
+"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``, ``runs``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.recipe_file import load_recipe
@@ -30,6 +30,7 @@ from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
 from csorchestrator.engine.executor import Executor
 from csorchestrator.engine.guard import internal_error, write_bug_report
+from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
 from csorchestrator.engine.profiles import Available, available_profiles, find_profile
 from csorchestrator.engine.run_record import RunRecordSink
 
@@ -81,6 +82,7 @@ def _run(session: _Session, args: argparse.Namespace, confirm: Confirm) -> ExitC
         if not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
             print("nothing done: destructive actions not confirmed (--yes to confirm)", file=session.err)
             return ExitCode.INVALID
+    RunHistory(session.workspace).prune(keep=KEEP - 1)  # with this run: KEEP
     bus = EventBus()
     bus.subscribe(ConsoleSink(session.out, session.err))
     bus.subscribe(RunRecordSink(session.workspace))
@@ -142,6 +144,83 @@ def _describe(session: _Session, args: argparse.Namespace) -> ExitCode:
     return ExitCode.OK
 
 
+def _duration(seconds: float | None) -> str:
+    return f"{seconds:.1f}s" if seconds is not None else "-"
+
+
+def _recorded_lines(diagnostics: tuple[RecordedDiagnostic, ...], indent: str) -> list[str]:
+    lines = []
+    for d in diagnostics:
+        lines.append(f"{indent}{d.level.value}: {d.message} [{d.code}]")
+        if d.hint:
+            lines.append(f"{indent}  hint: {d.hint}")
+    return lines
+
+
+def _step_line(step: RecordedStep) -> str:
+    number = f"{step.number}.{step.action_number}" if step.action_number is not None else f"{step.number}"
+    label = f"{step.label} ({step.action})" if step.action is not None else step.label
+    match step.outcome:
+        case StepOutcome.SKIPPED:
+            detail = step.reason or ""
+        case StepOutcome.REUSED:
+            detail = f"done by {step.by}"
+        case StepOutcome.SUCCESS | StepOutcome.FAILED | StepOutcome.INTERRUPTED:
+            detail = _duration(step.duration_s)
+        case _:  # pragma: no cover - mypy proves every outcome is matched
+            assert_never(step.outcome)
+    return f"  {number:>5} {label:<32} {step.outcome.value:<11} {detail}"
+
+
+def _show(run: RecordedRun, with_log: bool) -> list[str]:
+    lines = [
+        f"run {run.run_id}: profile {run.profile}, started {run.started}, {run.state.value},"
+        f" {_duration(run.duration_s)}",
+        f"  folder {run.folder}",
+    ]
+    for step in run.steps:
+        lines.append(_step_line(step))
+        lines += _recorded_lines(step.diagnostics, "        ")
+        if step.log is None:
+            continue
+        if not with_log:
+            lines.append(f"        log {step.log}")
+        elif step.log.is_file():
+            lines += [f"        | {line}" for line in step.log.read_text(encoding="utf-8").splitlines()]
+        else:
+            lines.append(f"        log {step.log}: missing")
+    if run.notices:
+        lines += ["  notices:", *_recorded_lines(run.notices, "    ")]
+    lines += _recorded_lines(run.diagnostics, "  ")
+    return lines
+
+
+def _runs(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, confirm: Confirm) -> ExitCode:
+    """The history of the runs (B17): list, show one (the last by default), clean."""
+    history = RunHistory(workspace)
+    match args.runs_command:
+        case "show":
+            found = history.find(args.id)
+            if found.value is None:
+                print("\n".join(diagnostic_lines(found.diagnostics)), file=err)
+                return ExitCode.INVALID
+            print("\n".join(_show(found.value, args.log)), file=out, flush=True)
+        case "clean":
+            if not args.yes and not confirm(f"delete every run in {history.root}?"):
+                print("nothing deleted (--yes to confirm)", file=err)
+                return ExitCode.INVALID
+            print(f"{history.clean()} run(s) deleted", file=out)
+        case _:
+            listed = history.runs()
+            if listed.diagnostics:
+                print("\n".join(diagnostic_lines(listed.diagnostics)), file=err)
+            runs = listed.value or ()
+            lines = [f"{r.run_id}  {r.profile:<16} {r.state.value:<11} {_duration(r.duration_s)}" for r in runs]
+            lines.append(f"{len(runs)} run(s) in {history.root}; runs show [ID] [--log]")
+            print("\n".join(lines), file=out, flush=True)
+    return ExitCode.OK
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
     parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
@@ -154,6 +233,13 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--yes", action="store_true", help="confirm destructive actions without asking")
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
+    runs = commands.add_parser("runs", help=f"the runs of the workspace (the last {KEEP} are kept)")
+    runs_commands = runs.add_subparsers(dest="runs_command")
+    show = runs_commands.add_parser("show", help="what a run did (the last one by default)")
+    show.add_argument("id", nargs="?", help="the run id, or a unique start of it")
+    show.add_argument("--log", action="store_true", help="also the output of each step")
+    clean = runs_commands.add_parser("clean", help="delete every run")
+    clean.add_argument("--yes", action="store_true", help="without asking")
     return parser
 
 
@@ -184,6 +270,8 @@ def main(
         )
         return ExitCode.INVALID
     try:
+        if args.command == "runs":  # reads the workspace only: the recipe is not loaded
+            return _runs(workspace, args, out, err, confirm)
         if recipe is None:
             if script is None:
                 print("error: no project script: --recipe <file>", file=err)
