@@ -35,6 +35,23 @@ foundation    file system, git, hashing, processes
   command, UI action) has a guard that turns an unexpected exception into a report (B19), with a test injecting the
   fault.
 - No hidden state (B17): what csorchestrator writes is a cache, a log, or the developer's own file.
+- Complete or absent: a handler's output is either whole or not there, so a stop or a crash at any moment leaves
+  nothing half-made (download or extract to a temporary path in the same folder, then rename; a clone likewise). A
+  command stopped by the user is a not-ok `Result` (`process.interrupted`): the handler must not record the work as
+  done; the executor reports the step as interrupted, not failed.
+- Types decide, strings do not: a closed set is an `Enum` or a union matched with `match` + `assert_never` (events,
+  plan decisions, process outcomes); an open one is an interface with methods (`Target`, `ActionChoice`, `Scope`,
+  `Resource`). `None` means "no such data", never a category. Strings are user identifiers (step ids, tags, action
+  names) and prose. Each module has a `StrEnum` of its diagnostic codes.
+- `make_plan` validates the whole recipe, like a compiler, whatever the profile selects: each step's generic rules
+  and its own (`Step.validate()`), the claims of every step against each other (`Step.claims()`: two steps never
+  write one place differently; the same work is done once), the plan rules (`rules=`, checks across steps). What
+  needs I/O is the backend's `check()`, on the selected steps only, before the first step.
+- One plan holds every variant of the matrix (`Step.scope`: `Common` or `PerVariant`); a step is its `StepKey` (id
+  and scope as fields, never encoded in the id); a backend keeps its state
+  across the whole run in its `BackendRun` (`begin` → `context` per action → `finish`). The executor is the same for
+  every backend: it runs locally, it will write the GitHub workflow (S7), failing first and loud in both.
+- Commands get no stdin: a command that asks a question fails instead of hanging.
 
 ## Commands
 

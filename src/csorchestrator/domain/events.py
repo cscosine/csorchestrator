@@ -4,19 +4,15 @@ from dataclasses import dataclass
 from enum import Enum
 
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.plan import Plan
+from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.plan import Plan, SkipReason
+from csorchestrator.foundation.stream import Stream as Stream  # re-exported: the stream of a StepOutput
 
 
 class Status(Enum):
     SUCCESS = "success"
     FAILED = "failed"
     INTERRUPTED = "interrupted"  # stopped on request
-    SKIPPED = "skipped"
-
-
-class Stream(Enum):
-    STDOUT = "stdout"
-    STDERR = "stderr"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -33,20 +29,20 @@ class RunStarted(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class StepStarted(Event):
-    step_id: str
+    step: StepKey
     action: str
 
 
 @dataclass(frozen=True, kw_only=True)
 class StepOutput(Event):
-    step_id: str
+    step: StepKey
     line: str
     stream: Stream = Stream.STDOUT
 
 
 @dataclass(frozen=True, kw_only=True)
 class StepFinished(Event):
-    step_id: str
+    step: StepKey
     action: str
     status: Status
     duration_s: float
@@ -55,8 +51,24 @@ class StepFinished(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class StepSkipped(Event):
-    step_id: str
-    reason: str
+    step: StepKey
+    reason: SkipReason
+
+
+@dataclass(frozen=True, kw_only=True)
+class StepReused(Event):
+    """The step's work is done by an earlier one, ``by`` (the same claims and actions)."""
+
+    step: StepKey
+    by: StepKey
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunNotice(Event):
+    """A problem of the run itself, told when it happens (e.g. an output that failed and was dropped); also in the
+    ``RunFinished`` diagnostics."""
+
+    diagnostic: Diagnostic
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -64,3 +76,7 @@ class RunFinished(Event):
     status: Status
     duration_s: float
     diagnostics: tuple[Diagnostic, ...] = ()
+
+
+RunEvent = RunStarted | StepStarted | StepOutput | StepFinished | StepSkipped | StepReused | RunNotice | RunFinished
+"""Every event of a run: a sink matches them all (``match`` + ``assert_never``), so a new event is never ignored."""

@@ -1,0 +1,67 @@
+"""The local backend: runs the steps on this machine."""
+
+from collections.abc import Mapping, Sequence
+from enum import StrEnum
+from pathlib import Path
+from typing import assert_never
+
+from csorchestrator.backends.backend import Backend, BackendRun, RunInfo, StepContext
+from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.result import Result
+from csorchestrator.domain.step import Action, Step
+from csorchestrator.foundation.process import Exited, Stopped, run_process
+
+
+class LocalCode(StrEnum):
+    PROCESS_START = "process.start"
+    PROCESS_EXIT = "process.exit"
+    PROCESS_INTERRUPTED = "process.interrupted"
+
+
+class LocalRun(BackendRun["LocalContext"]):
+    """The state of one local run, shared by its steps across every variant (filled by the step kinds of S1-S3)."""
+
+    def __init__(self, info: RunInfo) -> None:
+        self.info = info
+
+    def context(self, step: Step, action: Action) -> "LocalContext":
+        return LocalContext(info=self.info, step=step, action=action, run_state=self)
+
+
+class LocalContext(StepContext):
+    def __init__(self, *, info: RunInfo, step: Step, action: Action, run_state: LocalRun) -> None:
+        super().__init__(info=info, step=step, action=action)
+        self.run_state = run_state
+
+    def run(
+        self, command: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    ) -> Result[None]:
+        """Run a command (no stdin), its output as ``StepOutput`` events.
+
+        Not ok when the command cannot start, exits non-zero, or is stopped (``process.interrupted``: the handler
+        must not record its work as done; the executor reports the step as interrupted, not failed).
+        """
+        try:
+            outcome = run_process(command, self.output, self.info.token, cwd=cwd or self.info.workspace, env=env)
+        except OSError as e:
+            return self._error(LocalCode.PROCESS_START, f"cannot run {command[0]!r}: {e}")
+        match outcome:
+            case Stopped():
+                return self._error(LocalCode.PROCESS_INTERRUPTED, f"{command[0]!r} stopped on request")
+            case Exited(code=0):
+                return Result.success(None)
+            case Exited(code=code):
+                return self._error(LocalCode.PROCESS_EXIT, f"{command[0]!r} exited with code {code}")
+            case _:  # pragma: no cover - every outcome is matched above
+                assert_never(outcome)
+
+    def _error(self, code: LocalCode, message: str) -> Result[None]:
+        return Result.failure([Diagnostic.error(code, message, step=self.step.key)])
+
+
+class LocalBackend(Backend[LocalContext]):
+    def __init__(self, name: str = "local") -> None:
+        super().__init__(name)
+
+    def begin(self, info: RunInfo) -> LocalRun:
+        return LocalRun(info)

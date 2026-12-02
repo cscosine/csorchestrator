@@ -1,9 +1,15 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import PurePosixPath
 
+from csorchestrator.domain.claims import Claim, ClaimCode, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
-from csorchestrator.domain.plan import make_plan
-from csorchestrator.domain.profile import ALL, Profile, Selection
+from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason, make_plan
+from csorchestrator.domain.profile import ALL, Profile, ProfileCode, Selection
+from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
 
 INSTALL = Action(name="install")
@@ -14,6 +20,13 @@ DOWNLOAD = Step(id="download/eigen3", tags=frozenset({"libs"}), default=NET)
 CORE = Step(id="build/csCore", tags=frozenset({"libs", "build"}), needs=("download/eigen3",), extras=(INSTALL, CLEAN))
 LIE = Step(id="build/csLie", tags=frozenset({"build"}), needs=("build/csCore",))
 STEPS = [DOWNLOAD, CORE, LIE]
+LINUX = PerVariant(Variant("linux"))
+MAC = PerVariant(Variant("mac"))
+
+
+class Code(StrEnum):
+    DOWNLOAD_URL = "download.url"
+    RULE = "rule.found"
 
 
 def _codes(diagnostics: Iterable[Diagnostic]) -> list[str]:
@@ -29,7 +42,7 @@ def test_all_runs_every_default_action() -> None:
     result = make_plan(STEPS, ALL)
     assert result.ok and result.value is not None and result.diagnostics == ()
     plan = result.value
-    assert plan.profile == "all"
+    assert plan.profile is ALL
     assert [(e.step.id, [a.name for a in e.actions]) for e in plan.selected] == [
         ("download/eigen3", ["run"]),
         ("build/csCore", ["run"]),
@@ -42,14 +55,16 @@ def test_a_profile_selects_actions_and_skips_the_rest_with_a_warning() -> None:
     result = make_plan(STEPS, _profile("build/csCore:run+install", "build/csCore:install+clean"))
     assert result.ok and result.value is not None
     plan = result.value
-    core = plan.entry("build/csCore")
+    core = plan.entry(StepKey("build/csCore"))
     assert core is not None and [a.name for a in core.actions] == ["run", "install", "clean"]
-    lie = plan.entry("build/csLie")
-    assert lie is not None and not lie.selected and lie.skipped == "not in profile 'p'"
-    assert plan.entry("nothing") is None
+    assert core.decision.describe() == "runs run, install, clean"
+    lie = plan.entry(StepKey("build/csLie"))
+    assert lie is not None and lie.decision == Skipped(SkipReason.NOT_IN_PROFILE) and lie.actions == ()
+    assert lie.decision.describe() == "not in the profile"
+    assert plan.entry(StepKey("nothing")) is None
     assert plan.effects == {Effect.DESTRUCTIVE}
-    assert _codes(result.warnings) == ["plan.needs.skipped"]
-    assert result.warnings[0].step_id == "build/csCore"
+    assert _codes(result.warnings) == [PlanCode.NEEDS_SKIPPED]
+    assert result.warnings[0].step == StepKey("build/csCore")
 
 
 def test_a_tag_selects_its_steps() -> None:
@@ -62,11 +77,18 @@ def test_profile_errors_are_all_reported() -> None:
     result = make_plan(STEPS, _profile("tag:nothing", "build/csLie:clean", "missing"))
     assert not result.ok and result.value is None
     assert _codes(result.errors) == [
-        "profile.selection.nothing",
-        "profile.action.unknown",
-        "profile.selection.nothing",
+        ProfileCode.SELECTION_NOTHING,
+        ProfileCode.ACTION_UNKNOWN,
+        ProfileCode.SELECTION_NOTHING,
     ]
+    assert result.errors[0].message == "profile 'p': tag:nothing selects no step"
+    assert result.errors[1].message == "profile 'p': 'build/csLie' has no action 'clean'"
     assert result.errors[1].hint == "its actions: run"
+
+
+def test_an_empty_profile_is_an_error() -> None:
+    result = make_plan(STEPS, Profile(name="empty"))
+    assert _codes(result.errors) == [ProfileCode.EMPTY]
 
 
 def test_step_errors_are_all_reported() -> None:
@@ -86,3 +108,114 @@ def test_step_errors_are_all_reported() -> None:
         "step.needs.unknown",
         "step.id.duplicate",
     ]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Download(Step):
+    url: str = ""
+
+    def validate(self) -> tuple[Diagnostic, ...]:
+        if self.url.startswith("https://"):
+            return ()
+        return (Diagnostic.error(Code.DOWNLOAD_URL, f"not an https URL: {self.url!r}", step=self.key),)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Broken(Step):
+    def validate(self) -> tuple[Diagnostic, ...]:
+        raise ValueError("bug")
+
+    def claims(self) -> tuple[Claim, ...]:
+        raise KeyError("bug")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Checkout(Step):
+    repo: str
+    folder: str
+
+    def claims(self) -> tuple[Claim, ...]:
+        return (Claim(Folder(PurePosixPath(self.folder)), f"git {self.repo}@main"),)
+
+
+def test_a_step_type_adds_its_own_rules_checked_on_every_step() -> None:
+    good = _Download(id="good", url="https://example.org/a.tar.gz")
+    bad = _Download(id="bad", url="ftp://example.org/a")
+    result = make_plan([good, bad], _profile("good"))  # "bad" is not selected: still checked, like a compiler
+    assert not result.ok and [(d.code, d.step) for d in result.errors] == [(Code.DOWNLOAD_URL, StepKey("bad"))]
+
+
+def test_step_code_that_raises_is_reported() -> None:
+    result = make_plan([_Broken(id="x")], ALL)
+    assert _codes(result.errors) == [PlanCode.STEP_VALIDATE_CRASHED, PlanCode.STEP_CLAIMS_CRASHED]
+    assert "ValueError: bug" in result.errors[0].message and "_Broken" in result.errors[0].message
+
+
+def test_two_steps_writing_one_folder_differently_is_an_error_even_if_not_selected() -> None:
+    steps = [
+        _Checkout(id="checkout/a", repo="csCore", folder="src/a"),
+        _Checkout(id="checkout/b", repo="csLie", folder="src/a"),
+    ]
+    result = make_plan(steps, _profile("checkout/a"))
+    assert [(d.code, d.step) for d in result.errors] == [(ClaimCode.CONFLICT, StepKey("checkout/b"))]
+
+
+def test_the_same_work_is_done_once() -> None:
+    steps: list[Step] = [
+        _Checkout(id="checkout/core", repo="csCore", folder="src/core", scope=LINUX),
+        _Checkout(id="checkout/core", repo="csCore", folder="src/core", scope=MAC),
+        Step(id="plain-1"),
+        Step(id="plain-2"),  # no claims: never merged
+    ]
+    result = make_plan(steps, ALL)
+    assert result.ok and result.value is not None
+    decisions = [e.decision for e in result.value.entries]
+    assert (
+        decisions[1] == Reused(by=StepKey("checkout/core", LINUX))
+        and decisions[1].describe() == "done by 'checkout/core [linux]'"
+    )
+    assert [type(d) for d in decisions] == [Selected, Reused, Selected, Selected]
+    assert [e.step.key.describe() for e in result.value.selected] == ["checkout/core [linux]", "plain-1", "plain-2"]
+
+
+def test_plan_rules_see_every_step() -> None:
+    def one_build_per_tag(steps: Sequence[Step]) -> list[Diagnostic]:
+        return [Diagnostic.warning(Code.RULE, f"{len(steps)} steps")]
+
+    def broken_rule(steps: Sequence[Step]) -> list[Diagnostic]:
+        raise RuntimeError("rule bug")
+
+    warned = make_plan(STEPS, ALL, rules=[one_build_per_tag])
+    assert warned.ok and [(d.code, d.message) for d in warned.warnings] == [(Code.RULE, "3 steps")]
+    failed = make_plan(STEPS, ALL, rules=[broken_rule])
+    assert _codes(failed.errors) == [PlanCode.RULE_CRASHED] and "broken_rule" in failed.errors[0].message
+
+
+def test_a_step_is_its_id_and_scope() -> None:
+    steps = [
+        Step(id="checkout/core"),
+        Step(id="build/core", scope=LINUX, needs=("checkout/core",)),  # the common checkout
+        Step(id="build/core", scope=MAC, needs=("checkout/core",)),  # the same id in another variant: another step
+        Step(id="test/core", scope=LINUX, needs=("build/core",)),  # the build of its own variant
+    ]
+    result = make_plan(steps, ALL)
+    assert result.ok and result.value is not None
+    assert [e.step.key.describe() for e in result.value.selected] == [
+        "checkout/core",
+        "build/core [linux]",
+        "build/core [mac]",
+        "test/core [linux]",
+    ]
+    only_linux = make_plan(steps, _profile("test/core"))
+    assert [d.step for d in only_linux.warnings] == [StepKey("test/core", LINUX)]  # needs build/core [linux]
+
+
+def test_the_same_id_twice_in_one_scope_is_a_duplicate() -> None:
+    result = make_plan(
+        [Step(id="a", scope=LINUX), Step(id="a", scope=LINUX), Step(id="b", scope=MAC, needs=("x",))], ALL
+    )
+    assert [(d.code, d.step) for d in result.errors] == [
+        (PlanCode.STEP_ID_DUPLICATE, StepKey("a", LINUX)),
+        (PlanCode.STEP_NEEDS_UNKNOWN, StepKey("b", MAC)),
+    ]
+    assert result.errors[0].message == "two steps are 'a [linux]'"

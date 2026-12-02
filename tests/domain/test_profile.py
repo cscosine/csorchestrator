@@ -1,29 +1,48 @@
 import pytest
 
-from csorchestrator.domain.profile import ALL, Selection
+from csorchestrator.domain.profile import (
+    ALL,
+    DEFAULT,
+    ActionChoice,
+    AllSteps,
+    NamedActions,
+    ProfileCode,
+    Selection,
+    StepTarget,
+    TagTarget,
+    Target,
+)
+from csorchestrator.domain.step import Step
 
 
 @pytest.mark.parametrize(
-    ("text", "target", "tag", "actions"),
+    ("text", "target", "actions"),
     [
-        ("build/csCore", "build/csCore", None, ()),
-        ("build/csCore:build+install", "build/csCore", None, ("build", "install")),
-        ("tag:libs", "tag:libs", "libs", ()),
-        (" tag:libs:clean ", "tag:libs", "libs", ("clean",)),
+        ("build/csCore", StepTarget("build/csCore"), DEFAULT),
+        ("build/csCore:build+install", StepTarget("build/csCore"), NamedActions(("build", "install"))),
+        ("tag:libs", TagTarget("libs"), DEFAULT),
+        (" tag:libs:clean ", TagTarget("libs"), NamedActions(("clean",))),
     ],
 )
-def test_parse(text: str, target: str, tag: str | None, actions: tuple[str, ...]) -> None:
+def test_parse(text: str, target: Target, actions: ActionChoice) -> None:
     result = Selection.parse(text)
-    assert result.ok and result.value is not None
-    assert (result.value.target, result.value.tag, result.value.actions) == (target, tag, actions)
+    assert result.value == Selection(target=target, actions=actions)
 
 
-@pytest.mark.parametrize("text", ["", ":build", "a:", "a:Build", "a:build+", "a b", "-a"])
+@pytest.mark.parametrize("text", ["", ":build", "a:", "a:Build", "a:build+", "a b", "-a", "tag:"])
 def test_parse_refuses(text: str) -> None:
     result = Selection.parse(text)
     assert not result.ok
-    assert result.errors[0].code == "profile.selection.invalid"
+    assert result.errors[0].code is ProfileCode.SELECTION_INVALID
 
 
-def test_all_selects_everything() -> None:
-    assert ALL.name == "all" and ALL.selections == ()
+def test_targets() -> None:
+    step = Step(id="build/a", tags=frozenset({"libs"}))
+    assert StepTarget("build/a").matches(step) and not StepTarget("b").matches(step)
+    assert TagTarget("libs").matches(step) and not TagTarget("apps").matches(step)
+    assert AllSteps().matches(step)
+    assert [t.describe() for t in (StepTarget("a"), TagTarget("libs"), AllSteps())] == ["'a'", "tag:libs", "every step"]
+
+
+def test_all_selects_every_step_with_its_default_action() -> None:
+    assert ALL.name == "all" and ALL.selections == (Selection(target=AllSteps(), actions=DEFAULT),)

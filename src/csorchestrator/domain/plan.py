@@ -1,155 +1,245 @@
-"""The plan: what a run does, decided before it starts (the steps validated, the profile applied)."""
+"""The plan: what a run does, decided before it starts.
+
+``make_plan`` validates the whole recipe, like a compiler, whatever the profile selects: each step's generic rules
+and its own (``Step.validate``), the claims of every step against each other, and the plan rules (any check across
+steps, given by the layers above). Then it applies the profile, and steps doing the same work are done once.
+"""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from enum import Enum, StrEnum
+from typing import TypeVar
 
-from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.claims import Claim, ClaimTable
+from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.effects import Effect
-from csorchestrator.domain.profile import Profile, Selection
+from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import COMMON, Scope
 from csorchestrator.domain.step import Action, Step
 
 _STEP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]*$")
 _ACTION_NAME = re.compile(r"^[a-z][a-z0-9\-]*$")
 
+T = TypeVar("T")
+
+PlanRule = Callable[[Sequence[Step]], Iterable[Diagnostic]]
+"""A check across the steps of a recipe (e.g. "every build has the checkout of its repository")."""
+
+
+class PlanCode(StrEnum):
+    STEP_ID_INVALID = "step.id.invalid"
+    STEP_ID_DUPLICATE = "step.id.duplicate"
+    STEP_ACTION_INVALID = "step.action.invalid"
+    STEP_ACTION_DUPLICATE = "step.action.duplicate"
+    STEP_NEEDS_ORDER = "step.needs.order"
+    STEP_NEEDS_UNKNOWN = "step.needs.unknown"
+    STEP_VALIDATE_CRASHED = "step.validate.crashed"
+    STEP_CLAIMS_CRASHED = "step.claims.crashed"
+    RULE_CRASHED = "plan.rule.crashed"
+    NEEDS_SKIPPED = "plan.needs.skipped"
+
+
+class SkipReason(Enum):
+    NOT_IN_PROFILE = "not-in-profile"
+    EARLIER_FAILURE = "earlier-failure"
+    STOPPED = "stopped"
+
+    def describe(self) -> str:
+        return {
+            SkipReason.NOT_IN_PROFILE: "not in the profile",
+            SkipReason.EARLIER_FAILURE: "an earlier step failed",
+            SkipReason.STOPPED: "the run was stopped",
+        }[self]
+
+
+@dataclass(frozen=True)
+class Selected:
+    actions: tuple[Action, ...]
+
+    def describe(self) -> str:
+        return "runs " + ", ".join(a.name for a in self.actions)
+
+
+@dataclass(frozen=True)
+class Skipped:
+    reason: SkipReason
+
+    def describe(self) -> str:
+        return self.reason.describe()
+
+
+@dataclass(frozen=True)
+class Reused:
+    """The same work as an earlier selected step (same kind, same claims, same actions): done once, by ``by``."""
+
+    by: StepKey
+
+    def describe(self) -> str:
+        return f"done by {self.by.describe()!r}"
+
+
+Decision = Selected | Skipped | Reused
+"""What the plan does with a step: a closed set, matched exhaustively (``assert_never``)."""
+
 
 @dataclass(frozen=True, kw_only=True)
 class PlanEntry:
-    """A step of the recipe: the actions it runs, or why it is skipped."""
-
     step: Step
-    actions: tuple[Action, ...] = ()
-    skipped: str | None = None
+    decision: Decision
 
     @property
-    def selected(self) -> bool:
-        return self.skipped is None
+    def actions(self) -> tuple[Action, ...]:
+        return self.decision.actions if isinstance(self.decision, Selected) else ()
 
 
 @dataclass(frozen=True, kw_only=True)
 class Plan:
-    """Every step of the recipe in its order, selected or skipped by ``profile``."""
+    """Every step of the recipe in its order, with what the profile decided for it."""
 
-    profile: str
+    profile: Profile
     entries: tuple[PlanEntry, ...]
 
     @property
     def selected(self) -> tuple[PlanEntry, ...]:
-        return tuple(e for e in self.entries if e.selected)
+        return tuple(e for e in self.entries if isinstance(e.decision, Selected))
 
     @property
     def effects(self) -> frozenset[Effect]:
         """Every effect of the selected actions: what the pre-flight must allow (B3)."""
         return frozenset(effect for e in self.selected for a in e.actions for effect in a.effects)
 
-    def entry(self, step_id: str) -> PlanEntry | None:
-        return next((e for e in self.entries if e.step.id == step_id), None)
+    def entry(self, key: StepKey) -> PlanEntry | None:
+        return next((e for e in self.entries if e.step.key == key), None)
 
 
-def validate_steps(steps: Sequence[Step]) -> list[Diagnostic]:
-    """Ids valid and unique; action names valid and unique per step; ``needs`` known and declared before."""
+def _guarded(call: Callable[[], T], code: PlanCode, what: str, step: StepKey | None) -> Result[T]:
+    """The guard of code given by a kind of step or a rule (B19): an exception is a diagnostic. The domain writes no
+    bug report; the message names the culprit."""
+    try:
+        return Result.success(call())
+    except Exception as e:
+        return Result.failure(
+            [Diagnostic.error(code, f"{what} raised {type(e).__name__}: {e}", step=step, hint="a bug in it")]
+        )
+
+
+def resolve_need(need: str, scope: Scope, keys: Iterable[StepKey]) -> StepKey | None:
+    """The step a ``needs`` entry names: the one of that id in the same scope, else the common one."""
+    known = set(keys)
+    return next((k for k in (StepKey(need, scope), StepKey(need, COMMON)) if k in known), None)
+
+
+def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
-    seen: set[str] = set()
-    for step in steps:
-        if not _STEP_ID.match(step.id):
+    if not _STEP_ID.match(step.id):
+        diagnostics.append(
+            Diagnostic.error(
+                PlanCode.STEP_ID_INVALID,
+                f"invalid step id {step.id!r}",
+                step=step.key,
+                hint="letters, digits and _ . - /, starting with a letter or a digit",
+            )
+        )
+    if step.key in seen:
+        diagnostics.append(
+            Diagnostic.error(PlanCode.STEP_ID_DUPLICATE, f"two steps are {step.key.describe()!r}", step=step.key)
+        )
+    names = [a.name for a in step.actions]
+    for name in names:
+        if not _ACTION_NAME.match(name):
             diagnostics.append(
                 Diagnostic.error(
-                    "step.id.invalid",
-                    f"invalid step id {step.id!r}",
-                    step_id=step.id,
-                    hint="letters, digits and _ . - /, starting with a letter or a digit",
+                    PlanCode.STEP_ACTION_INVALID,
+                    f"invalid action name {name!r}",
+                    step=step.key,
+                    hint="lowercase letters, digits and -, starting with a letter",
                 )
             )
-        if step.id in seen:
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        diagnostics.append(
+            Diagnostic.error(PlanCode.STEP_ACTION_DUPLICATE, f"two actions are named {name!r}", step=step.key)
+        )
+    for need in step.needs:
+        if resolve_need(need, step.scope, seen) is None:
+            known = any(s.id == need for s in steps)
             diagnostics.append(
-                Diagnostic.error("step.id.duplicate", f"two steps are named {step.id!r}", step_id=step.id)
-            )
-        names = [a.name for a in step.actions]
-        for name in names:
-            if not _ACTION_NAME.match(name):
-                diagnostics.append(
-                    Diagnostic.error(
-                        "step.action.invalid",
-                        f"invalid action name {name!r}",
-                        step_id=step.id,
-                        hint="lowercase letters, digits and -, starting with a letter",
-                    )
+                Diagnostic.error(
+                    PlanCode.STEP_NEEDS_ORDER if known else PlanCode.STEP_NEEDS_UNKNOWN,
+                    f"{step.key.describe()!r} needs {need!r}, "
+                    + ("declared after it" if known else "which is not a step of the recipe"),
+                    step=step.key,
                 )
-        for name in sorted({n for n in names if names.count(n) > 1}):
-            diagnostics.append(
-                Diagnostic.error("step.action.duplicate", f"two actions are named {name!r}", step_id=step.id)
             )
-        for need in step.needs:
-            if need not in seen:
-                known = any(s.id == need for s in steps)
-                diagnostics.append(
-                    Diagnostic.error(
-                        "step.needs.order" if known else "step.needs.unknown",
-                        f"{step.id!r} needs {need!r}, "
-                        + ("declared after it" if known else "which is not a step of the recipe"),
-                        step_id=step.id,
-                    )
-                )
-        seen.add(step.id)
     return diagnostics
 
 
-def _matches(selection: Selection, step: Step) -> bool:
-    tag = selection.tag
-    return tag in step.tags if tag is not None else step.id == selection.target
+def _apply(rule: PlanRule, steps: Sequence[Step]) -> list[Diagnostic]:
+    name = getattr(rule, "__qualname__", repr(rule))
+    checked = _guarded(lambda: tuple(rule(steps)), PlanCode.RULE_CRASHED, f"the plan rule {name}", None)
+    return [*checked.diagnostics, *(checked.value or ())]
 
 
-def make_plan(steps: Sequence[Step], profile: Profile) -> Result[Plan]:
-    """Validate the steps, apply the profile; every problem is a diagnostic, all of them reported at once."""
-    diagnostics = validate_steps(steps)
-    if diagnostics:
+def validate(steps: Sequence[Step], rules: Sequence[PlanRule] = ()) -> Result[dict[StepKey, tuple[Claim, ...]]]:
+    """Every rule on every step, every problem reported; the claims of each step when there is no error."""
+    diagnostics: list[Diagnostic] = []
+    claims: dict[StepKey, tuple[Claim, ...]] = {}
+    table = ClaimTable()
+    seen: set[StepKey] = set()
+    for step in steps:
+        diagnostics += _generic_rules(step, seen, steps)
+        kind = type(step).__qualname__
+        own = _guarded(step.validate, PlanCode.STEP_VALIDATE_CRASHED, f"the validation of {kind}", step.key)
+        diagnostics += [*own.diagnostics, *(own.value or ())]
+        claimed = _guarded(step.claims, PlanCode.STEP_CLAIMS_CRASHED, f"the claims of {kind}", step.key)
+        diagnostics += claimed.diagnostics
+        claims[step.key] = claimed.value or ()
+        for claim in claims[step.key]:
+            diagnostics += table.add(step.key, claim)
+        seen.add(step.key)
+    for rule in rules:
+        diagnostics += _apply(rule, steps)
+    if any(d.level is Level.ERROR for d in diagnostics):
         return Result.failure(diagnostics)
+    return Result.success(claims, diagnostics)
 
-    chosen: dict[str, list[Action]] = {}
-    for selection in profile.selections or (Selection(target=s.id) for s in steps):
-        matched = [s for s in steps if _matches(selection, s)]
-        if not matched:
-            diagnostics.append(
-                Diagnostic.error(
-                    "profile.selection.nothing",
-                    f"profile {profile.name!r}: {selection.target!r} selects no step",
-                )
-            )
-        for step in matched:
-            actions = chosen.setdefault(step.id, [])
-            for name in selection.actions or (step.default.name,):
-                action = step.action(name)
-                if action is None:
-                    diagnostics.append(
-                        Diagnostic.error(
-                            "profile.action.unknown",
-                            f"profile {profile.name!r}: {step.id!r} has no action {name!r}",
-                            step_id=step.id,
-                            hint="its actions: " + ", ".join(a.name for a in step.actions),
-                        )
-                    )
-                elif action not in actions:
-                    actions.append(action)
-    if diagnostics:
-        return Result.failure(diagnostics)
 
-    entries = tuple(
-        PlanEntry(step=s, actions=tuple(chosen[s.id]))
-        if s.id in chosen
-        else PlanEntry(step=s, skipped=f"not in profile {profile.name!r}")
-        for s in steps
-    )
+def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule] = ()) -> Result[Plan]:
+    """Validate the whole recipe, apply the profile; every problem is a diagnostic, all of them reported at once."""
+    validated = validate(steps, rules)
+    if validated.value is None:
+        return Result.failure(validated.diagnostics)
+    claims = validated.value
+    chosen = profile.resolve(tuple(steps))
+    if chosen.value is None:
+        return Result.failure([*validated.diagnostics, *chosen.diagnostics])
+
+    first: dict[tuple[type[Step], frozenset[Claim], tuple[Action, ...]], StepKey] = {}
+    entries: list[PlanEntry] = []
+    for step in steps:
+        actions = chosen.value.get(step.key)
+        decision: Decision
+        if actions is None:
+            decision = Skipped(SkipReason.NOT_IN_PROFILE)
+        else:
+            work = (type(step), frozenset(claims[step.key]), actions)
+            earlier = first.setdefault(work, step.key) if claims[step.key] else step.key
+            decision = Selected(actions) if earlier == step.key else Reused(by=earlier)
+        entries.append(PlanEntry(step=step, decision=decision))
+    keys = [s.key for s in steps]
     warnings = [
         Diagnostic.warning(
-            "plan.needs.skipped",
-            f"{step.id!r} needs {need!r}, skipped by profile {profile.name!r}: its outputs must already be there",
-            step_id=step.id,
+            PlanCode.NEEDS_SKIPPED,
+            f"{step.key.describe()!r} needs {need!r}, skipped by profile {profile.name!r}: "
+            "its outputs must already be there",
+            step=step.key,
             hint=f"add {need!r} to the profile if they are not",
         )
         for step in steps
-        if step.id in chosen
+        if step.key in chosen.value
         for need in step.needs
-        if need not in chosen
+        if resolve_need(need, step.scope, keys) not in chosen.value
     ]
-    return Result.success(Plan(profile=profile.name, entries=entries), warnings)
+    return Result.success(Plan(profile=profile, entries=tuple(entries)), [*validated.diagnostics, *warnings])

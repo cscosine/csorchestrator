@@ -13,6 +13,24 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - S0b: the domain, data only: `Step` with its default action and extras (`Action`, `Effect`), `Profile` and
   `Selection` (`"build/csCore:build+install"`, `"tag:libs"`), `make_plan` (the steps validated, the profile applied,
   every problem a `Diagnostic` in a `Result`), the events of a run.
+- S0c: the engine and the backends.
+  - `Executor`, the same for every backend, runs a plan on the caller's thread or a worker (`start()`, `stop()`,
+    `wait()`, `join()`): the backend's preflight first (a handler for every selected step, then its own `check()`),
+    every call into the backend guarded (an exception becomes a diagnostic and a bug report in
+    `.csorchestrator/bug-reports/`), the rest skipped with the reason after a failure or a stop.
+  - `Backend[C]`: handlers per step type, its context type, its state across the run (`begin` / `finish`).
+    `LocalBackend` and `LocalContext.run()`: commands in their own process group, no stdin, output line by line,
+    killed with their whole tree on a stop (the step `interrupted`; the command's result `process.interrupted`).
+  - `EventBus` (ordered, thread-safe), the console sink, the run record (`.csorchestrator/runs/<run id>.json`). An
+    output that fails is dropped without stopping the run, and told at once (`RunNotice`) and at the end.
+  - The plan validates the whole recipe whatever the profile selects: a step's own rules (`Step.validate()`), claims
+    (`Step.claims()`: two steps writing one place differently is an error; the same work is done once, `Reused`;
+    `StepContext.claim()` at run time, checked at once), plan rules across steps (`make_plan(rules=)`).
+  - Every step has a scope, `Common` or `PerVariant`: one plan holds the whole matrix. A step is identified by its
+    `StepKey` (id and scope, as fields; the same id in two variants is two steps); `needs` names an id, the step of
+    the same scope or else the common one. Events and diagnostics name the `StepKey`.
+  - Decisions are typed: targets and action choices of a profile, plan decisions, skip reasons, process outcomes,
+    diagnostic codes (a `StrEnum` per module); `all` selects every step explicitly, an empty profile is an error.
 
 ## v0.1.5 (2026-12-02)
 
