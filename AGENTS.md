@@ -33,3 +33,5 @@ One Python script per project: run locally or as a generated CI, releases as bin
   API, the CLI or the generated files updates it in the same PR; its `version` in
   `agent-plugin/.claude-plugin/plugin.json` follows the csorchestrator version. Test it with
   `claude --plugin-dir agent-plugin`.
+- **On `next` (csorchestrator 1.0, the new core)**: the plugin still describes 0.1.x, which the projects use; it is
+  rewritten for 1.0 with the first project that moves (plan slice S7).

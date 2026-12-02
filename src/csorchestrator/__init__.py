@@ -1,7 +1,5 @@
-"""Top-level package for csorchestrator."""
+"""csorchestrator: one Python script per project, run locally or as a generated CI, releases as binary packages.
 
-from importlib.metadata import version
-
-__version__ = version("csorchestrator")
-
-__all__ = ["__version__"]
+Layers, from top to bottom (each imports only the ones below it; import-linter contracts in pyproject.toml):
+application, api, toolbox, engine, backends, stores, domain, foundation.
+"""

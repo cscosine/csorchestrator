@@ -4,6 +4,13 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (`vX.Y.Z`, release candidates `vX.Y.Z-rcN`); `stable` is the last final. A project chooses its version
 with the `csorchestrator_version` answer of its template.
 
+## v1.0.0 (unreleased)
+
+The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the projects stay on 0.1.x until each moves.
+
+- S0a: the 0.1.x package removed on this branch (it stays on `main`); the empty layers of the new core and their
+  import-linter contracts (each layer imports only the ones below it; Qt and Textual only in `application`).
+
 ## v0.1.5 (2026-12-02)
 
 - Same code as v0.1.4: a fixed test (its fixture wrote text, `\r\n` on Windows), so that the release has a green CI on

@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "csorchestrator"
-version = "0.1.5"
+version = "1.0.0.dev0"
 description = "One Python script per project: run locally or as a generated CI, releases as binary packages"
 authors = [
   { name = "cscosine-dev", email = "cscosine@gmail.com" }
@@ -17,15 +17,8 @@ authors = [
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = [
-    "GitPython>=3.1",
-    "PyYAML>=6.0",
-    "click>=8.1",
-    "colorama>=0.4.6",
-]
-
-[project.scripts]
-csorchestrator = "csorchestrator.application.cli.cli:main"
+# each slice adds what it needs (1.0: the new core, plan S0-S8)
+dependencies = []
 
 [project.optional-dependencies]
 dev = [
@@ -101,7 +94,15 @@ source = [
 
 [tool.coverage.report]
 show_missing = true
-# fail_under = 70 # TODO keep fail disabled for now
+fail_under = 80
+
+# ===============================
+# mypy: the verbatim 0.1.x recipes of migration/ import the 0.1.x package, not on this branch
+# ===============================
+
+[[tool.mypy.overrides]]
+module = "migration.*"
+ignore_errors = true
 
 # ===============================
 # import linter
@@ -109,76 +110,41 @@ show_missing = true
 
 [tool.importlinter]
 root_package = "csorchestrator"
+include_external_packages = true
 
+# the layers of the plan (PLAN-csorchestrator-architecture.md, section 4): each imports only the ones below it
 [[tool.importlinter.contracts]]
-name = "high level layers"
+name = "layers"
 type = "layers"
-
 layers = [
     "application",
-    "frontend",
+    "api",
+    "toolbox",
+    "engine",
+    "backends",
+    "stores",
     "domain",
     "foundation",
-    "portable",
 ]
 containers = [
     "csorchestrator"
 ]
 exhaustive = true
 
+# the engine and everything below it run without a display: Qt and Textual only in the application layer
 [[tool.importlinter.contracts]]
-name = "foundation layers"
-type = "layers"
-
-layers = [
-    "file_system | git",
-    "core"
+name = "no UI toolkit below the application"
+type = "forbidden"
+source_modules = [
+    "csorchestrator.api",
+    "csorchestrator.toolbox",
+    "csorchestrator.engine",
+    "csorchestrator.backends",
+    "csorchestrator.stores",
+    "csorchestrator.domain",
+    "csorchestrator.foundation",
 ]
-containers = [
-    "csorchestrator.foundation"
+forbidden_modules = [
+    "PySide6",
+    "textual",
 ]
-exhaustive = true
-
-[[tool.importlinter.contracts]]
-name = "domain layers"
-type = "layers"
-
-layers = [
-    "execution",
-    "context",
-    "orchestrator"
-]
-containers = [
-    "csorchestrator.domain"
-]
-exhaustive = true
-
-[[tool.importlinter.contracts]]
-name = "frontend layers"
-type = "layers"
-
-layers = [
-    "step",
-    "cscmake_presets",
-    "github_workflow_translation : local_execution",
-    "validation",
-    "reporters"
-]
-containers = [
-    "csorchestrator.frontend"
-]
-exhaustive = true
-
-[[tool.importlinter.contracts]]
-name = "application layers"
-type = "layers"
-
-layers = [
-    "cli",
-    "recipes",
-    "factory"
-]
-containers = [
-    "csorchestrator.application"
-]
-exhaustive = true
