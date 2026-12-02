@@ -1,8 +1,8 @@
 # Changelog
 
-The changes of each csorchestrator release that matter to the projects using it. Releases: GitHub Releases of this
-repository (tags `vX.Y.Z`, release candidates `vX.Y.Z-rcN`). A project chooses its version with the
-`csorchestrator_version` answer of its template.
+The changes of each csorchestrator release that matter to the projects using it. Releases: the tags of this
+repository (`vX.Y.Z`, release candidates `vX.Y.Z-rcN`); `stable` is the last final. A project chooses its version
+with the `csorchestrator_version` answer of its template.
 
 ## v0.1.4 (2026-12-02)
 

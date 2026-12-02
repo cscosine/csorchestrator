@@ -91,7 +91,7 @@ writes them, they must agree with the layout.
    `project(VERSION)`; providers in `<name>_config.py` at released tags; csCMake at a release.
 2. Tag `vX.Y.Z-rcN` on `main`: the build publishes a pre-release with the packages and the manifest; consumers can
    point to it. Green: tag `vX.Y.Z` on the same commit (it publishes the release), then
-   `git push origin vX.Y.Z:stable`. Red: fix, next rc number (tags are never moved).
+   `git push origin 'vX.Y.Z^{commit}:stable'`. Red: fix, next rc number (tags are never moved).
 3. Libraries built by a distribution get their own tags on the commits used (the manifest records ref, commit, tag).
 
 The order between projects (release chain): csorchestrator, csCMake → third_party_base_libs → csqt6, csopencvcpu,
