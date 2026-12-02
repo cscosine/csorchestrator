@@ -22,6 +22,256 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83d\udcc1 tests/domain tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_events \u2192 test_events_carry_the_run_id",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_events.py::test_events_carry_the_run_id"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_plan \u2192 test_a_profile_selects_actions_and_skips_the_rest_with_a_warning",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_plan.py::test_a_profile_selects_actions_and_skips_the_rest_with_a_warning"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_plan \u2192 test_a_tag_selects_its_steps",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_plan.py::test_a_tag_selects_its_steps"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_plan \u2192 test_all_runs_every_default_action",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_plan.py::test_all_runs_every_default_action"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_plan \u2192 test_profile_errors_are_all_reported",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_plan.py::test_profile_errors_are_all_reported"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_plan \u2192 test_step_errors_are_all_reported",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_plan.py::test_step_errors_are_all_reported"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_all_selects_everything",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_all_selects_everything"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse[ tag:libs:clean -tag:libs-libs-actions3]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse[ tag:libs:clean -tag:libs-libs-actions3]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse[build/csCore-build/csCore-None-actions0]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse[build/csCore-build/csCore-None-actions0]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse[build/csCore:build+install-build/csCore-None-actions1]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse[build/csCore:build+install-build/csCore-None-actions1]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse[tag:libs-tag:libs-libs-actions2]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse[tag:libs-tag:libs-libs-actions2]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[-a]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[-a]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[:build]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[:build]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[a b]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[a b]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[a:Build]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[a:Build]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[a:]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[a:]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_parse_refuses[a:build+]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_parse_refuses[a:build+]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_result \u2192 test_a_none_result_is_ok_without_errors",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_result.py::test_a_none_result_is_ok_without_errors"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_result \u2192 test_failure_has_no_value_and_its_errors",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_result.py::test_failure_has_no_value_and_its_errors"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_result \u2192 test_success_is_ok_with_its_value_and_warnings",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_result.py::test_success_is_ok_with_its_value_and_warnings"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_step \u2192 test_a_kind_of_step_adds_its_fields",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_step.py::test_a_kind_of_step_adds_its_fields"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_step \u2192 test_actions_are_the_default_then_the_extras",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_step.py::test_actions_are_the_default_then_the_extras"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_step \u2192 test_destructive_and_label",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_step.py::test_destructive_and_label"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/test_layers \u2192 test_every_layer_folder_is_in_the_contract",
       "type": "debugpy",
       "request": "launch",

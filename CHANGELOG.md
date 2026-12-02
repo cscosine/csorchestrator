@@ -10,6 +10,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 
 - S0a: the 0.1.x package removed on this branch (it stays on `main`); the empty layers of the new core and their
   import-linter contracts (each layer imports only the ones below it; Qt and Textual only in `application`).
+- S0b: the domain, data only: `Step` with its default action and extras (`Action`, `Effect`), `Profile` and
+  `Selection` (`"build/csCore:build+install"`, `"tag:libs"`), `make_plan` (the steps validated, the profile applied,
+  every problem a `Diagnostic` in a `Result`), the events of a run.
 
 ## v0.1.5 (2026-12-02)
 
