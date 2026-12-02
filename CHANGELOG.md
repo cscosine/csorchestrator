@@ -4,6 +4,11 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (`vX.Y.Z`, release candidates `vX.Y.Z-rcN`); `stable` is the last final. A project chooses its version
 with the `csorchestrator_version` answer of its template.
 
+## v0.1.5 (2026-12-02)
+
+- Same code as v0.1.4: a fixed test (its fixture wrote text, `\r\n` on Windows), so that the release has a green CI on
+  every platform. Nothing to change in a project; v0.1.4 stays valid.
+
 ## v0.1.4 (2026-12-02)
 
 - **Fixed: every release archive stored its files several times.** The archive of a library added each folder with
