@@ -1,0 +1,923 @@
+name: third_party_base_libs
+'on':
+  push:
+    branches:
+    - main
+    tags:
+    - v*.*.*
+  workflow_dispatch: {}
+  schedule:
+  - cron: 15 0 * * 1
+jobs:
+  release-from-artifacts:
+    needs: orchestrator-matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Repo Self Checkout
+      uses: actions/checkout@v6
+    - name: Clean Artifacts Folder
+      run: rm -rf artifacts
+    - name: Clean Generated Files Folder
+      run: rm -rf generated-for-release
+    - name: Download all artifacts
+      uses: actions/download-artifact@v8
+      with:
+        path: artifacts
+    - name: Show downloaded files
+      run: find artifacts -type f
+    - name: Manifest creation
+      run: |-
+        import os  # noqa: F401 keep even if locally unused, necessary with variable subst
+        import sys
+        from pathlib import Path
+        from typing import cast
+
+        from csorchestratorsdk.portable.release_manifest import (
+            PublishPackageMode,  # noqa: F401 keep even if locally unused, necessary after variable subst
+            ReposPublishConfigDict,
+            collect_release_manifest_single_variant_and_prepare_manifest,
+        )
+
+        input_folder_base = Path('.')
+        input_manifest_path_variant = [(Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-x64-generic-gcc-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-x64-generic-gcc-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu22.04-x64-generic-gcc-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-x64-generic-clang-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-x64-generic-clang-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu22.04-x64-generic-clang-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-arm64-generic-gcc-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-arm64-generic-gcc-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu22.04-arm64-generic-gcc-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-arm64-generic-clang-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu22.04-arm64-generic-clang-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu22.04-arm64-generic-clang-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-x64-generic-clang-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-x64-generic-clang-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu24.04-x64-generic-clang-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-arm64-generic-gcc-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-arm64-generic-gcc-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu24.04-arm64-generic-gcc-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-arm64-generic-clang-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu24.04-arm64-generic-clang-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu24.04-arm64-generic-clang-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvc-default-msvc2022/third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvc-default-msvc2022.csOrchestratorManifest'), 'csv1-windows-v10-x64-generic-msvc-default-msvc2022'), (Path('third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvc-default-msvc2026/third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvc-default-msvc2026.csOrchestratorManifest'), 'csv1-windows-v10-x64-generic-msvc-default-msvc2026'), (Path('third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvcclang-default-msvc2022/third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvcclang-default-msvc2022.csOrchestratorManifest'), 'csv1-windows-v10-x64-generic-msvcclang-default-msvc2022'), (Path('third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvcclang-default-msvc2026/third_party_base_libs-0.1.3-csv1-windows-v10-x64-generic-msvcclang-default-msvc2026.csOrchestratorManifest'), 'csv1-windows-v10-x64-generic-msvcclang-default-msvc2026'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-x64-generic-gcc-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-x64-generic-gcc-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu26.04-x64-generic-gcc-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-x64-generic-clang-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-x64-generic-clang-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-linux-ubuntu26.04-x64-generic-clang-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-arm64-generic-gcc-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-arm64-generic-gcc-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu26.04-arm64-generic-gcc-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-arm64-generic-clang-default-ninja/third_party_base_libs-0.1.3-csv1-linux-ubuntu26.04-arm64-generic-clang-default-ninja.csOrchestratorManifest'), 'csv1-linux-ubuntu26.04-arm64-generic-clang-default-ninja'), (Path('third_party_base_libs-0.1.3-csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-macos-macos15-arm64-generic-appleclang-default-xcode/third_party_base_libs-0.1.3-csv1-macos-macos15-arm64-generic-appleclang-default-xcode.csOrchestratorManifest'), 'csv1-macos-macos15-arm64-generic-appleclang-default-xcode'), (Path('third_party_base_libs-0.1.3-csv1-macos-macos26-arm64-generic-appleclang-default-ninjamulticonfig/third_party_base_libs-0.1.3-csv1-macos-macos26-arm64-generic-appleclang-default-ninjamulticonfig.csOrchestratorManifest'), 'csv1-macos-macos26-arm64-generic-appleclang-default-ninjamulticonfig'), (Path('third_party_base_libs-0.1.3-csv1-macos-macos26-arm64-generic-appleclang-default-xcode/third_party_base_libs-0.1.3-csv1-macos-macos26-arm64-generic-appleclang-default-xcode.csOrchestratorManifest'), 'csv1-macos-macos26-arm64-generic-appleclang-default-xcode')]
+        output_manifest_filename = Path('third_party_base_libs-0.1.3.csOrchestratorManifest')
+        project_name = 'third_party_base_libs'
+        project_version = '0.1.3'
+        base_path_additional_files = Path(os.environ["GITHUB_WORKSPACE"])
+        list_additional_files = [Path('third_party_base_libs_config.py')]
+        output_folder_additional_files = Path(os.environ["GITHUB_WORKSPACE"]) / Path('generated-for-release')
+        output_bundle_file_name = Path('third_party_base_libs-0.1.3-bundle.tar.gz')
+        repo_publish_config_dict = {'eigen3': PublishPackageMode.HEADERS_ONLY, 'fmt': PublishPackageMode.ON_VARIANT, 'fmt-eigen': PublishPackageMode.HEADERS_ONLY, 'zstd': PublishPackageMode.ON_VARIANT, 'cpptrace': PublishPackageMode.ON_VARIANT, 'magic_enum': PublishPackageMode.HEADERS_ONLY, 'libassert': PublishPackageMode.ON_VARIANT, 'tclap': PublishPackageMode.HEADERS_ONLY, 'Catch2': PublishPackageMode.ON_VARIANT, 'NamedType': PublishPackageMode.HEADERS_ONLY, 'tl-optional': PublishPackageMode.HEADERS_ONLY, 'tl-expected': PublishPackageMode.HEADERS_ONLY, 'nlohmann_json': PublishPackageMode.HEADERS_ONLY, 'tomlplusplus': PublishPackageMode.HEADERS_ONLY, 'CLI11': PublishPackageMode.HEADERS_ONLY, 'concurrentqueue': PublishPackageMode.HEADERS_ONLY, 'unordered_dense': PublishPackageMode.HEADERS_ONLY, 'nanobench': PublishPackageMode.HEADERS_ONLY, 'spdlog': PublishPackageMode.ON_VARIANT, 'tracy': PublishPackageMode.ON_VARIANT, 'nanobind': PublishPackageMode.HEADERS_ONLY, 'stb': PublishPackageMode.HEADERS_ONLY, 'bitsery': PublishPackageMode.HEADERS_ONLY}
+        header_only_variants_sources = {'csv1-linux': 'csv1-linux-ubuntu22.04-x64-generic-gcc-default-ninjamulticonfig', 'csv1-windows': 'csv1-windows-v10-x64-generic-msvc-default-msvc2022', 'csv1-macos': 'csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig'}
+        dependencies = {'fmt-eigen': {'eigen3', 'fmt'}, 'libassert': {'cpptrace'}, 'cpptrace': {'zstd'}, 'spdlog': {'fmt'}, 'CLI11': {'Catch2'}}
+        dependencies_dev = {}
+
+        errors_list = collect_release_manifest_single_variant_and_prepare_manifest(
+            input_folder_base=input_folder_base,
+            input_manifest_path_variant=input_manifest_path_variant,
+            output_manifest_filename=output_manifest_filename,
+            project_name=project_name,
+            project_version=project_version,
+            base_path_additional_files=base_path_additional_files,
+            list_additional_files=list_additional_files,
+            output_folder_additional_files=output_folder_additional_files,
+            output_bundle_file_name=output_bundle_file_name,
+            repo_publish_config_dict=repo_publish_config_dict,
+            header_only_variants_sources=header_only_variants_sources,
+            archive_files_are_in_context_based_folder=True,
+            dependencies=dependencies,
+            dependencies_dev=dependencies_dev,
+        )
+
+        if len(errors_list) > 0:
+            for e in errors_list:
+                print(e)
+            sys.exit("ERROR: getting package versions")
+      shell: python
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      working-directory: artifacts
+    - name: Upload manifest as artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: third_party_base_libs-0.1.3.csOrchestratorManifest
+        path: |-
+          generated-for-release/third_party_base_libs-0.1.3.csOrchestratorManifest
+        overwrite: true
+    - name: Upload additional file third_party_base_libs-0.1.3-bundle.tar.gz as artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: third_party_base_libs-0.1.3-bundle.tar.gz
+        path: |-
+          generated-for-release/third_party_base_libs-0.1.3-bundle.tar.gz
+        overwrite: true
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v3
+      with:
+        files: |-
+          artifacts/**/*.tar.gz
+          artifacts/**/*.zip
+          generated-for-release/third_party_base_libs-0.1.3.csOrchestratorManifest
+          generated-for-release/third_party_base_libs-0.1.3-bundle.tar.gz
+        prerelease: ${{ contains(github.ref_name, '-rc') }}
+      if: ${{ github.ref_type == 'tag' }}
+  orchestrator-matrix:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - execution_id: '0'
+          os: linux
+          os_version: ubuntu22.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-22.04
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '1'
+          os: linux
+          os_version: ubuntu22.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-22.04
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '2'
+          os: linux
+          os_version: ubuntu22.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-22.04-arm
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '3'
+          os: linux
+          os_version: ubuntu22.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-22.04-arm
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '4'
+          os: linux
+          os_version: ubuntu24.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-24.04
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '5'
+          os: linux
+          os_version: ubuntu24.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-24.04
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '6'
+          os: linux
+          os_version: ubuntu24.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-24.04-arm
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '7'
+          os: linux
+          os_version: ubuntu24.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-24.04-arm
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '8'
+          os: windows
+          os_version: v10
+          architecture: x64
+          architecture_variant: generic
+          compiler: msvc
+          compiler_version: default
+          generator: msvc2022
+          generator_type: multiconfig
+          generator_cmake: Visual Studio 17 2022
+          runner: windows-2022
+        - execution_id: '9'
+          os: windows
+          os_version: v10
+          architecture: x64
+          architecture_variant: generic
+          compiler: msvc
+          compiler_version: default
+          generator: msvc2026
+          generator_type: multiconfig
+          generator_cmake: Visual Studio 18 2026
+          runner: windows-2025-vs2026
+        - execution_id: '10'
+          os: windows
+          os_version: v10
+          architecture: x64
+          architecture_variant: generic
+          compiler: msvcclang
+          compiler_version: default
+          generator: msvc2022
+          generator_type: multiconfig
+          generator_cmake: Visual Studio 17 2022
+          runner: windows-2022
+          toolset: ClangCL
+        - execution_id: '11'
+          os: windows
+          os_version: v10
+          architecture: x64
+          architecture_variant: generic
+          compiler: msvcclang
+          compiler_version: default
+          generator: msvc2026
+          generator_type: multiconfig
+          generator_cmake: Visual Studio 18 2026
+          runner: windows-2025-vs2026
+          toolset: ClangCL
+        - execution_id: '12'
+          os: linux
+          os_version: ubuntu26.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-26.04
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '13'
+          os: linux
+          os_version: ubuntu26.04
+          architecture: x64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: ubuntu-26.04
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '14'
+          os: linux
+          os_version: ubuntu26.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: gcc
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-26.04-arm
+          c_compiler: gcc
+          cpp_compiler: g++
+        - execution_id: '15'
+          os: linux
+          os_version: ubuntu26.04
+          architecture: arm64
+          architecture_variant: generic
+          compiler: clang
+          compiler_version: default
+          generator: ninja
+          generator_type: singleconfig
+          generator_cmake: Ninja
+          runner: ubuntu-26.04-arm
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '16'
+          os: macos
+          os_version: macos15
+          architecture: arm64
+          architecture_variant: generic
+          compiler: appleclang
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: macos-15
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '17'
+          os: macos
+          os_version: macos15
+          architecture: arm64
+          architecture_variant: generic
+          compiler: appleclang
+          compiler_version: default
+          generator: xcode
+          generator_type: multiconfig
+          generator_cmake: Xcode
+          runner: macos-15
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '18'
+          os: macos
+          os_version: macos26
+          architecture: arm64
+          architecture_variant: generic
+          compiler: appleclang
+          compiler_version: default
+          generator: ninjamulticonfig
+          generator_type: multiconfig
+          generator_cmake: Ninja Multi-Config
+          runner: macos-26
+          c_compiler: clang
+          cpp_compiler: clang++
+        - execution_id: '19'
+          os: macos
+          os_version: macos26
+          architecture: arm64
+          architecture_variant: generic
+          compiler: appleclang
+          compiler_version: default
+          generator: xcode
+          generator_type: multiconfig
+          generator_cmake: Xcode
+          runner: macos-26
+          c_compiler: clang
+          cpp_compiler: clang++
+    steps:
+    - name: Repo git self-checkout
+      uses: actions/checkout@v6
+    - name: csCMake v1.3.0 release download tar.gz
+      uses: robinraju/release-downloader@v1.13
+      with:
+        repository: cscosine/csCMake
+        tag: v1.3.0
+        fileName: csCMake-1.3.0.tar.gz
+        out-file-path: _csw
+    - name: csCMake v1.3.0 release extract tar.gz
+      run: |-
+        tar -xzf _csw/csCMake-1.3.0.tar.gz -C _csw
+        rm -f _csw/csCMake-1.3.0.tar.gz
+      shell: bash
+    - name: eigen3 Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/eigen3.git
+        path: _csw/eigen3
+        ref: v5.0.1-cs.2
+        fetch-depth: '1'
+    - name: fmt Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/fmt.git
+        path: _csw/fmt
+        ref: v12.2.1-cs.2
+        fetch-depth: '1'
+    - name: fmt-eigen Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/fmt-eigen.git
+        path: _csw/fmt-eigen
+        ref: v1.0.1
+        fetch-depth: '1'
+    - name: zstd Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/zstd.git
+        path: _csw/zstd
+        ref: v1.6.0-cs.1
+        fetch-depth: '1'
+    - name: cpptrace Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/cpptrace.git
+        path: _csw/cpptrace
+        ref: v1.0.4-cs.3
+        fetch-depth: '1'
+    - name: magic_enum Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/magic_enum.git
+        path: _csw/magic_enum
+        ref: v0.10.0-cs.1
+        fetch-depth: '1'
+    - name: libassert Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/libassert.git
+        path: _csw/libassert
+        ref: v2.2.1-cs.2
+        fetch-depth: '1'
+    - name: tclap Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/tclap.git
+        path: _csw/tclap
+        ref: v1.0.1
+        fetch-depth: '1'
+    - name: Catch2 Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/Catch2.git
+        path: _csw/Catch2
+        ref: v3.16.1-cs.3
+        fetch-depth: '1'
+    - name: NamedType Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/NamedType.git
+        path: _csw/NamedType
+        ref: v1.1.0
+        fetch-depth: '1'
+    - name: tl-optional Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/tl-optional.git
+        path: _csw/tl-optional
+        ref: v1.1.0-cs.2
+        fetch-depth: '1'
+    - name: tl-expected Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/tl-expected.git
+        path: _csw/tl-expected
+        ref: v1.3.1-cs.2
+        fetch-depth: '1'
+    - name: nlohmann_json Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/nlohmann_json.git
+        path: _csw/nlohmann_json
+        ref: v3.12.0-cs.1
+        fetch-depth: '1'
+    - name: tomlplusplus Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/tomlplusplus.git
+        path: _csw/tomlplusplus
+        ref: v3.5.1-cs.1
+        fetch-depth: '1'
+    - name: CLI11 Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/CLI11.git
+        path: _csw/CLI11
+        ref: v2.7.2-cs.1
+        fetch-depth: '1'
+    - name: concurrentqueue Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/concurrentqueue.git
+        path: _csw/concurrentqueue
+        ref: v1.0.5-cs.1
+        fetch-depth: '1'
+    - name: unordered_dense Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/unordered_dense.git
+        path: _csw/unordered_dense
+        ref: v5.3.3-cs.1
+        fetch-depth: '1'
+    - name: nanobench Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/nanobench.git
+        path: _csw/nanobench
+        ref: v4.6.0-cs.1
+        fetch-depth: '1'
+    - name: spdlog Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/spdlog.git
+        path: _csw/spdlog
+        ref: v1.17.0-cs.1
+        fetch-depth: '1'
+    - name: tracy Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/tracy.git
+        path: _csw/tracy
+        ref: v0.15.0-cs.1
+        fetch-depth: '1'
+    - name: nanobind Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/nanobind.git
+        path: _csw/nanobind
+        ref: v3.1.0-cs.1
+        fetch-depth: '1'
+    - name: stb Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/stb.git
+        path: _csw/stb
+        ref: v1.0.0
+        fetch-depth: '1'
+    - name: bitsery Git clone/pull-ff
+      uses: actions/checkout@v6
+      with:
+        repository: cscosine/bitsery.git
+        path: _csw/bitsery
+        ref: v5.2.5-cs.1
+        fetch-depth: '1'
+    - name: cmake workflow on eigen3 CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/eigen3
+    - name: cmake workflow on fmt CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/fmt
+    - name: cmake workflow on fmt-eigen CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/fmt-eigen
+    - name: cmake workflow on zstd CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/zstd
+    - name: cmake workflow on cpptrace CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/cpptrace
+    - name: cmake workflow on magic_enum CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/magic_enum
+    - name: cmake workflow on libassert CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/libassert
+    - name: cmake workflow on tclap CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/tclap
+    - name: cmake workflow on Catch2 CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/Catch2
+    - name: cmake workflow on NamedType CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/NamedType
+    - name: cmake workflow on tl-optional CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/tl-optional
+    - name: cmake workflow on tl-expected CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/tl-expected
+    - name: cmake workflow on nlohmann_json CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/nlohmann_json
+    - name: cmake workflow on tomlplusplus CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/tomlplusplus
+    - name: cmake workflow on CLI11 CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/CLI11
+    - name: cmake workflow on concurrentqueue CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/concurrentqueue
+    - name: cmake workflow on unordered_dense CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/unordered_dense
+    - name: cmake workflow on nanobench CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/nanobench
+    - name: cmake workflow on spdlog CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/spdlog
+    - name: cmake workflow on tracy CMake Workflow for config(s) debug-release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-debug-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/tracy
+    - name: cmake workflow on nanobind CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/nanobind
+    - name: cmake workflow on stb CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/stb
+    - name: cmake workflow on bitsery CMake Workflow for config(s) release
+      run: |-
+        set -e
+        if [[ "${{ matrix.generator_type }}" == "singleconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        elif [[ "${{ matrix.generator_type }}" == "multiconfig" ]]; then
+          cmake --workflow workflow-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}-release
+        else
+          echo "Unknown generator_type: ${{ matrix.generator_type }}"
+          exit 1
+        fi
+      shell: bash
+      working-directory: _csw/bitsery
+    - name: Get Versions
+      run: |-
+        import sys
+        from pathlib import Path
+        from typing import cast
+
+        from csorchestratorsdk.portable.package_version import CMakeConfigPackageVersionGrep, PackageVersion
+        from csorchestratorsdk.portable.release_manifest import get_package_versions_and_write_single_variant_manifest
+
+        repos_config_file_list = []
+        repos_auto_search_list = ['eigen3', 'fmt', 'fmt-eigen', 'zstd', 'cpptrace', 'magic_enum', 'libassert', 'tclap', 'Catch2', 'NamedType', 'tl-optional', 'tl-expected', 'nlohmann_json', 'tomlplusplus', 'CLI11', 'concurrentqueue', 'unordered_dense', 'nanobench', 'spdlog', 'tracy', 'nanobind', 'stb', 'bitsery']
+        repos_version = []
+        base_install_dir = Path('_csw/install')
+        install_subdir = Path('csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}')
+        variant_string = 'csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}'
+        project_name = 'third_party_base_libs'
+        project_version = '0.1.3'
+        output_file = Path('_csw/install/third_party_base_libs-0.1.3-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}.csOrchestratorManifest')
+
+        errors_list = get_package_versions_and_write_single_variant_manifest(
+            repos_config_file_list=repos_config_file_list,
+            repos_auto_search_list=repos_auto_search_list,
+            repos_version=repos_version,
+            base_install_dir=base_install_dir,
+            install_subdir=install_subdir,
+            variant_string=variant_string,
+            project_name=project_name,
+            project_version=project_version,
+            output_file=output_file,
+        )
+
+        if len(errors_list) > 0:
+            for e in errors_list:
+                print(e)
+            sys.exit("ERROR: getting package versions")
+      shell: python
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+    - name: Create Archives
+      run: |-
+        import sys
+        from pathlib import Path
+        from typing import cast
+
+        from csorchestratorsdk.portable.release_manifest import (
+            load_release_manifest_single_variant_and_prepare_archive,
+        )
+
+        input_full_path = Path('_csw/install/third_party_base_libs-0.1.3-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}.csOrchestratorManifest')
+        project_name_and_version = 'third_party_base_libs-0.1.3'
+        context_os_architecture_compiler_generator_string = 'csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}'
+        input_base_dir = Path('_csw/install')
+
+        errors_list = load_release_manifest_single_variant_and_prepare_archive(
+            input_full_path=input_full_path,
+            project_name_and_version=project_name_and_version,
+            context_os_architecture_compiler_generator_string=context_os_architecture_compiler_generator_string,
+            input_base_dir=input_base_dir.resolve(),
+        )
+
+        if len(errors_list) > 0:
+            for e in errors_list:
+                print(e)
+            sys.exit("ERROR: getting package versions")
+      shell: python
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+    - name: Upload Artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: third_party_base_libs-0.1.3-csv1-${{ matrix.os }}-${{ matrix.os_version }}-${{ matrix.architecture }}-${{ matrix.architecture_variant }}-${{ matrix.compiler }}-${{ matrix.compiler_version }}-${{ matrix.generator }}
+        path: |-
+          _csw/install/*.tar.gz
+          _csw/install/*.csOrchestratorManifest
+        overwrite: true

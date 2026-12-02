@@ -1,0 +1,2 @@
+# verbatim copies of the projects' files: never linted or formatted here
+exclude = ["*"]
