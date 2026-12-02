@@ -32,6 +32,21 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - Decisions are typed: targets and action choices of a profile, plan decisions, skip reasons, process outcomes,
     diagnostic codes (a `StrEnum` per module); `all` selects every step explicitly, an empty profile is an error.
 
+- S0d: profiles and the command line.
+  - `csorchestrator --recipe <script> run -p <profile>` and `describe [-p <profile>]`; a project script with
+    `create_recipe() -> Recipe` (its steps, backend, own profiles and plan rules) can also call `main()` itself.
+    The workspace (default: the script's folder) is created when missing, and said so. Ctrl-C stops the run (its commands killed, the rest skipped); destructive actions are confirmed (`--yes`); exit
+    codes: 0 success, 1 failed, 2 nothing ran (wrong recipe, profile or plan), 70 a csorchestrator bug (with its bug
+    report), 130 stopped.
+  - Profiles: `all`, the recipe's own, the developer's `[profiles.<name>]` in `cs-workspace.local.toml` next to the
+    project script: `description` and `select = [{ step = "build/csCore", actions = ["build"], variants =
+    ["debug"] }, { tag = "tests" }, { all = true }]` (actions: else the default one; variants: else every one, and a
+    common step is in every variant). A name defined twice or an unknown key is an error. No string is parsed: in
+    code a profile is built from types (`Selection`, `StepTarget`, `NamedActions`, `OnlyVariants`). Tags are
+    validated like step ids.
+  - The smoke project, `tests/smoke/smoke_recipe.py`: `Sleep` (extra `nap`), `Shell` (extra `clean`, destructive),
+    `LongOutput`, two variants of one step, `Fail`, `Raise`; profiles `happy` and `faults`.
+
 ## v0.1.5 (2026-12-02)
 
 - Same code as v0.1.4: a fixed test (its fixture wrote text, `\r\n` on Windows), so that the release has a green CI on

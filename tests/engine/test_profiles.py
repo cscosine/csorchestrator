@@ -1,0 +1,130 @@
+from pathlib import Path
+
+import pytest
+
+from csorchestrator.domain.profile import (
+    ALL,
+    AllSteps,
+    NamedActions,
+    OnlyVariants,
+    Profile,
+    Selection,
+    StepTarget,
+    TagTarget,
+)
+from csorchestrator.domain.scope import Variant
+from csorchestrator.engine.profiles import (
+    LOCAL_FILE,
+    Origin,
+    ProfilesCode,
+    available_profiles,
+    find_profile,
+    load_local_profiles,
+)
+
+
+def _write(workspace: Path, text: str) -> None:
+    (workspace / LOCAL_FILE).write_text(text, encoding="utf-8")
+
+
+def test_no_local_file_no_local_profiles(tmp_path: Path) -> None:
+    assert load_local_profiles(tmp_path).value == ()
+
+
+def test_local_profiles(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        """
+[profiles.dev]
+description = "two libraries, tests in debug"
+select = [
+  { step = "build/csCore", actions = ["build", "install"] },
+  { tag = "tests", variants = ["debug"] },
+  { all = true },
+]
+
+[profiles.bare]
+""",
+    )
+    assert load_local_profiles(tmp_path).value == (
+        Profile(
+            name="dev",
+            description="two libraries, tests in debug",
+            selections=(
+                Selection(target=StepTarget("build/csCore"), actions=NamedActions(("build", "install"))),
+                Selection(target=TagTarget("tests"), variants=OnlyVariants(frozenset({Variant("debug")}))),
+                Selection(target=AllSteps()),
+            ),
+        ),
+        Profile(name="bare"),  # selects nothing: make_plan says so when it is used
+    )
+
+
+def test_the_long_form_is_the_same(tmp_path: Path) -> None:
+    _write(tmp_path, '[[profiles.dev.select]]\nstep = "a"\nactions = ["build"]\n')
+    long = load_local_profiles(tmp_path).value
+    _write(tmp_path, '[profiles.dev]\nselect = [{ step = "a", actions = ["build"] }]\n')
+    assert load_local_profiles(tmp_path).value == long
+
+
+@pytest.mark.parametrize(
+    ("text", "codes"),
+    [
+        ("not toml [", [ProfilesCode.FILE_INVALID]),
+        ("[other]\n", [ProfilesCode.KEY_UNKNOWN]),
+        ("profiles = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ("[profiles]\ndev = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ('[profiles.dev]\nrepos = "keep"\n', [ProfilesCode.KEY_UNKNOWN]),
+        ("[profiles.dev]\ndescription = 2\nselect = 3\n", [ProfilesCode.VALUE_INVALID] * 2),
+        ('[profiles.dev]\nvariants = ["debug"]\n', [ProfilesCode.KEY_UNKNOWN]),
+        ('[profiles.dev]\nselect = [{ step = "a", variants = "debug" }]\n', [ProfilesCode.VALUE_INVALID]),
+        ("[profiles.dev]\nselect = [1]\n", [ProfilesCode.VALUE_INVALID]),
+        ('[[profiles.dev.select]]\nstep = "a"\nwhat = 1\n', [ProfilesCode.KEY_UNKNOWN]),
+        ('[[profiles.dev.select]]\nstep = "a"\ntag = "b"\n', [ProfilesCode.VALUE_INVALID]),
+        ("[[profiles.dev.select]]\nactions = []\n", [ProfilesCode.VALUE_INVALID]),
+        ("[[profiles.dev.select]]\nstep = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ("[[profiles.dev.select]]\nall = false\n", [ProfilesCode.VALUE_INVALID]),
+        ('[[profiles.dev.select]]\nstep = "a"\nactions = "build"\n', [ProfilesCode.VALUE_INVALID]),
+    ],
+)
+def test_every_problem_of_the_local_file_is_reported(tmp_path: Path, text: str, codes: list[str]) -> None:
+    _write(tmp_path, text)
+    result = load_local_profiles(tmp_path)
+    assert [d.code for d in result.errors] == codes
+
+
+def test_the_error_says_where(tmp_path: Path) -> None:
+    _write(tmp_path, '[[profiles.dev.select]]\nstep = "a"\n[[profiles.dev.select]]\nall = false\n')
+    (error,) = load_local_profiles(tmp_path).errors
+    assert error.message == f"{LOCAL_FILE}, [profiles.dev], select 2: all is not true"
+
+
+def test_available_profiles_by_origin(tmp_path: Path) -> None:
+    _write(tmp_path, '[[profiles.mine.select]]\nstep = "a"\n')
+    recipe = Profile(name="ci", selections=(Selection(target=StepTarget("a")),))
+    available = available_profiles((recipe,), tmp_path).value
+    assert available is not None
+    assert [(a.profile.name, a.origin) for a in available] == [
+        ("all", Origin.BUILT_IN),
+        ("ci", Origin.RECIPE),
+        ("mine", Origin.LOCAL),
+    ]
+    assert find_profile(available, "ci").value is recipe
+    unknown = find_profile(available, "nope")
+    assert [d.code for d in unknown.errors] == [ProfilesCode.PROFILE_UNKNOWN]
+    assert unknown.errors[0].hint == "the profiles: all, ci, mine"
+
+
+def test_a_name_used_twice_is_an_error(tmp_path: Path) -> None:
+    _write(tmp_path, '[[profiles.all.select]]\nstep = "a"\n[[profiles.ci.select]]\nstep = "a"\n')
+    result = available_profiles((Profile(name="ci"),), tmp_path)
+    assert [d.message for d in result.errors] == [
+        f"profile 'all' of {LOCAL_FILE} is already defined by csorchestrator",
+        f"profile 'ci' of {LOCAL_FILE} is already defined by the recipe",
+    ]
+
+
+def test_an_invalid_local_file_makes_no_profiles(tmp_path: Path) -> None:
+    _write(tmp_path, "[other]\n")
+    assert available_profiles((), tmp_path).value is None
+    assert ALL.name == "all"

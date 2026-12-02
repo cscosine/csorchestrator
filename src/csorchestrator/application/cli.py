@@ -1,0 +1,199 @@
+"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``.
+
+A project script can also call ``main(recipe=create_recipe())`` itself. Every command is guarded (B19): an
+unexpected exception is a bug report and the exit code ``INTERNAL``, never a traceback.
+"""
+
+import argparse
+import sys
+import traceback
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import IntEnum
+from pathlib import Path
+from typing import TextIO
+
+from csorchestrator.api.recipe import Recipe
+from csorchestrator.application.recipe_file import load_recipe
+from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.effects import Effect
+from csorchestrator.domain.events import Status
+from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, make_plan
+from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.result import Result
+from csorchestrator.engine.bus import EventBus
+from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
+from csorchestrator.engine.executor import Executor
+from csorchestrator.engine.guard import internal_error, write_bug_report
+from csorchestrator.engine.profiles import Available, available_profiles, find_profile
+from csorchestrator.engine.run_record import RunRecordSink
+
+Confirm = Callable[[str], bool]
+
+
+class ExitCode(IntEnum):
+    OK = 0
+    FAILED = 1  # the run failed
+    INVALID = 2  # nothing ran: the command line, the recipe, the profile or the plan is wrong
+    INTERNAL = 70  # a csorchestrator bug: see the bug report
+    INTERRUPTED = 130  # stopped on request (Ctrl-C)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Session:
+    recipe: Recipe
+    workspace: Path
+    available: tuple[Available, ...]
+    out: TextIO
+    err: TextIO
+
+    def report(self, diagnostics: Sequence[Diagnostic]) -> None:
+        if diagnostics:
+            print("\n".join(diagnostic_lines(tuple(diagnostics))), file=self.err, flush=True)
+
+    def plan(self, profile_name: str) -> Result[Plan]:
+        profile = find_profile(self.available, profile_name)
+        if profile.value is None:
+            return Result.failure(profile.diagnostics)
+        return make_plan(self.recipe.steps, profile.value, self.recipe.rules)
+
+
+def _ask(question: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def _run(session: _Session, args: argparse.Namespace, confirm: Confirm) -> ExitCode:
+    planned = session.plan(args.profile)
+    session.report(planned.diagnostics)
+    plan = planned.value
+    if plan is None:
+        return ExitCode.INVALID
+    if Effect.DESTRUCTIVE in plan.effects and not args.yes:
+        destructive = [f"{e.step.key.describe()} ({a.name})" for e in plan.selected for a in e.actions if a.destructive]
+        if not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
+            print("nothing done: destructive actions not confirmed (--yes to confirm)", file=session.err)
+            return ExitCode.INVALID
+    bus = EventBus()
+    bus.subscribe(ConsoleSink(session.out, session.err))
+    bus.subscribe(RunRecordSink(session.workspace))
+    running = Executor(plan=plan, backend=session.recipe.backend, bus=bus, workspace=session.workspace).start()
+    try:
+        while not running.wait(0.2):
+            pass
+    except KeyboardInterrupt:
+        print("stopping: the running command and its processes are killed, the rest skipped", file=session.err)
+        running.stop()
+    outcome = running.join()
+    return {Status.SUCCESS: ExitCode.OK, Status.FAILED: ExitCode.FAILED, Status.INTERRUPTED: ExitCode.INTERRUPTED}[
+        outcome.status
+    ]
+
+
+_MARKS = {Selected: "+", Skipped: "-", Reused: "="}
+
+
+def _describe(session: _Session, args: argparse.Namespace) -> ExitCode:
+    planned = session.plan(args.profile) if args.profile else None
+    if planned is not None:
+        session.report(planned.diagnostics)
+        if planned.value is None:
+            return ExitCode.INVALID
+    plan = planned.value if planned is not None else None
+    recipe = session.recipe
+    lines = [f"recipe {recipe.name}: {len(recipe.steps)} step(s), workspace {session.workspace}"]
+    if plan is None:
+        lines.append("what a profile does with each step: describe -p <profile>")
+    else:
+        origin = next(a.origin for a in session.available if a.profile is plan.profile)
+        lines.append(
+            f"profile {plan.profile.name} ({origin.value}): runs {len(plan.selected)} of {len(recipe.steps)} step(s)"
+        )
+    lines.append("")
+    for step in recipe.steps:
+        entry = plan.entry(step.key) if plan is not None else None
+        mark = _MARKS[type(entry.decision)] if entry is not None else " "
+        lines.append(f"{mark} {step.key.describe():<24} {step.title}".rstrip())
+        extras = [a.name + (" (destructive)" if a.destructive else "") for a in step.extras]
+        details = [
+            *([entry.decision.describe()] if entry is not None else []),
+            "actions: " + ", ".join([f"{step.default.name} (default)", *extras]),
+            *(["tags: " + ", ".join(sorted(step.tags))] if step.tags else []),
+            *(["needs: " + ", ".join(step.needs)] if step.needs else []),
+            *(f"writes {c.resource.describe()}: {c.content}" for c in step.claims()),
+        ]
+        lines += [f"      {d}" for d in details]
+    lines += ["", "profiles (-p):"]
+    lines += [f"  {a.profile.name} ({a.origin.value}): {a.profile.description}" for a in session.available]
+    lines += [
+        "",
+        "step [x]: the step in variant x.  + runs  - skipped  = done by another step (with -p).",
+        "a profile selects steps (by id, by tag, or all), each with its default action or the ones named,",
+        "in every variant or the ones named (common steps are in every variant).",
+    ]
+    print("\n".join(lines), file=session.out, flush=True)
+    return ExitCode.OK
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
+    parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
+    parser.add_argument("--workspace", type=Path, help="where it works (default: the folder of the project script)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="run the steps a profile selects")
+    run.add_argument("-p", "--profile", default=ALL.name, help=f"the profile (default: {ALL.name})")
+    run.add_argument("--yes", action="store_true", help="confirm destructive actions without asking")
+    describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
+    describe.add_argument("-p", "--profile", help="also what this profile does with each step")
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    recipe: Recipe | None = None,
+    script: Path | None = None,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+    confirm: Confirm = _ask,
+) -> int:
+    """``recipe`` given: the project script calls this itself (``script``: its path, for the default workspace)."""
+    out, err = out or sys.stdout, err or sys.stderr
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as e:  # argparse: --help, or a usage error it has already printed
+        return ExitCode.OK if e.code == 0 else ExitCode.INVALID
+    script = args.recipe or script
+    workspace: Path = args.workspace or (script.parent if script is not None else Path.cwd())
+    try:
+        if recipe is None:
+            if script is None:
+                print("error: no project script: --recipe <file>", file=err)
+                return ExitCode.INVALID
+            loaded = load_recipe(script)
+            if loaded.value is None:
+                print("\n".join(diagnostic_lines(loaded.diagnostics)), file=err)
+                return ExitCode.INVALID
+            recipe = loaded.value
+        if not workspace.is_dir():
+            workspace.mkdir(parents=True)
+            print(f"workspace {workspace} created", file=err)
+        available = available_profiles(recipe.profiles, workspace)
+        if available.value is None:
+            print("\n".join(diagnostic_lines(available.diagnostics)), file=err)
+            return ExitCode.INVALID
+        session = _Session(recipe=recipe, workspace=workspace, available=available.value, out=out, err=err)
+        if args.command == "run":
+            return _run(session, args, confirm)
+        return _describe(session, args)
+    except Exception as e:  # the guard of a command (B19)
+        where = f"the command {args.command!r}"
+        report = write_bug_report(workspace, where, e, traceback.format_exc(), ())
+        print("\n".join(diagnostic_lines((internal_error(where, e, report),))), file=err)
+        return ExitCode.INTERNAL
+
+
+def entry() -> None:
+    """The ``csorchestrator`` console script."""
+    sys.exit(main())

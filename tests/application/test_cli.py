@@ -1,0 +1,172 @@
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from csorchestrator.application import cli
+from csorchestrator.application.cli import ExitCode, main
+from csorchestrator.engine.executor import RunningExecution
+from csorchestrator.engine.profiles import LOCAL_FILE
+from tests.smoke import smoke_recipe
+
+SMOKE = Path(smoke_recipe.__file__)
+
+
+class Cli:
+    def __init__(self, workspace: Path) -> None:
+        self.workspace = workspace
+        self.out = io.StringIO()
+        self.err = io.StringIO()
+        self.questions: list[str] = []
+        self.answer = False
+
+    def __call__(self, *argv: str) -> int:
+        self.out, self.err = io.StringIO(), io.StringIO()
+        return main(
+            ["--recipe", str(SMOKE), "--workspace", str(self.workspace), *argv],
+            out=self.out,
+            err=self.err,
+            confirm=self._confirm,
+        )
+
+    def _confirm(self, question: str) -> bool:
+        self.questions.append(question)
+        return self.answer
+
+    def local(self, text: str) -> None:
+        (self.workspace / LOCAL_FILE).write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Cli:
+    return Cli(tmp_path)
+
+
+def test_describe(run: Cli) -> None:
+    assert run("describe") == ExitCode.OK
+    text = run.out.getvalue()
+    assert "recipe smoke: 7 step(s)" in text and "describe -p <profile>" in text
+    assert "  shell" in text and "Write a file" in text and "      writes file smoke-output.txt: smoke" in text
+    assert "      actions: run (default), clean (destructive)" in text
+    assert "  build [debug]" in text and "      needs: shell" in text
+    assert "  happy (the recipe): every step that succeeds" in text and "  all (csorchestrator):" in text
+
+
+def test_describe_a_profile(run: Cli) -> None:
+    assert run("describe", "-p", "faults") == ExitCode.OK
+    text = run.out.getvalue()
+    assert "profile faults (the recipe): runs 2 of 7 step(s)" in text
+    assert "- sleep" in text and "+ fault/fail" in text and "      runs: run" in text
+    run.local('[profiles.debug]\nselect = [{ tag = "happy", variants = ["debug"] }]\n')
+    assert run("describe", "-p", "debug") == ExitCode.OK
+    assert "+ build [debug]" in run.out.getvalue() and "- build [release]" in run.out.getvalue()
+    assert "+ shell" in run.out.getvalue()  # common: in every variant
+    assert run("describe", "-p", "nope") == ExitCode.INVALID
+    assert "no profile 'nope'" in run.err.getvalue()
+    assert run("run", "-p", "nope") == ExitCode.INVALID
+
+
+def test_run_the_happy_steps(run: Cli) -> None:
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert (run.workspace / smoke_recipe.OUTPUT).read_text() == "smoke"
+    assert "< build [release] (run) success" in run.out.getvalue()
+    (record,) = (run.workspace / ".csorchestrator" / "runs").iterdir()
+    assert json.loads(record.read_text())["status"] == "success"
+
+
+def test_a_failure_and_a_bug(run: Cli) -> None:
+    assert run("run", "-p", "faults") == ExitCode.FAILED
+    assert "error: failed on purpose [smoke.fail]" in run.out.getvalue()
+    run.local('[profiles.bug]\nselect = [{ step = "fault/raise" }]\n')
+    assert run("run", "-p", "bug") == ExitCode.FAILED
+    assert "RuntimeError: a bug on purpose" in run.out.getvalue()
+    assert len(list((run.workspace / ".csorchestrator" / "bug-reports").iterdir())) == 1
+
+
+def test_destructive_actions_are_confirmed(run: Cli) -> None:
+    run.local(
+        '[profiles.tidy]\nselect = [{ step = "sleep", actions = ["nap"] }, { step = "shell", actions = ["clean"] }]\n'
+    )
+    (run.workspace / smoke_recipe.OUTPUT).write_text("x")
+    assert run("run", "-p", "tidy") == ExitCode.INVALID
+    assert run.questions == ["destructive: shell (clean). Go on?"]
+    assert (run.workspace / smoke_recipe.OUTPUT).exists()
+    run.answer = True
+    assert run("run", "-p", "tidy") == ExitCode.OK
+    assert not (run.workspace / smoke_recipe.OUTPUT).exists()
+    assert run("run", "-p", "tidy", "--yes") == ExitCode.OK and len(run.questions) == 2
+
+
+def test_ctrl_c_stops_the_run(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = RunningExecution.wait
+    calls: list[int] = []
+
+    def interrupted_once(self: RunningExecution, timeout: float) -> bool:  # type: ignore[type-arg]
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return original(self, timeout)
+
+    monkeypatch.setattr(RunningExecution, "wait", interrupted_once)
+    assert run("run", "-p", "happy") == ExitCode.INTERRUPTED
+    assert "stopping:" in run.err.getvalue() and "- shell skipped: the run was stopped" in run.out.getvalue()
+
+
+def test_nothing_runs_when_the_input_is_wrong(run: Cli, tmp_path: Path) -> None:
+    run.local("[other]\n")
+    assert run("run") == ExitCode.INVALID and "unknown table 'other'" in run.err.getvalue()
+    err = io.StringIO()
+    assert main(["run"], err=err) == ExitCode.INVALID and "no project script" in err.getvalue()
+    assert main(["--recipe", str(tmp_path / "none.py"), "run"], err=err) == ExitCode.INVALID
+    assert "recipe.not-found" in err.getvalue()
+
+
+def test_argparse_help_and_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--help"]) == ExitCode.OK
+    assert main(["no-such-command"]) == ExitCode.INVALID
+    assert "usage:" in capsys.readouterr().out
+
+
+def test_a_project_script_calls_main_itself(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = main(["--workspace", str(tmp_path), "describe"], recipe=smoke_recipe.create_recipe(), out=out)
+    assert code == ExitCode.OK and "recipe smoke" in out.getvalue()
+
+
+def test_a_bug_in_a_command_is_a_report(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("cli bug")
+
+    monkeypatch.setattr(cli, "make_plan", broken)
+    assert run("run") == ExitCode.INTERNAL
+    assert "internal error in the command 'run': RuntimeError: cli bug" in run.err.getvalue()
+
+
+def test_asking_without_a_terminal_is_a_no(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    assert not cli._ask("go?")
+
+
+def test_asking_in_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr("sys.stdin", Tty())
+    monkeypatch.setattr("builtins.input", lambda prompt: " Yes ")
+    assert cli._ask("go?")
+
+
+def test_the_console_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["csorchestrator", "--help"])
+    with pytest.raises(SystemExit) as exited:
+        cli.entry()
+    assert exited.value.code == ExitCode.OK
+
+
+def test_a_missing_workspace_is_created(tmp_path: Path) -> None:
+    run = Cli(tmp_path / "new" / "workspace")
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert "workspace" in run.err.getvalue() and "created" in run.err.getvalue()
+    assert (run.workspace / smoke_recipe.OUTPUT).exists()

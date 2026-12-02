@@ -210,22 +210,28 @@ class RunningExecution(Generic[C]):
     def __init__(self, executor: Executor[C]) -> None:
         self._executor = executor
         self._outcome: RunOutcome | None = None
+        # The end is an Event, not Thread.join: a join interrupted by Ctrl-C can report a live thread as ended
+        # (CPython 3.11), an interrupted Event.wait cannot.
+        self._ended = threading.Event()
         self._thread = threading.Thread(target=self._target, name=f"csorchestrator-run-{executor.run_id}", daemon=True)
         self._thread.start()
 
     def _target(self) -> None:
-        self._outcome = self._executor.run()
+        try:
+            self._outcome = self._executor.run()
+        finally:
+            self._ended.set()
 
     def stop(self) -> None:
         self._executor.stop()
 
     def wait(self, timeout: float) -> bool:
-        """Wait up to ``timeout`` seconds; True when the run has ended."""
-        self._thread.join(timeout)
-        return not self._thread.is_alive()
+        """Wait up to ``timeout`` seconds; True when the run has ended. Safe to interrupt (Ctrl-C)."""
+        return self._ended.wait(timeout)
 
     def join(self) -> RunOutcome:
         """Wait for the end of the run: its outcome."""
-        self._thread.join()
+        while not self._ended.wait(0.2):  # short waits: Ctrl-C stays responsive
+            pass  # pragma: no cover - only when the run outlasts a wait
         assert self._outcome is not None  # run() never raises
         return self._outcome

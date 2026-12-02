@@ -1,39 +1,15 @@
-import pytest
-
 from csorchestrator.domain.profile import (
     ALL,
     DEFAULT,
-    ActionChoice,
+    EVERY_VARIANT,
     AllSteps,
-    NamedActions,
-    ProfileCode,
+    OnlyVariants,
     Selection,
     StepTarget,
     TagTarget,
-    Target,
 )
+from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
-
-
-@pytest.mark.parametrize(
-    ("text", "target", "actions"),
-    [
-        ("build/csCore", StepTarget("build/csCore"), DEFAULT),
-        ("build/csCore:build+install", StepTarget("build/csCore"), NamedActions(("build", "install"))),
-        ("tag:libs", TagTarget("libs"), DEFAULT),
-        (" tag:libs:clean ", TagTarget("libs"), NamedActions(("clean",))),
-    ],
-)
-def test_parse(text: str, target: Target, actions: ActionChoice) -> None:
-    result = Selection.parse(text)
-    assert result.value == Selection(target=target, actions=actions)
-
-
-@pytest.mark.parametrize("text", ["", ":build", "a:", "a:Build", "a:build+", "a b", "-a", "tag:"])
-def test_parse_refuses(text: str) -> None:
-    result = Selection.parse(text)
-    assert not result.ok
-    assert result.errors[0].code is ProfileCode.SELECTION_INVALID
 
 
 def test_targets() -> None:
@@ -41,8 +17,22 @@ def test_targets() -> None:
     assert StepTarget("build/a").matches(step) and not StepTarget("b").matches(step)
     assert TagTarget("libs").matches(step) and not TagTarget("apps").matches(step)
     assert AllSteps().matches(step)
-    assert [t.describe() for t in (StepTarget("a"), TagTarget("libs"), AllSteps())] == ["'a'", "tag:libs", "every step"]
+    assert [t.describe() for t in (StepTarget("a"), TagTarget("libs"), AllSteps())] == [
+        "step 'a'",
+        "tag 'libs'",
+        "every step",
+    ]
 
 
-def test_all_selects_every_step_with_its_default_action() -> None:
+def test_variant_filters() -> None:
+    debug, release = Variant("debug"), Variant("release")
+    only_debug = OnlyVariants(frozenset({debug}))
+    assert only_debug.admits(PerVariant(debug)) and not only_debug.admits(PerVariant(release))
+    assert only_debug.admits(COMMON)  # shared by every variant
+    assert EVERY_VARIANT.admits(PerVariant(release)) and EVERY_VARIANT.named() == frozenset()
+    assert only_debug.named() == {debug}
+
+
+def test_all_selects_every_step_with_its_default_action_in_every_variant() -> None:
     assert ALL.name == "all" and ALL.selections == (Selection(target=AllSteps(), actions=DEFAULT),)
+    assert ALL.selections[0].variants == EVERY_VARIANT

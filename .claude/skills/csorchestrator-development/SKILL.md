@@ -43,6 +43,10 @@ foundation    file system, git, hashing, processes
   plan decisions, process outcomes); an open one is an interface with methods (`Target`, `ActionChoice`, `Scope`,
   `Resource`). `None` means "no such data", never a category. Strings are user identifiers (step ids, tags, action
   names) and prose. Each module has a `StrEnum` of its diagnostic codes.
+- No mini-languages: a value is never a compound string parsed later (`"id:action+action"`, `"id@variant"`). In code
+  the types are built directly (`Selection(target=StepTarget("sleep"), actions=NamedActions(("nap",)))`); in a text
+  format the structure is the format's own (TOML tables and lists, CLI options), each value one identifier, an
+  unknown key an error. A step's identity is fields too (`StepKey(id, scope)`).
 - `make_plan` validates the whole recipe, like a compiler, whatever the profile selects: each step's generic rules
   and its own (`Step.validate()`), the claims of every step against each other (`Step.claims()`: two steps never
   write one place differently; the same work is done once), the plan rules (`rules=`, checks across steps). What
@@ -60,6 +64,10 @@ foundation    file system, git, hashing, processes
 pytest --cov                   # coverage at least 80% (pyproject.toml)
 pre-commit run --all-files     # ruff, mypy strict, import-linter, the launch.json generator
 gh workflow run ci.yml --ref next   # CI on this branch: on demand only
+
+# the smoke project (fake steps, offline), in a scratch workspace
+csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke describe
+csorchestrator --recipe tests/smoke/smoke_recipe.py --workspace /tmp/smoke run -p happy   # or faults
 ```
 
 `.vscode/launch.json` is written by `tools/generate_vscode_launch.py` (a pre-commit hook): never by hand.

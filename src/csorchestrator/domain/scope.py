@@ -13,6 +13,14 @@ class Scope(ABC):
     def describe_step(self, step_id: str) -> str:
         """How a step of this scope is named to the user."""
 
+    @abstractmethod
+    def variants(self) -> frozenset["Variant"]:
+        """The variants this scope belongs to (none: common)."""
+
+    @abstractmethod
+    def admitted_by(self, variants: frozenset["Variant"]) -> bool:
+        """Whether a step of this scope runs when a profile keeps only ``variants``."""
+
 
 @dataclass(frozen=True)
 class Common(Scope):
@@ -23,6 +31,12 @@ class Common(Scope):
 
     def describe_step(self, step_id: str) -> str:
         return step_id
+
+    def variants(self) -> frozenset["Variant"]:
+        return frozenset()
+
+    def admitted_by(self, variants: frozenset["Variant"]) -> bool:
+        return True  # shared by every variant: needed by whichever ones run
 
 
 @dataclass(frozen=True)
@@ -42,6 +56,12 @@ class PerVariant(Scope):
 
     def describe_step(self, step_id: str) -> str:
         return f"{step_id} [{self.variant.name}]"
+
+    def variants(self) -> frozenset[Variant]:
+        return frozenset({self.variant})
+
+    def admitted_by(self, variants: frozenset[Variant]) -> bool:
+        return self.variant in variants
 
 
 COMMON = Common()

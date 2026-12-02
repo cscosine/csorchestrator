@@ -14,6 +14,7 @@ from csorchestrator.foundation.process import Exited, Stopped, run_process
 
 class LocalCode(StrEnum):
     PROCESS_START = "process.start"
+    PROCESS_FOLDER = "process.folder"
     PROCESS_EXIT = "process.exit"
     PROCESS_INTERRUPTED = "process.interrupted"
 
@@ -41,8 +42,11 @@ class LocalContext(StepContext):
         Not ok when the command cannot start, exits non-zero, or is stopped (``process.interrupted``: the handler
         must not record its work as done; the executor reports the step as interrupted, not failed).
         """
+        folder = cwd or self.info.workspace
+        if not folder.is_dir():  # else the OS blames the command (ENOENT names the executable)
+            return self._error(LocalCode.PROCESS_FOLDER, f"cannot run {command[0]!r} in {folder}: no such folder")
         try:
-            outcome = run_process(command, self.output, self.info.token, cwd=cwd or self.info.workspace, env=env)
+            outcome = run_process(command, self.output, self.info.token, cwd=folder, env=env)
         except OSError as e:
             return self._error(LocalCode.PROCESS_START, f"cannot run {command[0]!r}: {e}")
         match outcome:

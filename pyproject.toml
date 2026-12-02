@@ -20,6 +20,9 @@ requires-python = ">=3.11"
 # each slice adds what it needs (1.0: the new core, plan S0-S8)
 dependencies = []
 
+[project.scripts]
+csorchestrator = "csorchestrator.application.cli:entry"
+
 [project.optional-dependencies]
 dev = [
     # template: the tools of .pre-commit-config.yaml and the tests

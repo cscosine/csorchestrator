@@ -8,7 +8,18 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason, make_plan
-from csorchestrator.domain.profile import ALL, Profile, ProfileCode, Selection
+from csorchestrator.domain.profile import (
+    ALL,
+    DEFAULT,
+    AllSteps,
+    NamedActions,
+    OnlyVariants,
+    Profile,
+    ProfileCode,
+    Selection,
+    StepTarget,
+    TagTarget,
+)
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
 
@@ -33,9 +44,12 @@ def _codes(diagnostics: Iterable[Diagnostic]) -> list[str]:
     return [d.code for d in diagnostics]
 
 
-def _profile(*selections: str) -> Profile:
-    parsed = [Selection.parse(s).value for s in selections]
-    return Profile(name="p", selections=tuple(s for s in parsed if s is not None))
+def _profile(*selections: Selection) -> Profile:
+    return Profile(name="p", selections=selections)
+
+
+def _step(step_id: str, *actions: str) -> Selection:
+    return Selection(target=StepTarget(step_id), actions=NamedActions(actions) if actions else DEFAULT)
 
 
 def test_all_runs_every_default_action() -> None:
@@ -52,12 +66,14 @@ def test_all_runs_every_default_action() -> None:
 
 
 def test_a_profile_selects_actions_and_skips_the_rest_with_a_warning() -> None:
-    result = make_plan(STEPS, _profile("build/csCore:run+install", "build/csCore:install+clean"))
+    result = make_plan(
+        STEPS, _profile(_step("build/csCore", "run", "install"), _step("build/csCore", "install", "clean"))
+    )
     assert result.ok and result.value is not None
     plan = result.value
     core = plan.entry(StepKey("build/csCore"))
     assert core is not None and [a.name for a in core.actions] == ["run", "install", "clean"]
-    assert core.decision.describe() == "runs run, install, clean"
+    assert core.decision.describe() == "runs: run, install, clean"
     lie = plan.entry(StepKey("build/csLie"))
     assert lie is not None and lie.decision == Skipped(SkipReason.NOT_IN_PROFILE) and lie.actions == ()
     assert lie.decision.describe() == "not in the profile"
@@ -68,20 +84,22 @@ def test_a_profile_selects_actions_and_skips_the_rest_with_a_warning() -> None:
 
 
 def test_a_tag_selects_its_steps() -> None:
-    result = make_plan(STEPS, _profile("tag:build"))
+    result = make_plan(STEPS, _profile(Selection(target=TagTarget("build"))))
     assert result.ok and result.value is not None
     assert [e.step.id for e in result.value.selected] == ["build/csCore", "build/csLie"]
 
 
 def test_profile_errors_are_all_reported() -> None:
-    result = make_plan(STEPS, _profile("tag:nothing", "build/csLie:clean", "missing"))
+    result = make_plan(
+        STEPS, _profile(Selection(target=TagTarget("nothing")), _step("build/csLie", "clean"), _step("missing"))
+    )
     assert not result.ok and result.value is None
     assert _codes(result.errors) == [
         ProfileCode.SELECTION_NOTHING,
         ProfileCode.ACTION_UNKNOWN,
         ProfileCode.SELECTION_NOTHING,
     ]
-    assert result.errors[0].message == "profile 'p': tag:nothing selects no step"
+    assert result.errors[0].message == "profile 'p': tag 'nothing' selects no step"
     assert result.errors[1].message == "profile 'p': 'build/csLie' has no action 'clean'"
     assert result.errors[1].hint == "its actions: run"
 
@@ -141,7 +159,7 @@ class _Checkout(Step):
 def test_a_step_type_adds_its_own_rules_checked_on_every_step() -> None:
     good = _Download(id="good", url="https://example.org/a.tar.gz")
     bad = _Download(id="bad", url="ftp://example.org/a")
-    result = make_plan([good, bad], _profile("good"))  # "bad" is not selected: still checked, like a compiler
+    result = make_plan([good, bad], _profile(_step("good")))  # "bad" is not selected: still checked, like a compiler
     assert not result.ok and [(d.code, d.step) for d in result.errors] == [(Code.DOWNLOAD_URL, StepKey("bad"))]
 
 
@@ -156,7 +174,7 @@ def test_two_steps_writing_one_folder_differently_is_an_error_even_if_not_select
         _Checkout(id="checkout/a", repo="csCore", folder="src/a"),
         _Checkout(id="checkout/b", repo="csLie", folder="src/a"),
     ]
-    result = make_plan(steps, _profile("checkout/a"))
+    result = make_plan(steps, _profile(_step("checkout/a")))
     assert [(d.code, d.step) for d in result.errors] == [(ClaimCode.CONFLICT, StepKey("checkout/b"))]
 
 
@@ -206,7 +224,7 @@ def test_a_step_is_its_id_and_scope() -> None:
         "build/core [mac]",
         "test/core [linux]",
     ]
-    only_linux = make_plan(steps, _profile("test/core"))
+    only_linux = make_plan(steps, _profile(_step("test/core")))
     assert [d.step for d in only_linux.warnings] == [StepKey("test/core", LINUX)]  # needs build/core [linux]
 
 
@@ -219,3 +237,50 @@ def test_the_same_id_twice_in_one_scope_is_a_duplicate() -> None:
         (PlanCode.STEP_NEEDS_UNKNOWN, StepKey("b", MAC)),
     ]
     assert result.errors[0].message == "two steps are 'a [linux]'"
+
+
+def test_a_selection_keeps_only_some_variants_and_every_common_step() -> None:
+    steps = [
+        Step(id="checkout/core"),
+        Step(id="build/core", scope=LINUX, needs=("checkout/core",)),
+        Step(id="build/core", scope=MAC, needs=("checkout/core",)),
+        Step(id="build/lie", scope=LINUX),
+        Step(id="build/lie", scope=MAC),
+    ]
+    linux = OnlyVariants(frozenset({LINUX.variant}))
+    profile = Profile(
+        name="p",
+        selections=(
+            Selection(target=AllSteps(), variants=linux),  # everything, linux only
+            Selection(target=StepTarget("build/lie")),  # and build/lie in every variant
+        ),
+    )
+    result = make_plan(steps, profile)
+    assert result.ok and result.value is not None
+    assert [(e.step.key.describe(), e.decision.describe()) for e in result.value.entries] == [
+        ("checkout/core", "runs: run"),
+        ("build/core [linux]", "runs: run"),
+        ("build/core [mac]", "not in the profile"),
+        ("build/lie [linux]", "runs: run"),
+        ("build/lie [mac]", "runs: run"),
+    ]
+
+
+def test_variant_errors() -> None:
+    mac = OnlyVariants(frozenset({MAC.variant}))
+    linux = OnlyVariants(frozenset({LINUX.variant}))
+    steps = [Step(id="a", scope=LINUX), Step(id="b", scope=MAC)]
+    result = make_plan(steps, Profile(name="p", selections=(Selection(target=StepTarget("a"), variants=mac),)))
+    assert [d.message for d in result.errors] == ["profile 'p': step 'a' is in none of the variants selected"]
+    other = OnlyVariants(frozenset({Variant("windows")}))
+    result = make_plan(steps, Profile(name="p", selections=(Selection(target=StepTarget("a"), variants=other),)))
+    assert [(d.code, d.hint) for d in result.errors] == [(ProfileCode.VARIANT_UNKNOWN, "the variants: linux, mac")]
+    assert make_plan(steps, Profile(name="p", selections=(Selection(target=AllSteps(), variants=linux),))).ok
+
+
+def test_tags_are_validated() -> None:
+    result = make_plan([Step(id="a", tags=frozenset({"ok", "not ok", "-x"}))], ALL)
+    assert [(d.code, d.message) for d in result.errors] == [
+        (PlanCode.STEP_TAG_INVALID, "invalid tag '-x'"),
+        (PlanCode.STEP_TAG_INVALID, "invalid tag 'not ok'"),
+    ]

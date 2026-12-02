@@ -1,7 +1,8 @@
-"""Profiles: named selections of steps and actions (B15). ``all`` is the standard workflow."""
+"""Profiles: named selections of steps and actions (B15), and filters of the matrix. ``all`` is the standard
+workflow. Built from types, never parsed from a string: a text format (the local TOML file) gives one identifier
+per value."""
 
 import dataclasses
-import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,25 +10,19 @@ from enum import StrEnum
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import Scope, Variant
 from csorchestrator.domain.step import Action, Step
-
-_TAG_PREFIX = "tag:"
-_NAME = r"[A-Za-z0-9][A-Za-z0-9_.\-/]*"
-_ACTION = r"[a-z][a-z0-9\-]*"
-_SELECTION = re.compile(
-    rf"^(?:(?P<tag>{_TAG_PREFIX}{_NAME})|(?P<step>{_NAME}))(?::(?P<actions>{_ACTION}(?:\+{_ACTION})*))?$"
-)
 
 
 class ProfileCode(StrEnum):
-    SELECTION_INVALID = "profile.selection.invalid"
     SELECTION_NOTHING = "profile.selection.nothing"
     ACTION_UNKNOWN = "profile.action.unknown"
+    VARIANT_UNKNOWN = "profile.variant.unknown"
     EMPTY = "profile.empty"
 
 
 class Target(ABC):
-    """Which steps a selection is about."""
+    """Which steps a selection is about (in every variant: the variants are the profile's filter)."""
 
     @abstractmethod
     def matches(self, step: Step) -> bool: ...
@@ -38,15 +33,13 @@ class Target(ABC):
 
 @dataclass(frozen=True)
 class StepTarget(Target):
-    """A step id: the step in every variant."""
-
     step_id: str
 
     def matches(self, step: Step) -> bool:
         return step.id == self.step_id
 
     def describe(self) -> str:
-        return repr(self.step_id)
+        return f"step {self.step_id!r}"
 
 
 @dataclass(frozen=True)
@@ -57,7 +50,7 @@ class TagTarget(Target):
         return self.tag in step.tags
 
     def describe(self) -> str:
-        return f"{_TAG_PREFIX}{self.tag}"
+        return f"tag {self.tag!r}"
 
 
 @dataclass(frozen=True)
@@ -108,41 +101,60 @@ class NamedActions(ActionChoice):
 DEFAULT = DefaultAction()
 
 
+class VariantFilter(ABC):
+    """Which variants of the matrix a selection keeps; common steps are always kept (shared by every variant)."""
+
+    @abstractmethod
+    def admits(self, scope: Scope) -> bool: ...
+
+    @abstractmethod
+    def named(self) -> frozenset[Variant]:
+        """The variants it names: each must be a variant of the recipe."""
+
+
+@dataclass(frozen=True)
+class AllVariants(VariantFilter):
+    def admits(self, scope: Scope) -> bool:
+        return True
+
+    def named(self) -> frozenset[Variant]:
+        return frozenset()
+
+
+@dataclass(frozen=True)
+class OnlyVariants(VariantFilter):
+    variants: frozenset[Variant]
+
+    def admits(self, scope: Scope) -> bool:
+        return scope.admitted_by(self.variants)
+
+    def named(self) -> frozenset[Variant]:
+        return self.variants
+
+
+EVERY_VARIANT = AllVariants()
+
+
 @dataclass(frozen=True, kw_only=True)
 class Selection:
+    """Which steps (``target``), what they do (``actions``), in which variants (``variants``; common steps are in
+    every one)."""
+
     target: Target
     actions: ActionChoice = DEFAULT
-
-    @classmethod
-    def parse(cls, text: str) -> Result["Selection"]:
-        """``"<step id>"``, ``"<step id>:<action>+<action>"``, ``"tag:<tag>"``, ``"tag:<tag>:<action>"``."""
-        match = _SELECTION.match(text.strip())
-        if match is None:
-            return Result.failure(
-                [
-                    Diagnostic.error(
-                        ProfileCode.SELECTION_INVALID,
-                        f"invalid step selection {text!r}",
-                        hint='expected "<step id>[:<action>+<action>]" or "tag:<tag>[:<action>]"',
-                    )
-                ]
-            )
-        tag, step_id, actions = match.group("tag"), match.group("step"), match.group("actions")
-        target: Target = TagTarget(tag.removeprefix(_TAG_PREFIX)) if tag else StepTarget(step_id)
-        choice: ActionChoice = NamedActions(tuple(actions.split("+"))) if actions else DEFAULT
-        return Result.success(cls(target=target, actions=choice))
+    variants: VariantFilter = EVERY_VARIANT
 
 
 @dataclass(frozen=True, kw_only=True)
 class Profile:
-    """Which steps run and with which actions; the steps not selected are skipped."""
+    """Which steps run, with which actions, in which variants; the steps not selected are skipped."""
 
     name: str
     description: str = ""
     selections: tuple[Selection, ...] = ()
 
     def resolve(self, steps: tuple[Step, ...]) -> Result[dict[StepKey, tuple[Action, ...]]]:
-        """The actions of each selected step, in the order of the selections; every problem reported."""
+        """Every problem reported at once."""
         if not self.selections:
             return Result.failure(
                 [
@@ -153,15 +165,33 @@ class Profile:
                     )
                 ]
             )
-        chosen: dict[StepKey, list[Action]] = {}
         errors: list[Diagnostic] = []
+        known = frozenset(v for s in steps for v in s.scope.variants())
+        chosen: dict[StepKey, list[Action]] = {}
         for selection in self.selections:
-            matched = [s for s in steps if selection.target.matches(s)]
-            if not matched:
+            unknown = selection.variants.named() - known
+            for variant in sorted(unknown, key=lambda v: v.name):
+                errors.append(
+                    Diagnostic.error(
+                        ProfileCode.VARIANT_UNKNOWN,
+                        f"profile {self.name!r}: {selection.target.describe()}: no step is in variant {variant.name!r}",
+                        hint="the variants: " + ", ".join(sorted(v.name for v in known)),
+                    )
+                )
+            targeted = [s for s in steps if selection.target.matches(s)]
+            matched = [s for s in targeted if selection.variants.admits(s.scope)]
+            if not targeted:
                 errors.append(
                     Diagnostic.error(
                         ProfileCode.SELECTION_NOTHING,
                         f"profile {self.name!r}: {selection.target.describe()} selects no step",
+                    )
+                )
+            elif not matched and not unknown:
+                errors.append(
+                    Diagnostic.error(
+                        ProfileCode.SELECTION_NOTHING,
+                        f"profile {self.name!r}: {selection.target.describe()} is in none of the variants selected",
                     )
                 )
             for step in matched:

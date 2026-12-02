@@ -22,6 +22,7 @@ from csorchestrator.domain.step import Action, Step
 
 _STEP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]*$")
 _ACTION_NAME = re.compile(r"^[a-z][a-z0-9\-]*$")
+_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 
 T = TypeVar("T")
 
@@ -33,6 +34,7 @@ class PlanCode(StrEnum):
     STEP_ID_INVALID = "step.id.invalid"
     STEP_ID_DUPLICATE = "step.id.duplicate"
     STEP_ACTION_INVALID = "step.action.invalid"
+    STEP_TAG_INVALID = "step.tag.invalid"
     STEP_ACTION_DUPLICATE = "step.action.duplicate"
     STEP_NEEDS_ORDER = "step.needs.order"
     STEP_NEEDS_UNKNOWN = "step.needs.unknown"
@@ -60,7 +62,7 @@ class Selected:
     actions: tuple[Action, ...]
 
     def describe(self) -> str:
-        return "runs " + ", ".join(a.name for a in self.actions)
+        return "runs: " + ", ".join(a.name for a in self.actions)
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,15 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
         diagnostics.append(
             Diagnostic.error(PlanCode.STEP_ID_DUPLICATE, f"two steps are {step.key.describe()!r}", step=step.key)
         )
+    for tag in sorted(t for t in step.tags if not _TAG.match(t)):
+        diagnostics.append(
+            Diagnostic.error(
+                PlanCode.STEP_TAG_INVALID,
+                f"invalid tag {tag!r}",
+                step=step.key,
+                hint="letters, digits and _ . -, starting with a letter or a digit",
+            )
+        )
     names = [a.name for a in step.actions]
     for name in names:
         if not _ACTION_NAME.match(name):
@@ -212,14 +223,15 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
     if validated.value is None:
         return Result.failure(validated.diagnostics)
     claims = validated.value
-    chosen = profile.resolve(tuple(steps))
-    if chosen.value is None:
-        return Result.failure([*validated.diagnostics, *chosen.diagnostics])
+    resolved = profile.resolve(tuple(steps))
+    if resolved.value is None:
+        return Result.failure([*validated.diagnostics, *resolved.diagnostics])
+    chosen = resolved.value
 
     first: dict[tuple[type[Step], frozenset[Claim], tuple[Action, ...]], StepKey] = {}
     entries: list[PlanEntry] = []
     for step in steps:
-        actions = chosen.value.get(step.key)
+        actions = chosen.get(step.key)
         decision: Decision
         if actions is None:
             decision = Skipped(SkipReason.NOT_IN_PROFILE)
@@ -238,8 +250,8 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
             hint=f"add {need!r} to the profile if they are not",
         )
         for step in steps
-        if step.key in chosen.value
+        if step.key in chosen
         for need in step.needs
-        if resolve_need(need, step.scope, keys) not in chosen.value
+        if resolve_need(need, step.scope, keys) not in chosen
     ]
     return Result.success(Plan(profile=profile, entries=tuple(entries)), [*validated.diagnostics, *warnings])

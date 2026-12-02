@@ -79,6 +79,8 @@ def test_context_output_run_and_scope(tmp_path: Path) -> None:
 def test_context_run_errors(tmp_path: Path) -> None:
     context = _context(tmp_path, [])
     assert context.run(["csorchestrator-no-such-tool"]).errors[0].code is LocalCode.PROCESS_START
+    missing = context.run([sys.executable, "-c", "print(1)"], cwd=tmp_path / "missing")
+    assert missing.errors[0].code is LocalCode.PROCESS_FOLDER and "no such folder" in missing.errors[0].message
     failed = context.run([sys.executable, "-c", "raise SystemExit(2)"])
     assert failed.errors[0].code is LocalCode.PROCESS_EXIT and "code 2" in failed.errors[0].message
 
