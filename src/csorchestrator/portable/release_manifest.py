@@ -266,14 +266,13 @@ def load_release_manifest_single_variant_and_prepare_archive(
         ).resolve()
 
         with tarfile.open(output_path, "w:gz") as tar:
-            for path in input_path.rglob("*"):
-                resolved_path = path.resolve()
-                # make the archive self-contained: entries start directly with the
-                # lib folder (e.g. "libassert/include/..."), not with the variant
-                # folder, so that extracting into <workspace>/libs/<variant> makes the
-                # package findable via CMAKE_PREFIX_PATH=<workspace>/libs/<variant>
-                arcname = path.resolve().relative_to(input_path.parent)
-                tar.add(resolved_path, arcname=arcname)
+            # make the archive self-contained: entries start directly with the
+            # lib folder (e.g. "libassert/include/..."), not with the variant
+            # folder, so that extracting into <workspace>/libs/<variant> makes the
+            # package findable via CMAKE_PREFIX_PATH=<workspace>/libs/<variant>.
+            # One recursive add: each path once, in sorted order, symlinks kept as symlinks (the links of the shared
+            # libraries, libQt6Core.so -> libQt6Core.so.6, and of the macOS frameworks, Versions/Current -> A)
+            tar.add(input_path, arcname=input_path.name)
 
     return []
 

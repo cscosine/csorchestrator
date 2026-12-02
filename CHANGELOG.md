@@ -4,6 +4,15 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (tags `vX.Y.Z`, release candidates `vX.Y.Z-rcN`). A project chooses its version with the
 `csorchestrator_version` answer of its template.
 
+## v0.1.4 (unreleased)
+
+- **Fixed: every release archive stored its files several times.** The archive of a library added each folder with
+  all its content, then each file again: a file N folders deep was stored N times (csCore: 878 entries for 193
+  paths). Each path is now stored once, symlinks as symlinks (the links of the shared libraries and of the macOS
+  frameworks) and hard links as hard links, as before: the archives extract to the same folder and are much smaller
+  (Qt 6.12.0, Linux x64: 92 MiB instead of 323 MiB). Nothing to change in a project: its next release has the
+  smaller archives.
+
 ## v0.1.3 (2026-12-01)
 
 - **New: quality checks of csCMake builds.** `check_repos_quality(orchestrator, base_target_dir, repos, variants=...)`,

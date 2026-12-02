@@ -82,6 +82,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83d\udcc1 tests/csorchestrator/portable tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/portable"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83d\udcc1 tests/csorchestrator/reporters tests",
       "type": "debugpy",
       "request": "launch",
@@ -1278,6 +1288,36 @@
       "module": "pytest",
       "args": [
         "tests/csorchestrator/orchestrator/test_validated_orchestrator.py::test_orchestrator_valid"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/portable/test_release_manifest_archive \u2192 test_archive_has_each_path_once",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/portable/test_release_manifest_archive.py::test_archive_has_each_path_once"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/portable/test_release_manifest_archive \u2192 test_archive_has_the_installed_files",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/portable/test_release_manifest_archive.py::test_archive_has_the_installed_files"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/csorchestrator/portable/test_release_manifest_archive \u2192 test_archive_keeps_the_symlinks",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/csorchestrator/portable/test_release_manifest_archive.py::test_archive_keeps_the_symlinks"
       ],
       "justMyCode": false
     },
