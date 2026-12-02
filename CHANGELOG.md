@@ -4,7 +4,7 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (tags `vX.Y.Z`, release candidates `vX.Y.Z-rcN`). A project chooses its version with the
 `csorchestrator_version` answer of its template.
 
-## v0.1.4 (unreleased)
+## v0.1.4 (2026-12-02)
 
 - **Fixed: every release archive stored its files several times.** The archive of a library added each folder with
   all its content, then each file again: a file N folders deep was stored N times (csCore: 878 entries for 193
