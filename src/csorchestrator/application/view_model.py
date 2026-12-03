@@ -10,7 +10,9 @@ row, not the tree.
 Questions are the UI's: a command that needs a confirmation (a destructive action) returns a ``Confirm`` with the
 question; the UI asks it and calls ``go()`` on a yes. The view-model never decides for the user.
 
-The last outcome of each step comes from the history of the runs: display only, never used to decide (B17).
+The last outcome of each step comes from the history of the runs: display only, never used to decide (B17). A past
+run can be shown instead of the live one (``view``): its steps, diagnostics and logs, read from its run folder; every
+command is refused meanwhile (read only), the live run goes on behind it.
 """
 
 import dataclasses
@@ -45,7 +47,7 @@ from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
-from csorchestrator.engine.history import StepOutcome
+from csorchestrator.engine.history import RecordedDiagnostic, RecordedRun, RecordedStep, RunState, StepOutcome
 from csorchestrator.engine.profiles import Available
 
 LOG_LINES = 10_000
@@ -57,6 +59,13 @@ Wake = Callable[[], None]
 class ViewCode(StrEnum):
     BUSY = "view.busy"
     STEP_UNKNOWN = "view.step.unknown"
+    READ_ONLY = "view.read-only"
+    RUN_UNKNOWN = "view.run.unknown"
+    STEP_NOT_IN_RECIPE = "view.step.not-in-recipe"
+
+
+Shown = Diagnostic | RecordedDiagnostic
+"""A diagnostic as shown: of this run, or read back from a past one (its code is then the recorded text)."""
 
 
 class StepStatus(Enum):
@@ -76,6 +85,7 @@ class RunPhase(Enum):
     SUCCESS = "success"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+    UNFINISHED = "not ended"  # a past run whose record has no end: still running elsewhere, or stopped by a crash
 
     @property
     def active(self) -> bool:
@@ -117,7 +127,7 @@ class StepRow:
     status: StepStatus | None = None  # none: not in a run yet
     action: str | None = None  # the running action, else the last one run
     duration_s: float | None = None  # the actions run, together
-    diagnostics: tuple[Diagnostic, ...] = ()
+    diagnostics: tuple[Shown, ...] = ()
     skip_reason: SkipReason | None = None
     reused_by: StepKey | None = None
     log_dropped: int = 0  # the earliest lines no longer in memory (still in the run folder)
@@ -126,6 +136,9 @@ class StepRow:
     @property
     def label(self) -> str:
         return self.key.describe()
+
+    def action_named(self, name: str) -> Action | None:
+        return next((a for a in self.extras if a.name == name), None)
 
 
 @dataclass(frozen=True)
@@ -142,8 +155,8 @@ class RunView:
     run_id: str | None = None
     profile: str | None = None
     duration_s: float | None = None
-    diagnostics: tuple[Diagnostic, ...] = ()  # the plan's warnings, then the run's own at its end
-    notices: tuple[Diagnostic, ...] = ()  # the problems of the run itself, as they happen
+    diagnostics: tuple[Shown, ...] = ()  # the plan's warnings, then the run's own at its end
+    notices: tuple[Shown, ...] = ()  # the problems of the run itself, as they happen
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -155,9 +168,15 @@ class ViewState:
     rows: Mapping[StepKey, StepRow]
     profiles: tuple[Available, ...]
     history: tuple[Diagnostic, ...]  # runs whose record cannot be read
+    runs: tuple[RecordedRun, ...]  # the past runs, newest first
+    viewing: str | None = None  # the past run shown instead of the live one: read only
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
+
+    @property
+    def read_only(self) -> bool:
+        return self.viewing is not None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -169,6 +188,7 @@ class Changes:
     run: bool = False
     steps: frozenset[StepKey] = frozenset()
     lines: Mapping[StepKey, tuple[LogLine, ...]] = field(default_factory=dict)
+    started: tuple[StepKey, ...] = ()  # the steps that started, in order: a UI following the run goes to the last
 
     @property
     def empty(self) -> bool:
@@ -210,6 +230,7 @@ class _Pending:
         self.run = False
         self.steps: set[StepKey] = set()
         self.lines: dict[StepKey, deque[LogLine]] = {}
+        self.started: list[StepKey] = []
         self.woken = False  # the UI was woken for these changes
 
     @property
@@ -222,9 +243,10 @@ class _Pending:
             run=self.run,
             steps=frozenset(self.steps),
             lines={key: tuple(lines) for key, lines in self.lines.items()},
+            started=tuple(self.started),
         )
         self.everything, self.run, self.woken = False, False, False
-        self.steps, self.lines = set(), {}
+        self.steps, self.lines, self.started = set(), {}, []
         return changes
 
 
@@ -247,35 +269,50 @@ class RunViewModel:
         self._pending = _Pending()
         self._running: RunningExecution[LocalContext] | None = None
         self._stop_asked = False
+        self._runs: tuple[RecordedRun, ...] = ()
+        self._viewed: _Viewed | None = None
         self._load_last()
 
     # --- what the UI draws ---
 
     def state(self) -> ViewState:
         with self._lock:
+            viewed = self._viewed
             return ViewState(
-                run=self._run,
+                run=viewed.run if viewed is not None else self._run,
                 tree=self._tree,
-                rows=dict(self._rows),
+                rows=dict(viewed.rows if viewed is not None else self._rows),
                 profiles=self._session.available,
                 history=self._history,
+                runs=self._runs,
+                viewing=viewed.record.run_id if viewed is not None else None,
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
-        """The lines of a step kept in memory (``StepRow.log_dropped``: the ones before them)."""
+        """The lines of a step kept in memory (``StepRow.log_dropped``: the ones before them); of a past run, the last
+        lines of its log files."""
         with self._lock:
-            return tuple(self._logs[key])
+            viewed = self._viewed
+            if viewed is None:
+                return tuple(self._logs[key])
+        return _read_logs(viewed.entries.get(key, ()))
 
     def take_changes(self) -> Changes:
-        """What changed since the last call; the next change wakes the UI again."""
+        """What changed since the last call; the next change wakes the UI again. While a past run is shown, the live
+        steps and lines are not given (the whole state is redrawn when the live run is shown again)."""
         with self._lock:
-            return self._pending.take()
+            changes = self._pending.take()
+            if self._viewed is not None:
+                return Changes(everything=changes.everything, run=changes.run)
+            return changes
 
     # --- commands ---
 
     def preview(self, profile_name: str) -> Request:
         """Show what a profile would do with each step (``StepRow.decision``), without running it."""
         with self._lock:
+            if self._viewed is not None:
+                return self._read_only()
             if self._run.phase.active:
                 return self._busy()
             planned = self._session.plan(profile_name)
@@ -286,18 +323,38 @@ class RunViewModel:
         return Done(f"profile {profile_name}: {len(planned.value.selected)} step(s) would run")
 
     def run(self, profile_name: str) -> Request:
-        if self.running:
-            return self._busy()
+        refused = self._refused()
+        if refused is not None:
+            return refused
         return self._launch(self._session.plan(profile_name))
 
-    def retry(self, key: StepKey) -> Request:
-        """Run one step again, its default action alone."""
-        return self._single(key, Profile(name="retry", selections=(Selection(target=KeyTarget(key)),)))
+    def retry(self, *keys: StepKey) -> Request:
+        """Run steps again (a step, or every variant of a step id), their default action alone."""
+        selections = tuple(Selection(target=KeyTarget(key)) for key in keys)
+        return self._steps(keys, Profile(name="retry", selections=selections))
 
-    def extra(self, key: StepKey, action: str) -> Request:
-        """Run one action of one step (an extra, or the default one by its name)."""
-        selection = Selection(target=KeyTarget(key), actions=NamedActions((action,)))
-        return self._single(key, Profile(name="extra", selections=(selection,)))
+    def extra(self, action: str, *keys: StepKey) -> Request:
+        """Run one action of steps (an extra, or the default one by its name)."""
+        selections = tuple(Selection(target=KeyTarget(key), actions=NamedActions((action,))) for key in keys)
+        return self._steps(keys, Profile(name="extra", selections=selections))
+
+    def view(self, run_id: str | None) -> Request:
+        """Show a past run (read only), or the live one again (``None``)."""
+        if run_id is None:
+            with self._lock:
+                self._viewed = None
+                self._pending.everything = True
+            self._notify()
+            return Done("the live run")
+        found = self._session.history.find(run_id)
+        if found.value is None:
+            return Refused(found.diagnostics)
+        viewed = _Viewed.of(found.value, self._rows)
+        with self._lock:
+            self._viewed = viewed
+            self._pending.everything = True
+        self._notify()
+        return Done(f"run {found.value.run_id}, read only")
 
     def stop(self) -> None:
         """Stop the run: its commands are killed, the remaining steps skipped. Nothing to do without a run."""
@@ -314,8 +371,9 @@ class RunViewModel:
 
     def clean_history(self) -> Request:
         """Delete every run of the workspace (asked first)."""
-        if self.running:
-            return self._busy()
+        refused = self._refused()
+        if refused is not None:
+            return refused
         root = self._session.history.root
         return Confirm(f"delete every run in {root}?", self._clean)
 
@@ -335,11 +393,26 @@ class RunViewModel:
     def _busy(self) -> Refused:
         return Refused((Diagnostic.error(ViewCode.BUSY, "a run is going on", hint="stop it, or wait for its end"),))
 
-    def _single(self, key: StepKey, profile: Profile) -> Request:
-        if key not in self._rows:
-            return Refused((Diagnostic.error(ViewCode.STEP_UNKNOWN, f"no step {key.describe()!r} in the recipe"),))
-        if self.running:
-            return self._busy()
+    def _read_only(self) -> Refused:
+        return Refused(
+            (Diagnostic.error(ViewCode.READ_ONLY, "a past run is shown: read only", hint="show the live run"),)
+        )
+
+    def _refused(self) -> Refused | None:
+        """Why no command can start now: a past run shown, or a run going on."""
+        with self._lock:
+            if self._viewed is not None:
+                return self._read_only()
+            return self._busy() if self._run.phase.active else None
+
+    def _steps(self, keys: tuple[StepKey, ...], profile: Profile) -> Request:
+        unknown = [k for k in keys if k not in self._rows]
+        if unknown or not keys:
+            what = ", ".join(repr(k.describe()) for k in unknown) or "nothing"
+            return Refused((Diagnostic.error(ViewCode.STEP_UNKNOWN, f"no step {what} in the recipe"),))
+        refused = self._refused()
+        if refused is not None:
+            return refused
         return self._launch(self._session.plan_for(profile))
 
     def _launch(self, planned: Result[Plan]) -> Request:
@@ -354,8 +427,9 @@ class RunViewModel:
 
     def _start(self, plan: Plan, warnings: tuple[Diagnostic, ...]) -> Request:
         with self._lock:
-            if self._run.phase.active:
-                return self._busy()
+            refused = self._refused()  # asked again: a confirmation may be answered after another command
+            if refused is not None:
+                return refused
             self._apply_plan(plan, status=True)
             self._run = RunView(phase=RunPhase.RUNNING, profile=plan.profile.name, diagnostics=warnings)
             self._running, self._stop_asked = None, False
@@ -377,8 +451,9 @@ class RunViewModel:
         return Started(running.run_id)
 
     def _clean(self) -> Request:
-        if self.running:
-            return self._busy()
+        refused = self._refused()
+        if refused is not None:
+            return refused
         deleted = self._session.history.clean()
         with self._lock:
             self._load_last()
@@ -405,6 +480,7 @@ class RunViewModel:
         """The last outcome of each step, from the history (newest run first)."""
         listed = self._session.history.runs()
         self._history = listed.diagnostics
+        self._runs = listed.value or ()
         keys = {key.describe(): key for key in self._rows}
         last: dict[StepKey, LastOutcome] = {}
         for run in listed.value or ():
@@ -438,6 +514,7 @@ class RunViewModel:
                 self._pending.run = True
             case StepStarted(step=step, action=action):
                 self._update(dataclasses.replace(self._rows[step], status=StepStatus.RUNNING, action=action))
+                self._pending.started.append(step)
             case StepOutput(step=step, line=line, stream=stream):
                 row = self._rows[step]
                 logged = LogLine(action=row.action or "", text=line, stream=stream)
@@ -501,3 +578,92 @@ class RunViewModel:
     def _report(self, where: str, error: Exception) -> Diagnostic:
         report = write_bug_report(self._session.workspace, where, error, traceback.format_exc(), ())
         return internal_error(where, error, report)
+
+
+_OUTCOMES = {
+    StepOutcome.SUCCESS: StepStatus.SUCCESS,
+    StepOutcome.FAILED: StepStatus.FAILED,
+    StepOutcome.INTERRUPTED: StepStatus.INTERRUPTED,
+    StepOutcome.SKIPPED: StepStatus.SKIPPED,
+    StepOutcome.REUSED: StepStatus.REUSED,
+}
+_STATES = {
+    RunState.RUNNING: RunPhase.UNFINISHED,
+    RunState.SUCCESS: RunPhase.SUCCESS,
+    RunState.FAILED: RunPhase.FAILED,
+    RunState.INTERRUPTED: RunPhase.INTERRUPTED,
+}
+
+
+def _skip_reason(text: str | None) -> SkipReason | None:
+    return next((r for r in SkipReason if r.value == text), None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Viewed:
+    """A past run as the view-model shows it: rows and a run view from its record (display only, B17)."""
+
+    record: RecordedRun
+    run: RunView
+    rows: dict[StepKey, StepRow]
+    entries: dict[StepKey, tuple[RecordedStep, ...]]
+
+    @staticmethod
+    def of(record: RecordedRun, live: Mapping[StepKey, StepRow]) -> "_Viewed":
+        keys = {key.describe(): key for key in live}
+        entries: dict[StepKey, list[RecordedStep]] = {}
+        missing: list[str] = []
+        for step in record.steps:
+            key = keys.get(step.label)
+            if key is None:
+                missing.append(step.label)
+            else:
+                entries.setdefault(key, []).append(step)
+        rows: dict[StepKey, StepRow] = {}
+        for key, row in live.items():
+            base = StepRow(key=key, title=row.title, tags=row.tags, extras=row.extras, last=row.last)
+            steps = entries.get(key)
+            if not steps:
+                rows[key] = base
+                continue
+            durations = [s.duration_s for s in steps if s.duration_s is not None]
+            rows[key] = dataclasses.replace(
+                base,
+                status=_OUTCOMES[steps[-1].outcome],
+                action=steps[-1].action,
+                duration_s=sum(durations) if durations else None,
+                diagnostics=tuple(d for s in steps for d in s.diagnostics),
+                skip_reason=_skip_reason(steps[-1].reason),
+                reused_by=keys.get(steps[-1].by or ""),
+            )
+        notes: tuple[Shown, ...] = ()
+        if missing:
+            gone = ", ".join(sorted(set(missing)))
+            notes = (
+                Diagnostic.warning(ViewCode.STEP_NOT_IN_RECIPE, f"steps of this run no longer in the recipe: {gone}"),
+            )
+        run = RunView(
+            phase=_STATES[record.state],
+            run_id=record.run_id,
+            profile=record.profile,
+            duration_s=record.duration_s,
+            diagnostics=(*record.diagnostics, *notes),
+            notices=record.notices,
+        )
+        return _Viewed(record=record, run=run, rows=rows, entries={k: tuple(v) for k, v in entries.items()})
+
+
+def _read_logs(steps: tuple[RecordedStep, ...]) -> tuple[LogLine, ...]:
+    """The last ``LOG_LINES`` lines of the log files of a past step, action after action."""
+    lines: deque[LogLine] = deque(maxlen=LOG_LINES)
+    for step in steps:
+        if step.log is None:
+            continue
+        action = step.action or ""
+        try:
+            text = step.log.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            lines.append(LogLine(action=action, text=f"log {step.log}: {e.strerror or e}", stream=Stream.STDERR))
+            continue
+        lines.extend(LogLine(action=action, text=line) for line in text.splitlines())
+    return tuple(lines)

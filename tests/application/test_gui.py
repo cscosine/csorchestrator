@@ -16,11 +16,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton  # noqa: E4
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
-from csorchestrator.domain.scope import PerVariant, Variant  # noqa: E402
-from tests.application.shells import LONG, SHELL, SLEEP, smoke_session  # noqa: E402
+from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session  # noqa: E402
 from tests.smoke import smoke_recipe  # noqa: E402
-
-DEBUG_BUILD = StepKey("build", PerVariant(Variant("debug")))
 
 
 @pytest.fixture(scope="module")
@@ -61,12 +58,22 @@ class Answers:
         return QMessageBox.StandardButton.Ok
 
 
-def test_run_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _selected(window: MainWindow) -> tuple[StepKey, ...]:
+    """The selection, read anew (the UI changes it behind the test's back)."""
+    return window.selected
+
+
+def _log(window: MainWindow) -> list[str]:
+    return window.log.toPlainText().splitlines()
+
+
+def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     answers = Answers(monkeypatch)
     session = smoke_session(tmp_path)
     window = MainWindow(session)
     window.show()
-    assert window._items[SHELL].text(0) == "+   shell" and window._items[DEBUG_BUILD].text(0) == "+   variant debug"
+    assert window.selected == (SLEEP,) and window.details.text().startswith("sleep: Sleep a while")
+    assert window._items[SHELL].text(0) == "+   shell" and window._items[DEBUG].text(0) == "+   variant debug"
     assert "no run yet" in window.run_line.text() and not window.stop_button.isEnabled()
 
     window.profile.setCurrentText("faults")  # a preview
@@ -74,13 +81,26 @@ def test_run_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypatch: py
     assert window._items[SHELL].text(0).startswith("- ")
     window.profile.setCurrentText("happy")
     window.run_button.click()
+    _until(qt, lambda: len(_log(window)) >= 2)  # the first step's live output, without a click
+    assert window.selected == (SLEEP,) and "status: running" in window.details.text()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    assert window.selected == (RELEASE,)  # followed the run to its last step
     assert window._items[SHELL].text(0) == "+ ✔ shell" and window._items[SHELL].text(1) == "success"
     assert window._items[LONG].text(2).endswith("s") and window.run_button.isEnabled()
 
     window.tree.setCurrentItem(window._items[LONG])
-    assert window.selected == LONG and window.log.document().blockCount() == 2000
-    assert window.log.document().firstBlock().text() == "line 0"
+    assert window.selected == (LONG,) and not window.follow_button.isChecked()
+    assert window.log.document().blockCount() == 2000 and _log(window)[0] == "line 0"
+
+    group = window._items[DEBUG].parent()
+    assert group is not None
+    window.tree.setCurrentItem(group)  # the step id: both variants
+    assert _selected(window) == (DEBUG, RELEASE)
+    assert "build [debug]" in window.details.text() and "build [release]" in window.details.text()
+    assert _log(window)[0] == "[variant debug] line 0" and _log(window)[-1] == "[variant release] line 4"
+    _button(window, "Retry").click()
+    _until(qt, lambda: window.vm.state().run.profile == "retry" and not window.vm.running)
+    assert _selected(window) == (DEBUG, RELEASE) and len(_log(window)) == 10  # the user's selection stays
 
     window.tree.setCurrentItem(window._items[SHELL])
     _button(window, "clean ⚠").click()
@@ -97,10 +117,14 @@ def test_run_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypatch: py
     window._extra("dance")  # refused: a warning
     assert answers.warnings and "has no action 'dance'" in answers.warnings[0]
 
-    window.run_button.click()
+    window.run_button.click()  # a run follows again
     _until(qt, lambda: window.vm.state().row(SLEEP).status is StepStatus.RUNNING)
+    assert window.selected == (SLEEP,) and window.follow_button.isChecked()
     assert window.stop_button.isEnabled() and not window.run_button.isEnabled()
     assert not window.profile.isEnabled()
+    window.tree.setCurrentItem(window._items[SHELL])
+    window.follow_button.setChecked(True)  # follow again: back to the running step
+    assert window.selected == (SLEEP,)
     window.stop_button.click()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.INTERRUPTED)
     assert window._items[SLEEP].text(1) == "interrupted"
@@ -109,6 +133,31 @@ def test_run_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypatch: py
     window.clean_button.click()
     qt.processEvents()
     assert window.vm.state().row(SHELL).last is None
+    window.close()
+
+
+def test_a_past_run_read_only(qt: QApplication, tmp_path: Path) -> None:
+    window = MainWindow(smoke_session(tmp_path))
+    window.profile.setCurrentText("happy")
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    happy = window.vm.state().run.run_id
+    window.profile.setCurrentText("faults")
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.FAILED)
+
+    assert window.shown.count() == 3
+    window.shown.setCurrentIndex(window.shown.findData(happy))
+    qt.processEvents()
+    assert window.vm.state().viewing == happy and window.run_line.text().startswith("past run, read only")
+    assert not window.run_button.isEnabled() and not window.profile.isEnabled()
+    window.tree.setCurrentItem(window._items[LONG])
+    assert window.log.document().blockCount() == 2000 and not _button(window, "Retry").isEnabled()
+
+    window.shown.setCurrentIndex(0)
+    qt.processEvents()
+    assert window.vm.state().viewing is None and window.run_button.isEnabled()
+    assert window.vm.state().run.profile == "faults"
     window.close()
 
 

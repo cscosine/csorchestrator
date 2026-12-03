@@ -13,9 +13,10 @@ from textual.pilot import Pilot  # noqa: E402
 from textual.widgets import Button, RichLog, Select, Static, Tree  # noqa: E402
 
 from csorchestrator.application.tui import CsorchestratorTui  # noqa: E402
-from csorchestrator.application.tui.app import ActionButton, ConfirmScreen  # noqa: E402
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
-from tests.application.shells import LONG, SHELL, SLEEP, smoke_session  # noqa: E402
+from csorchestrator.domain.key import StepKey  # noqa: E402
+from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session  # noqa: E402
 from tests.smoke import smoke_recipe  # noqa: E402
 
 
@@ -27,21 +28,35 @@ async def _until(pilot: Pilot[None], condition: Callable[[], bool]) -> None:
     await pilot.pause()  # the last changes drawn
 
 
-def _label(app: CsorchestratorTui, key: object) -> str:
-    return str(app._step_nodes[key].label)  # type: ignore[index]
+def _label(app: CsorchestratorTui, key: StepKey) -> str:
+    return str(app._step_nodes[key].label)
 
 
 def _button(app: CsorchestratorTui, label: str) -> ActionButton:
     return next(b for b in app.query(ActionButton) if str(b.label) == label)
 
 
-def test_run_select_extra_stop(tmp_path: Path) -> None:
+def _selected(app: CsorchestratorTui) -> tuple[StepKey, ...]:
+    """The selection, read anew (the UI changes it behind the test's back)."""
+    return app.selected
+
+
+def _log(app: CsorchestratorTui) -> list[str]:
+    return [line.text for line in app.query_one("#log", RichLog).lines]
+
+
+def _details(app: CsorchestratorTui) -> str:
+    return str(app.query_one("#details", Static).render())
+
+
+def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
     session = smoke_session(tmp_path)
 
     async def scenario() -> None:
         app = CsorchestratorTui(session)
         async with app.run_test(size=(160, 50)) as pilot:
-            assert _label(app, SHELL).startswith("+ ") and "variant debug" in str(app._step_nodes)
+            assert app.selected == (SLEEP,) and "sleep: Sleep a while" in _details(app)  # the first step, at once
+            assert _label(app, SHELL).startswith("+ ") and _label(app, DEBUG).startswith("+   variant debug")
             assert "no run yet" in str(app.query_one("#run-line", Static).render())
 
             app.query_one("#profile", Select).value = "faults"  # a preview
@@ -50,14 +65,28 @@ def test_run_select_extra_stop(tmp_path: Path) -> None:
 
             app.query_one("#profile", Select).value = "happy"
             await pilot.click("#run")
+            await _until(pilot, lambda: len(_log(app)) >= 2)  # the first step's live output, without a click
+            assert app.selected == (SLEEP,) and "status: running" in _details(app)
             await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS)
+            assert app.selected == (RELEASE,)  # followed the run to its last step
             assert "✔ shell" in _label(app, SHELL) and "success" in _label(app, LONG)
-            assert app.query_one("#run", Button).disabled is False
 
             tree = app.query_one(Tree)
             tree.move_cursor(app._step_nodes[LONG])
             await pilot.pause()
-            assert app.selected == LONG and len(app.query_one("#log", RichLog).lines) == 2000
+            assert app.selected == (LONG,) and not app.follow and len(_log(app)) == 2000
+
+            group = app._step_nodes[DEBUG].parent
+            assert group is not None
+            tree.move_cursor(group)  # the step id: both variants
+            await pilot.pause()
+            assert _selected(app) == (DEBUG, RELEASE)
+            assert "build [debug]" in _details(app) and "build [release]" in _details(app)
+            assert _log(app)[0] == "[variant debug] line 0" and _log(app)[-1] == "[variant release] line 4"
+            _button(app, "Retry").press()
+            await _until(pilot, lambda: app.vm.state().run.profile == "retry" and not app.vm.running)
+            assert _selected(app) == (DEBUG, RELEASE)  # the user's selection stays
+            assert app.vm.state().row(SHELL).decision is not None and len(_log(app)) == 10
 
             tree.move_cursor(app._step_nodes[SHELL])
             await pilot.pause()
@@ -65,32 +94,75 @@ def test_run_select_extra_stop(tmp_path: Path) -> None:
             await pilot.pause()
             assert isinstance(app.screen, ConfirmScreen)
             await pilot.click("#yes")
-            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS and not app.vm.running)
+            await _until(pilot, lambda: app.vm.state().run.profile == "extra" and not app.vm.running)
             assert not (session.workspace / smoke_recipe.OUTPUT).exists()
 
             _button(app, "clean ⚠").press()  # asked again, and refused this time
             await pilot.pause()
             await pilot.press("escape")
             await pilot.pause()
-            assert app.vm.state().run.profile == "extra" and not isinstance(app.screen, ConfirmScreen)
+            assert not isinstance(app.screen, ConfirmScreen)
 
             await pilot.press("t")  # retry the selected step
             await _until(pilot, lambda: app.vm.state().run.profile == "retry" and not app.vm.running)
             assert (session.workspace / smoke_recipe.OUTPUT).exists()
 
-            await pilot.press("r")
+            await pilot.press("r")  # a run follows again
             await _until(pilot, lambda: app.vm.state().row(SLEEP).status is StepStatus.RUNNING)
-            assert app.query_one("#stop", Button).disabled is False
+            assert app.selected == (SLEEP,) and app.query_one("#stop", Button).disabled is False
             await pilot.press("r")  # refused while running: a notification, nothing else
             await pilot.press("s")
             await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.INTERRUPTED)
             assert "interrupted" in _label(app, SLEEP)
+
+            tree.move_cursor(app._step_nodes[SHELL])
+            await pilot.pause()
+            await pilot.press("f")  # follow: nothing is running, the selection stays
+            assert app.follow and app.selected == (SHELL,)
 
             await pilot.click("#clean")
             await pilot.pause()
             await pilot.click("#yes")
             await pilot.pause()
             assert app.vm.state().row(SHELL).last is None
+            await pilot.press("q")
+
+    asyncio.run(scenario())
+
+
+def test_a_past_run_read_only(tmp_path: Path) -> None:
+    session = smoke_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            app.query_one("#profile", Select).value = "happy"
+            await pilot.click("#run")
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS)
+            happy = app.vm.state().run.run_id
+            app.query_one("#profile", Select).value = "faults"
+            await pilot.pause()
+            await pilot.click("#run")
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.FAILED)
+
+            shown = app.query_one("#shown", Select)
+            assert len(app._runs_shown) == 2
+            shown.value = happy
+            await pilot.pause()
+            assert app.vm.state().viewing == happy
+            assert "past run, read only" in str(app.query_one("#run-line", Static).render())
+            assert app.query_one("#run", Button).disabled and app.query_one("#profile", Select).disabled
+            app.query_one(Tree).move_cursor(app._step_nodes[LONG])
+            await pilot.pause()
+            assert len(_log(app)) == 2000 and all(b.disabled for b in app.query(ActionButton))
+            await pilot.press("r")  # refused: read only
+            await pilot.pause()
+            assert app.vm.state().viewing == happy
+
+            shown.value = LIVE
+            await pilot.pause()
+            assert app.vm.state().viewing is None and not app.query_one("#run", Button).disabled
+            assert app.vm.state().run.profile == "faults"
             await pilot.press("q")
 
     asyncio.run(scenario())

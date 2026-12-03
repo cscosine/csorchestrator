@@ -1,8 +1,11 @@
 """The desktop UI (PySide6): a thin shell drawing the view-model. ``csorchestrator --recipe <script> gui``.
 
-Left the step tree (step, status, time), right the selected step's details, its retry and extras, and its live log;
-on top the profile, run, stop and the history clean. The view-model wakes the window from the run's worker through a
-queued signal; the window takes the changes on the GUI thread and redraws what changed.
+Left the step tree (step, status, time), right the selection (a step, or a step id with all its variants): its
+details, retry and extras, and its live log. On top the profile, run, stop, the history clean, and the run shown: the
+live one or a past one (read only). During a run the selection follows the running step, until the user selects one.
+
+The view-model wakes the window from the run's worker through a queued signal; the window takes the changes on the
+GUI thread and redraws what changed.
 """
 
 import sys
@@ -42,6 +45,7 @@ from csorchestrator.application.view_model import (
     RunViewModel,
     Started,
     StepRow,
+    StepStatus,
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
@@ -54,7 +58,9 @@ COLOURS = {
     Tone.BAD: QColor("#c0392b"),
     Tone.MUTED: QColor("#888888"),
 }
-KEY_ROLE = Qt.ItemDataRole.UserRole
+KEY_ROLE = Qt.ItemDataRole.UserRole  # the step keys of a tree item: one step, or every variant of a step id
+
+Keys = tuple[StepKey, ...]
 
 
 class _Bridge(QObject):
@@ -70,13 +76,18 @@ class MainWindow(QMainWindow):
         self._bridge = _Bridge()
         self._bridge.changed.connect(self._take, Qt.ConnectionType.QueuedConnection)
         self.vm = RunViewModel(session, wake=self._bridge.changed.emit)
-        self.selected: StepKey | None = None
+        self.selected: Keys = ()
+        self.follow = True  # the selection follows the running step, until the user selects one
         self._items: dict[StepKey, QTreeWidgetItem] = {}
         self._variants: set[StepKey] = set()
+        self._runs_shown: tuple[str, ...] = ()
         self.setWindowTitle(f"csorchestrator: {session.recipe.name}")
         self.resize(1200, 750)
         self._build()
         self._show(self.vm.preview(ALL.name))
+        first = next(iter(self._items), None)
+        if first is not None:  # the first step is the selection from the start
+            self._select(first)
         self._draw_all()
 
     # --- layout ---
@@ -104,6 +115,18 @@ class MainWindow(QMainWindow):
         ):
             button.clicked.connect(slot)
             bar.addWidget(button)
+        self.follow_button = QPushButton("Follow")
+        self.follow_button.setCheckable(True)
+        self.follow_button.setChecked(True)
+        self.follow_button.setToolTip("the selection follows the running step")
+        self.follow_button.toggled.connect(self._follow_toggled)
+        bar.addWidget(self.follow_button)
+        self.shown = QComboBox()
+        self.shown.setMinimumContentsLength(40)
+        self.shown.addItem("live run", None)
+        self.shown.currentIndexChanged.connect(self._shown_changed)
+        bar.addWidget(QLabel("  show "))
+        bar.addWidget(self.shown)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["step", "status", "time"])
@@ -114,6 +137,7 @@ class MainWindow(QMainWindow):
                 self._items[node.keys[0]] = self._item(self.tree.invisibleRootItem(), node.keys[0])
                 continue
             parent = QTreeWidgetItem(self.tree.invisibleRootItem(), [node.step_id])
+            parent.setData(0, KEY_ROLE, node.keys)
             parent.setExpanded(True)
             for key in node.keys:
                 self._items[key] = self._item(parent, key)
@@ -145,7 +169,7 @@ class MainWindow(QMainWindow):
 
     def _item(self, parent: QTreeWidgetItem, key: StepKey) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent)
-        item.setData(0, KEY_ROLE, key)
+        item.setData(0, KEY_ROLE, (key,))
         return item
 
     # --- the view-model ---
@@ -154,22 +178,47 @@ class MainWindow(QMainWindow):
         self._draw(self.vm.take_changes())
 
     def _draw(self, changes: Changes) -> None:
-        if changes.everything:  # the whole log is drawn from the view-model: the new lines are in it
-            self._draw_all()
+        followed = self._follow(changes.started)
+        if changes.everything or followed:  # the whole log is drawn from the view-model: the new lines are in it
+            if changes.everything:
+                self._draw_all()
+                return
+            for key in changes.steps:
+                self._draw_step(key)
+            self._draw_run()
+            self._draw_details()
+            self._draw_log()
             return
         for key in changes.steps:
             self._draw_step(key)
         if changes.run:
             self._draw_run()
-        if changes.run or self.selected in changes.steps:
+        if changes.run or set(self.selected) & changes.steps:
             self._draw_details()
-        if self.selected is not None:
-            self._write_log(changes.lines.get(self.selected, ()))
+        state = self.vm.state()
+        group = len(self.selected) > 1
+        for key in self.selected:
+            self._write_log(changes.lines.get(key, ()), presentation.log_prefix(state.row(key), group))
+
+    def _follow(self, started: tuple[StepKey, ...]) -> bool:
+        """Following the run: select the last step that started (even when it has ended since: a fast step is still
+        shown); True when the selection moved."""
+        if not self.follow or self.vm.state().read_only or not started or (started[-1],) == self.selected:
+            return False
+        self._select(started[-1])
+        return True
+
+    def _select(self, key: StepKey) -> None:
+        """Select a step from the window (following the run). The selection is set first: the item change it causes
+        names it, and is not taken for the user's choice."""
+        self.selected = (key,)
+        self.tree.setCurrentItem(self._items[key])
 
     def _draw_all(self) -> None:
         for key in self._items:
             self._draw_step(key)
         self._draw_run()
+        self._draw_runs()
         self._draw_details()
         self._draw_log()
 
@@ -187,16 +236,34 @@ class MainWindow(QMainWindow):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
 
     def _draw_run(self) -> None:
-        run = self.vm.state().run
-        self.run_line.setText(presentation.run_line(run))
+        state = self.vm.state()
+        run = state.run
+        self.run_line.setText(presentation.view_line(run, state.viewing))
         colour = COLOURS[presentation.PHASE_TONES[run.phase]]
         self.run_line.setStyleSheet(f"color: {colour.name()}" if colour is not None else "")
         problems = presentation.diagnostic_lines((*run.diagnostics, *run.notices))
         self.run_line.setToolTip("\n".join(problems))
-        self.run_button.setEnabled(not run.phase.active)
-        self.stop_button.setEnabled(run.phase.active)
-        self.clean_button.setEnabled(not run.phase.active)
-        self.profile.setEnabled(not run.phase.active)
+        idle = not self.vm.running and not state.read_only
+        self.run_button.setEnabled(idle)
+        self.clean_button.setEnabled(idle)
+        self.profile.setEnabled(idle)
+        self.stop_button.setEnabled(self.vm.running)
+
+    def _draw_runs(self) -> None:
+        """The run picker: the live run, then the past ones; refreshed only when they change."""
+        state = self.vm.state()
+        ids = tuple(r.run_id for r in state.runs)
+        if ids == self._runs_shown:
+            return
+        self._runs_shown = ids
+        self.shown.blockSignals(True)
+        self.shown.clear()
+        self.shown.addItem("live run", None)
+        for run in state.runs:
+            self.shown.addItem(f"{run.run_id[:19]}  {run.profile}  {run.state.value}", run.run_id)
+        index = self.shown.findData(state.viewing) if state.viewing is not None else 0
+        self.shown.setCurrentIndex(max(index, 0))
+        self.shown.blockSignals(False)
 
     def _draw_details(self) -> None:
         while (item := self.action_row.takeAt(0)) is not None:
@@ -204,29 +271,35 @@ class MainWindow(QMainWindow):
             if widget is not None:  # detached at once: only the buttons of the selected step are left
                 widget.setParent(None)
                 widget.deleteLater()
-        if self.selected is None:
+        rows = self._rows()
+        if not rows:
             self.details.setText("select a step")
             return
-        row = self.vm.state().row(self.selected)
-        self.details.setText("\n".join(presentation.step_details(row)))
-        self._add_action("Retry", "run the step again, its default action", lambda: self._retry(row))
-        for action in row.extras:
+        self.details.setText("\n".join(presentation.selection_details(rows)))
+        what = "the step" if len(rows) == 1 else f"its {len(rows)} variants"
+        self._add_action("Retry", f"run {what} again, the default action", self._retry)
+        for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
         self.action_row.addStretch(1)
+
+    def _rows(self) -> tuple[StepRow, ...]:
+        state = self.vm.state()
+        return tuple(state.row(k) for k in self.selected)
 
     def _add_action(self, label: str, tooltip: str, slot: Callable[[], None]) -> None:
         button = QPushButton(label)
         button.setToolTip(tooltip)
-        button.setEnabled(not self.vm.running)
+        button.setEnabled(not self.vm.running and not self.vm.state().read_only)
         button.clicked.connect(slot)
         self.action_row.addWidget(button)
 
     def _draw_log(self) -> None:
         self.log.clear()
-        if self.selected is not None:
-            self._write_log(self.vm.log(self.selected))
+        rows = self._rows()
+        for row in rows:
+            self._write_log(self.vm.log(row.key), presentation.log_prefix(row, len(rows) > 1))
 
-    def _write_log(self, lines: Sequence[LogLine]) -> None:
+    def _write_log(self, lines: Sequence[LogLine], prefix: str) -> None:
         if not lines:
             return
         cursor = self.log.textCursor()
@@ -236,7 +309,7 @@ class MainWindow(QMainWindow):
         for line in lines:
             if not self.log.document().isEmpty():
                 cursor.insertBlock()
-            cursor.insertText(line.text, error if line.stream is Stream.STDERR else plain)
+            cursor.insertText(prefix + line.text, error if line.stream is Stream.STDERR else plain)
         self.log.setTextCursor(cursor)
         self.log.ensureCursorVisible()  # follows the output down, but stays at the start of the lines
         self.log.horizontalScrollBar().setValue(0)
@@ -261,28 +334,50 @@ class MainWindow(QMainWindow):
     # --- the user ---
 
     def _profile_changed(self, name: str) -> None:
-        if name and not self.vm.running:
+        if name and not self.vm.running and not self.vm.state().read_only:
             self._show(self.vm.preview(name))
 
-    def _selection_changed(self, item: QTreeWidgetItem | None) -> None:
-        key = item.data(0, KEY_ROLE) if item is not None else None
-        if isinstance(key, StepKey) and key != self.selected:
-            self.selected = key
+    def _shown_changed(self, index: int) -> None:
+        run_id = self.shown.itemData(index)
+        self._show(self.vm.view(run_id if isinstance(run_id, str) else None))
+
+    def _follow_toggled(self, on: bool) -> None:
+        self.follow = on
+        running = [k for k, r in self.vm.state().rows.items() if r.status is StepStatus.RUNNING]
+        if on and running:
+            self._select(running[0])
             self._draw_details()
             self._draw_log()
 
+    def _set_follow(self, on: bool) -> None:
+        self.follow = on
+        self.follow_button.blockSignals(True)
+        self.follow_button.setChecked(on)
+        self.follow_button.blockSignals(False)
+
+    def _selection_changed(self, item: QTreeWidgetItem | None) -> None:
+        keys = item.data(0, KEY_ROLE) if item is not None else None
+        if not isinstance(keys, tuple) or keys == self.selected:  # the window's own move, or nothing new
+            return
+        self._set_follow(False)  # the user chose: the selection stays (Follow follows the run again)
+        self.selected = keys
+        self._draw_details()
+        self._draw_log()
+
     def _run(self) -> None:
+        self._set_follow(True)
         self._show(self.vm.run(self.profile.currentText()))
 
-    def _retry(self, row: StepRow) -> None:
-        self._show(self.vm.retry(row.key))
+    def _retry(self) -> None:
+        if self.selected:  # the selection stays: its log shows the retry
+            self._show(self.vm.retry(*self.selected))
 
     def _extra_slot(self, action: str) -> Callable[[], None]:
         return lambda: self._extra(action)
 
     def _extra(self, action: str) -> None:
-        if self.selected is not None:
-            self._show(self.vm.extra(self.selected, action))
+        if self.selected:
+            self._show(self.vm.extra(action, *self.selected))
 
     def _clean(self) -> None:
         self._show(self.vm.clean_history())

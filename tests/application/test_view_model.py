@@ -1,3 +1,4 @@
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -9,16 +10,17 @@ from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
     Confirm,
     Done,
+    LogLine,
     Refused,
     Request,
     RunPhase,
     RunViewModel,
+    Shown,
     Started,
     StepStatus,
     ViewCode,
 )
-from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.events import RunEvent, StepOutput
+from csorchestrator.domain.events import RunEvent, StepOutput, Stream
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.scope import PerVariant, Variant
@@ -65,7 +67,7 @@ def ui(tmp_path: Path) -> Ui:
     return Ui(tmp_path)
 
 
-def _codes(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
+def _codes(diagnostics: tuple[Shown, ...]) -> list[str]:
     return [str(d.code) for d in diagnostics]
 
 
@@ -106,6 +108,7 @@ def test_a_happy_run(ui: Ui) -> None:
     assert ui.wakes == 1  # 2000 lines and many steps: one wake until the UI takes the changes
     changes = ui.vm.take_changes()
     assert changes.everything and changes.run and SHELL in changes.steps
+    assert changes.started == (SLEEP, SHELL, LONG, DEBUG, StepKey("build", PerVariant(Variant("release"))))
     assert len(changes.lines[LONG]) == 2000 and changes.lines[LONG][0].text == "line 0"
     assert changes.lines[LONG][0].action == "run"
     assert ui.vm.take_changes().empty
@@ -160,7 +163,7 @@ def test_reused_steps(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_stop_a_run(ui: Ui) -> None:
-    clean, extra = ui.vm.clean_history(), ui.vm.extra(SHELL, "clean")  # answered too late, below
+    clean, extra = ui.vm.clean_history(), ui.vm.extra("clean", SHELL)  # answered too late, below
     assert isinstance(clean, Confirm) and isinstance(extra, Confirm)
     started = ui.vm.run("happy")
     assert isinstance(started, Started)
@@ -196,18 +199,110 @@ def test_extras(ui: Ui) -> None:
     output = ui.workspace / smoke_recipe.OUTPUT
     assert output.is_file()
 
-    asked = ui.vm.extra(SHELL, "clean")
+    asked = ui.vm.extra("clean", SHELL)
     assert isinstance(asked, Confirm) and asked.question == "destructive: shell (clean). Go on?"
     assert output.is_file()  # nothing runs before the answer
     assert ui.finish(asked.go()) is RunPhase.SUCCESS
     assert not output.exists() and ui.vm.state().row(SHELL).action == "clean"
 
-    assert ui.finish(ui.vm.extra(SLEEP, "nap")) is RunPhase.SUCCESS
+    assert ui.finish(ui.vm.extra("nap", SLEEP)) is RunPhase.SUCCESS
     assert ui.vm.state().run.profile == "extra" and ui.vm.log(SLEEP)[0].action == "nap"
-    unknown = ui.vm.extra(SLEEP, "dance")
+    unknown = ui.vm.extra("dance", SLEEP)
     assert isinstance(unknown, Refused) and _codes(unknown.diagnostics) == ["profile.action.unknown"]
     missing = ui.vm.retry(StepKey("nope"))
     assert isinstance(missing, Refused) and _codes(missing.diagnostics) == [ViewCode.STEP_UNKNOWN]
+    nothing = ui.vm.retry()
+    assert isinstance(nothing, Refused) and "no step nothing" in nothing.diagnostics[0].message
+
+
+def test_retry_every_variant_of_a_step(ui: Ui) -> None:
+    release = StepKey("build", PerVariant(Variant("release")))
+    assert ui.finish(ui.vm.retry(DEBUG, release)) is RunPhase.SUCCESS
+    state = ui.vm.state()
+    assert state.row(DEBUG).status is StepStatus.SUCCESS and state.row(release).status is StepStatus.SUCCESS
+    assert state.row(SHELL).decision == Skipped(SkipReason.NOT_IN_PROFILE)
+
+
+def test_a_past_run_is_shown_read_only(ui: Ui) -> None:
+    first = ui.vm.run("happy")
+    assert ui.finish(first) is RunPhase.SUCCESS and isinstance(first, Started)
+    assert ui.finish(ui.vm.run("faults")) is RunPhase.FAILED
+    state = ui.vm.state()
+    assert [r.run_id for r in state.runs][1] == first.run_id and not state.read_only
+    ui.vm.take_changes()
+
+    assert ui.vm.view(first.run_id) == Done(f"run {first.run_id}, read only")
+    state = ui.vm.state()
+    assert state.read_only and state.viewing == first.run_id and ui.vm.take_changes().everything
+    assert state.run.phase is RunPhase.SUCCESS and state.run.profile == "happy" and state.run.run_id == first.run_id
+    assert state.row(SHELL).status is StepStatus.SUCCESS and state.row(SHELL).duration_s is not None
+    assert state.row(FAIL).status is StepStatus.SKIPPED and state.row(FAIL).skip_reason is SkipReason.NOT_IN_PROFILE
+    assert state.row(SHELL).decision is None
+    log = ui.vm.log(LONG)
+    assert len(log) == 2000 and log[0] == LogLine(action="run", text="line 0")
+    assert ui.vm.log(FAIL) == ()
+
+    for refused in (
+        ui.vm.run("happy"),
+        ui.vm.retry(SHELL),
+        ui.vm.extra("nap", SLEEP),
+        ui.vm.preview("all"),
+        ui.vm.clean_history(),
+    ):
+        assert isinstance(refused, Refused) and _codes(refused.diagnostics) == [ViewCode.READ_ONLY]
+
+    assert ui.vm.view(None) == Done("the live run")
+    state = ui.vm.state()
+    assert not state.read_only and state.run.profile == "faults" and state.row(FAIL).status is StepStatus.FAILED
+    unknown = ui.vm.view("nope")
+    assert isinstance(unknown, Refused) and _codes(unknown.diagnostics) == ["history.run.unknown"]
+
+
+def test_a_past_run_keeps_the_live_one_going(ui: Ui) -> None:
+    first = ui.vm.run("faults")
+    assert ui.finish(first) is RunPhase.FAILED and isinstance(first, Started)
+    assert isinstance(ui.vm.run("happy"), Started)
+    ui.until(lambda: ui.vm.state().row(SLEEP).status is StepStatus.RUNNING)
+    ui.vm.view(first.run_id)
+    ui.vm.take_changes()
+    assert ui.vm.wait(20)
+    changes = ui.vm.take_changes()
+    assert not changes.steps and not changes.lines  # the past run is shown: the live steps are not given
+    assert ui.vm.state().run.run_id == first.run_id
+    ui.vm.view(None)
+    assert ui.vm.state().run.phase is RunPhase.SUCCESS and ui.vm.take_changes().everything
+
+
+def test_a_past_run_from_another_recipe(ui: Ui) -> None:
+    runs = ui.workspace / ".csorchestrator" / "runs" / "20990101T000000.000Z-abcdef"
+    (runs / "logs").mkdir(parents=True)
+    record = {
+        "run_id": runs.name,
+        "profile": "old",
+        "started": "2099-01-01T00:00:00+00:00",
+        "state": "running",
+        "steps": [
+            {"number": 1, "step": {"label": "gone"}, "status": "success"},
+            {
+                "number": 2,
+                "action_number": 1,
+                "step": {"label": "shell"},
+                "status": "failed",
+                "action": "run",
+                "log": "logs/missing.log",
+            },
+            {"number": 3, "step": {"label": "sleep"}, "status": "reused", "by": {"label": "shell"}},
+        ],
+    }
+    (runs / "record.json").write_text(json.dumps(record), encoding="utf-8")
+    assert isinstance(ui.vm.view(runs.name), Done)
+    state = ui.vm.state()
+    assert state.run.phase is RunPhase.UNFINISHED and not state.run.phase.active
+    assert _codes(state.run.diagnostics) == [ViewCode.STEP_NOT_IN_RECIPE] and "gone" in state.run.diagnostics[0].message
+    assert state.row(SHELL).status is StepStatus.FAILED and state.row(SHELL).duration_s is None
+    assert state.row(SLEEP).reused_by == SHELL
+    (line,) = ui.vm.log(SHELL)
+    assert line.stream is Stream.STDERR and "missing.log" in line.text
 
 
 def test_clean_the_history(ui: Ui) -> None:

@@ -322,6 +322,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_a_past_run_read_only",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_gui.py::test_a_past_run_read_only"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_gui \u2192 test_closing_stops_a_run",
       "type": "debugpy",
       "request": "launch",
@@ -332,22 +342,22 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_run_follow_select_extra_stop",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_gui.py::test_run_follow_select_extra_stop"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_gui \u2192 test_run_gui",
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
       "args": [
         "tests/application/test_gui.py::test_run_gui"
-      ],
-      "justMyCode": false
-    },
-    {
-      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_run_select_extra_stop",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "pytest",
-      "args": [
-        "tests/application/test_gui.py::test_run_select_extra_stop"
       ],
       "justMyCode": false
     },
@@ -452,6 +462,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_tui \u2192 test_a_past_run_read_only",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_tui.py::test_a_past_run_read_only"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_tui \u2192 test_quit_stops_a_run",
       "type": "debugpy",
       "request": "launch",
@@ -462,12 +482,12 @@
       "justMyCode": false
     },
     {
-      "name": "\ud83e\uddea tests/application/test_tui \u2192 test_run_select_extra_stop",
+      "name": "\ud83e\uddea tests/application/test_tui \u2192 test_run_follow_select_extra_stop",
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
       "args": [
-        "tests/application/test_tui.py::test_run_select_extra_stop"
+        "tests/application/test_tui.py::test_run_follow_select_extra_stop"
       ],
       "justMyCode": false
     },
@@ -528,6 +548,36 @@
       "module": "pytest",
       "args": [
         "tests/application/test_view_model.py::test_a_long_log_keeps_its_last_lines"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_past_run_from_another_recipe",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_past_run_from_another_recipe"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_past_run_is_shown_read_only",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_past_run_is_shown_read_only"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_past_run_keeps_the_live_one_going",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_past_run_keeps_the_live_one_going"
       ],
       "justMyCode": false
     },
@@ -598,6 +648,16 @@
       "module": "pytest",
       "args": [
         "tests/application/test_view_model.py::test_preview_a_profile"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_retry_every_variant_of_a_step",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_retry_every_variant_of_a_step"
       ],
       "justMyCode": false
     },

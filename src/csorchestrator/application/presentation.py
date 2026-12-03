@@ -1,10 +1,11 @@
 """How the shells write the view-model's state: the same words and marks in the TUI and the GUI, without a toolkit."""
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import assert_never
 
-from csorchestrator.application.view_model import RunPhase, RunView, StepRow, StepStatus
-from csorchestrator.domain.diagnostic import Diagnostic, Level
+from csorchestrator.application.view_model import RunPhase, RunView, Shown, StepRow, StepStatus
+from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
 
@@ -46,6 +47,7 @@ PHASE_TONES = {
     RunPhase.SUCCESS: Tone.GOOD,
     RunPhase.FAILED: Tone.BAD,
     RunPhase.INTERRUPTED: Tone.BAD,
+    RunPhase.UNFINISHED: Tone.MUTED,
 }
 
 
@@ -95,7 +97,7 @@ def action_label(action: Action) -> str:
     return f"{action.name} ⚠" if action.destructive else action.name
 
 
-def diagnostic_lines(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
+def diagnostic_lines(diagnostics: tuple[Shown, ...]) -> list[str]:
     lines = []
     for d in diagnostics:
         lines.append(f"{d.level.value}: {d.message} [{d.code}]")
@@ -104,7 +106,7 @@ def diagnostic_lines(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
     return lines
 
 
-def has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
+def has_errors(diagnostics: tuple[Shown, ...]) -> bool:
     return any(d.level is Level.ERROR for d in diagnostics)
 
 
@@ -137,3 +139,28 @@ def run_line(run: RunView) -> str:
     if run.notices:
         parts.append(f"{len(run.notices)} notice(s)")
     return "  ".join(p for p in parts if p)
+
+
+def selection_details(rows: Sequence[StepRow]) -> list[str]:
+    """The details of the selected steps: one step, or every variant of a step id, one after the other."""
+    lines: list[str] = []
+    for row in rows:
+        lines += ([""] if lines else []) + step_details(row)
+    return lines
+
+
+def common_extras(rows: Sequence[StepRow]) -> tuple[Action, ...]:
+    """The extras every selected step has (by name): what a button can run on all of them."""
+    if not rows:
+        return ()
+    return tuple(a for a in rows[0].extras if all(r.action_named(a.name) for r in rows[1:]))
+
+
+def log_prefix(row: StepRow, group: bool) -> str:
+    """Before each log line of a step shown with the other variants of its id: its variant."""
+    return f"[{row.key.scope.describe()}] " if group else ""
+
+
+def view_line(run: RunView, viewing: str | None) -> str:
+    """The run line, saying when a past run is shown (read only)."""
+    return f"past run, read only: {run_line(run)}" if viewing is not None else run_line(run)

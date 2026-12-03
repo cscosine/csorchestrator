@@ -4,9 +4,12 @@ from pathlib import Path
 
 from csorchestrator.application.session import Session
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.scope import PerVariant, Variant
 from tests.smoke import smoke_recipe
 
 SLEEP, SHELL, LONG = StepKey("sleep"), StepKey("shell"), StepKey("long-output")
+DEBUG = StepKey("build", PerVariant(Variant("debug")))
+RELEASE = StepKey("build", PerVariant(Variant("release")))
 
 
 def smoke_session(tmp_path: Path) -> Session:

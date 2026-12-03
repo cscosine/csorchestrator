@@ -79,6 +79,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (stderr in red); the profile (choosing one previews it), run, stop, history clean; closing stops a run first. The
   words and marks are shared (`application/presentation.py`). A shell whose extra is missing says how to install
   it. Import contracts: Textual only in `application.tui`, Qt only in `application.gui`, the two independent.
+  - A step id with variants is selectable as a whole: the details of every variant, their logs (each line marked
+    with its variant), Retry and the common extras run on all of them (`retry(*keys)`, `extra(action, *keys)`).
+  - The selection starts on the first step and follows the run (the last step that started, fast ones included),
+    until the user selects a step; Run (or `f` / Follow) follows again.
+  - A past run can be shown, read only: its steps, diagnostics and logs from its run folder (`view(run_id)`, a run
+    picker in both shells); every command is refused and greyed meanwhile, the live run goes on behind it.
 
 ## v0.1.5 (2026-12-02)
 
