@@ -274,7 +274,7 @@ def test_show_a_record_with_notices_and_a_missing_log(run: Cli) -> None:
 
 @pytest.mark.parametrize(("command", "function"), [("tui", "run_tui"), ("gui", "run_gui")])
 def test_the_shells(run: Cli, monkeypatch: pytest.MonkeyPatch, command: str, function: str) -> None:
-    module = pytest.importorskip(f"csorchestrator.application.{command}")
+    module = pytest.importorskip(f"csorchestrator.application.{command}", exc_type=ImportError)  # Qt may not load
     sessions: list[object] = []
 
     def shell(session: object) -> int:
