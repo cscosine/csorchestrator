@@ -35,7 +35,12 @@ dev = [
     "types-PyYAML",
     "copier>=9.4",
     # project: below
+    "textual>=8",  # the [tui] extra: its tests
+    "PySide6-Essentials>=6.8",  # the [gui] extra: its tests (offscreen)
 ]
+# the shells over the view-model: csorchestrator --recipe <script> tui / gui
+tui = ["textual>=8"]
+gui = ["PySide6-Essentials>=6.8"]  # Qt for Python, LGPLv3
 
 # === template: begin =================================================================================================
 
@@ -150,4 +155,43 @@ source_modules = [
 forbidden_modules = [
     "PySide6",
     "textual",
+]
+
+# each toolkit in its shell only: the command line, the view-model and the presentation run without either
+[[tool.importlinter.contracts]]
+name = "Textual only in the TUI"
+type = "forbidden"
+source_modules = [
+    "csorchestrator.application.cli",
+    "csorchestrator.application.session",
+    "csorchestrator.application.view_model",
+    "csorchestrator.application.presentation",
+    "csorchestrator.application.recipe_file",
+    "csorchestrator.application.gui",
+]
+forbidden_modules = [
+    "textual",
+]
+
+[[tool.importlinter.contracts]]
+name = "Qt only in the GUI"
+type = "forbidden"
+source_modules = [
+    "csorchestrator.application.cli",
+    "csorchestrator.application.session",
+    "csorchestrator.application.view_model",
+    "csorchestrator.application.presentation",
+    "csorchestrator.application.recipe_file",
+    "csorchestrator.application.tui",
+]
+forbidden_modules = [
+    "PySide6",
+]
+
+[[tool.importlinter.contracts]]
+name = "the shells are independent"
+type = "independence"
+modules = [
+    "csorchestrator.application.tui",
+    "csorchestrator.application.gui",
 ]

@@ -112,6 +112,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_shell_without_its_extra",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_a_shell_without_its_extra"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_a_workspace_that_is_or_contains_the_project_is_refused[..]",
       "type": "debugpy",
       "request": "launch",
@@ -282,12 +292,92 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_shells[gui-run_gui]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_shells[gui-run_gui]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_shells[tui-run_tui]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_cli.py::test_the_shells[tui-run_tui]"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/application/test_cli \u2192 test_the_workspace_is_created_where_asked",
       "type": "debugpy",
       "request": "launch",
       "module": "pytest",
       "args": [
         "tests/application/test_cli.py::test_the_workspace_is_created_where_asked"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_closing_stops_a_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_gui.py::test_closing_stops_a_run"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_run_gui",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_gui.py::test_run_gui"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_gui \u2192 test_run_select_extra_stop",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_gui.py::test_run_select_extra_stop"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_presentation \u2192 test_actions_and_the_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_presentation.py::test_actions_and_the_run"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_presentation \u2192 test_details",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_presentation.py::test_details"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_presentation \u2192 test_marks_and_lines",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_presentation.py::test_marks_and_lines"
       ],
       "justMyCode": false
     },
@@ -358,6 +448,26 @@
       "module": "pytest",
       "args": [
         "tests/application/test_recipe_file.py::test_the_traceback_of_a_raising_script_is_the_hint"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_tui \u2192 test_quit_stops_a_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_tui.py::test_quit_stops_a_run"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_tui \u2192 test_run_select_extra_stop",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_tui.py::test_run_select_extra_stop"
       ],
       "justMyCode": false
     },

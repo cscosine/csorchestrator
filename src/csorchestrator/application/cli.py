@@ -1,4 +1,5 @@
-"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``, ``runs``.
+"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``, ``runs``, ``tui``,
+``gui``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -10,6 +11,7 @@ unexpected exception is a bug report and the exit code ``INTERNAL``, never a tra
 """
 
 import argparse
+import importlib
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -204,6 +206,23 @@ def _runs(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, c
     return ExitCode.OK
 
 
+_SHELLS = {"tui": "run_tui", "gui": "run_gui"}
+
+
+def _shell(name: str, session: Session, err: TextIO) -> ExitCode:
+    """A UI over the view-model; its toolkit is an optional extra, imported only here."""
+    try:
+        module = importlib.import_module(f"csorchestrator.application.{name}")
+    except ImportError as e:
+        print(
+            f'error: the {name} needs its extra: {e}\n  hint: pip install "csorchestrator[{name}]"',
+            file=err,
+        )
+        return ExitCode.INVALID
+    code: int = getattr(module, _SHELLS[name])(session)
+    return ExitCode.OK if code == 0 else ExitCode.FAILED
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
     parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
@@ -216,6 +235,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--yes", action="store_true", help="confirm destructive actions without asking")
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
+    commands.add_parser("tui", help="the terminal UI (the [tui] extra)")
+    commands.add_parser("gui", help="the desktop UI (the [gui] extra)")
     runs = commands.add_parser("runs", help=f"the runs of the workspace (the last {KEEP} are kept)")
     runs_commands = runs.add_subparsers(dest="runs_command")
     show = runs_commands.add_parser("show", help="what a run did (the last one by default)")
@@ -271,6 +292,8 @@ def main(
         if opened.value is None:
             print("\n".join(diagnostic_lines(opened.diagnostics)), file=err)
             return ExitCode.INVALID
+        if args.command in _SHELLS:
+            return _shell(args.command, opened.value, err)
         console = _Console(session=opened.value, out=out, err=err)
         if args.command == "run":
             return _run(console, args, confirm)

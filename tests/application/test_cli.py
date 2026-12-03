@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -269,3 +270,24 @@ def test_show_a_record_with_notices_and_a_missing_log(run: Cli) -> None:
     shown = run.out.getvalue()
     assert "b                                reused      done by a" in shown
     assert "1.1-a.run.log: missing" in shown and "  notices:\n    error: it broke [x.y]\n      hint: do this" in shown
+
+
+@pytest.mark.parametrize(("command", "function"), [("tui", "run_tui"), ("gui", "run_gui")])
+def test_the_shells(run: Cli, monkeypatch: pytest.MonkeyPatch, command: str, function: str) -> None:
+    module = pytest.importorskip(f"csorchestrator.application.{command}")
+    sessions: list[object] = []
+
+    def shell(session: object) -> int:
+        sessions.append(session)
+        return 0
+
+    monkeypatch.setattr(module, function, shell)
+    assert run(command) == ExitCode.OK and len(sessions) == 1
+    monkeypatch.setattr(module, function, lambda session: 1)
+    assert run(command) == ExitCode.FAILED
+
+
+def test_a_shell_without_its_extra(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "csorchestrator.application.gui", None)  # import fails: as without PySide6
+    assert run("gui") == ExitCode.INVALID
+    assert 'pip install "csorchestrator[gui]"' in run.err.getvalue()

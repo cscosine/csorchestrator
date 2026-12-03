@@ -29,7 +29,8 @@ domain        the model, no I/O
 foundation    file system, git, hashing, processes
 ```
 
-- Each layer imports only the ones below it; Qt and Textual only in `application` (import-linter contracts in
+- Each layer imports only the ones below it; Textual only in `application.tui`, Qt only in `application.gui`
+  (thin shells drawing `application.view_model`; the words and marks they share in `application.presentation`) (import-linter contracts in
   `pyproject.toml`; `tests/test_layers.py` keeps the contract's layer list equal to the folders).
 - Expected failures are results (`Diagnostic` in a `Result`), never exceptions; every boundary (handler, sink, CLI
   command, UI action) has a guard that turns an unexpected exception into a report (B19), with a test injecting the
@@ -69,6 +70,7 @@ gh workflow run ci.yml --ref next   # CI on this branch: on demand only
 csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
 csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy   # or faults
 csorchestrator --recipe tests/smoke/smoke_recipe.py runs show --log  # the last run, with each step's output
+csorchestrator --recipe tests/smoke/smoke_recipe.py tui      # or gui: the shells over the view-model
 ```
 
 `.vscode/launch.json` is written by `tools/generate_vscode_launch.py` (a pre-commit hook): never by hand.

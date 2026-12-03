@@ -73,6 +73,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     view-model; the run record is the first output of a run, so the others can read it at its end. `KeyTarget`: a
     selection of one step in one scope.
 
+- S0f: the shells over the view-model, `csorchestrator --recipe <script> tui` (Textual, the `[tui]` extra) and
+  `gui` (PySide6, the `[gui]` extra; both in `[dev]`): the step tree (decision, status, time; the variants under
+  their step id), the selected step's details, its retry and extras (a destructive one asked first), its live log
+  (stderr in red); the profile (choosing one previews it), run, stop, history clean; closing stops a run first. The
+  words and marks are shared (`application/presentation.py`). A shell whose extra is missing says how to install
+  it. Import contracts: Textual only in `application.tui`, Qt only in `application.gui`, the two independent.
+
 ## v0.1.5 (2026-12-02)
 
 - Same code as v0.1.4: a fixed test (its fixture wrote text, `\r\n` on Windows), so that the release has a green CI on
