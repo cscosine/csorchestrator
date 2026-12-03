@@ -362,6 +362,156 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_bug_in_the_view_model_is_a_notice",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_bug_in_the_view_model_is_a_notice"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_bug_starting_a_run_is_refused",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_bug_starting_a_run_is_refused"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_failing_output_is_a_notice",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_failing_output_is_a_notice"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_failing_wake_is_dropped_and_said",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_failing_wake_is_dropped_and_said"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_happy_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_happy_run"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_long_log_keeps_its_last_lines",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_long_log_keeps_its_last_lines"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_a_stop_while_the_run_starts",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_a_stop_while_the_run_starts"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_an_unreadable_record_is_said",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_an_unreadable_record_is_said"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_before_any_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_before_any_run"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_clean_the_history",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_clean_the_history"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_extras",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_extras"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_faults_a_retry_and_the_last_outcomes",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_faults_a_retry_and_the_last_outcomes"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_preview_a_profile",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_preview_a_profile"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_reused_steps",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_reused_steps"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/application/test_view_model \u2192 test_stop_a_run",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/application/test_view_model.py::test_stop_a_run"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/backends/test_backend \u2192 test_a_live_claim_is_checked_at_once",
       "type": "debugpy",
       "request": "launch",
@@ -628,6 +778,16 @@
       "module": "pytest",
       "args": [
         "tests/domain/test_plan.py::test_variant_errors"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/domain/test_profile \u2192 test_a_key_target_is_one_step_in_one_scope",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/domain/test_profile.py::test_a_key_target_is_one_step_in_one_scope"
       ],
       "justMyCode": false
     },

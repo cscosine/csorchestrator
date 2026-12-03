@@ -43,6 +43,19 @@ class StepTarget(Target):
 
 
 @dataclass(frozen=True)
+class KeyTarget(Target):
+    """One step in one scope: what a retry or an extra of a single step selects."""
+
+    key: StepKey
+
+    def matches(self, step: Step) -> bool:
+        return step.key == self.key
+
+    def describe(self) -> str:
+        return f"step {self.key.describe()!r}"
+
+
+@dataclass(frozen=True)
 class TagTarget(Target):
     tag: str
 

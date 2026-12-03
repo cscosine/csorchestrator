@@ -20,19 +20,14 @@ from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.recipe_file import load_recipe
+from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.events import Status
-from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, make_plan
+from csorchestrator.domain.plan import Reused, Selected, Skipped
 from csorchestrator.domain.profile import ALL
-from csorchestrator.domain.result import Result
-from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
-from csorchestrator.engine.executor import Executor
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
-from csorchestrator.engine.profiles import Available, available_profiles, find_profile
-from csorchestrator.engine.run_record import RunRecordSink
 
 Confirm = Callable[[str], bool]
 WORKSPACE = "_csw"  # the default workspace in the project folder: csCMake's standalone layout (plan B14)
@@ -47,22 +42,14 @@ class ExitCode(IntEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Session:
-    recipe: Recipe
-    workspace: Path
-    available: tuple[Available, ...]
+class _Console:
+    session: Session
     out: TextIO
     err: TextIO
 
     def report(self, diagnostics: Sequence[Diagnostic]) -> None:
         if diagnostics:
             print("\n".join(diagnostic_lines(tuple(diagnostics))), file=self.err, flush=True)
-
-    def plan(self, profile_name: str) -> Result[Plan]:
-        profile = find_profile(self.available, profile_name)
-        if profile.value is None:
-            return Result.failure(profile.diagnostics)
-        return make_plan(self.recipe.steps, profile.value, self.recipe.rules)
 
 
 def _ask(question: str) -> bool:
@@ -71,27 +58,22 @@ def _ask(question: str) -> bool:
     return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 
-def _run(session: _Session, args: argparse.Namespace, confirm: Confirm) -> ExitCode:
-    planned = session.plan(args.profile)
-    session.report(planned.diagnostics)
+def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitCode:
+    planned = console.session.plan(args.profile)
+    console.report(planned.diagnostics)
     plan = planned.value
     if plan is None:
         return ExitCode.INVALID
-    if Effect.DESTRUCTIVE in plan.effects and not args.yes:
-        destructive = [f"{e.step.key.describe()} ({a.name})" for e in plan.selected for a in e.actions if a.destructive]
-        if not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
-            print("nothing done: destructive actions not confirmed (--yes to confirm)", file=session.err)
-            return ExitCode.INVALID
-    RunHistory(session.workspace).prune(keep=KEEP - 1)  # with this run: KEEP
-    bus = EventBus()
-    bus.subscribe(ConsoleSink(session.out, session.err))
-    bus.subscribe(RunRecordSink(session.workspace))
-    running = Executor(plan=plan, backend=session.recipe.backend, bus=bus, workspace=session.workspace).start()
+    destructive = destructive_actions(plan)
+    if destructive and not args.yes and not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
+        print("nothing done: destructive actions not confirmed (--yes to confirm)", file=console.err)
+        return ExitCode.INVALID
+    running = console.session.start(plan, [ConsoleSink(console.out, console.err)])
     try:
         while not running.wait(0.2):
             pass
     except KeyboardInterrupt:
-        print("stopping: the running command and its processes are killed, the rest skipped", file=session.err)
+        print("stopping: the running command and its processes are killed, the rest skipped", file=console.err)
         running.stop()
     outcome = running.join()
     return {Status.SUCCESS: ExitCode.OK, Status.FAILED: ExitCode.FAILED, Status.INTERRUPTED: ExitCode.INTERRUPTED}[
@@ -102,10 +84,11 @@ def _run(session: _Session, args: argparse.Namespace, confirm: Confirm) -> ExitC
 _MARKS = {Selected: "+", Skipped: "-", Reused: "="}
 
 
-def _describe(session: _Session, args: argparse.Namespace) -> ExitCode:
+def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
+    session = console.session
     planned = session.plan(args.profile) if args.profile else None
     if planned is not None:
-        session.report(planned.diagnostics)
+        console.report(planned.diagnostics)
         if planned.value is None:
             return ExitCode.INVALID
     plan = planned.value if planned is not None else None
@@ -140,7 +123,7 @@ def _describe(session: _Session, args: argparse.Namespace) -> ExitCode:
         "a profile selects steps (by id, by tag, or all), each with its default action or the ones named,",
         "in every variant or the ones named (common steps are in every variant).",
     ]
-    print("\n".join(lines), file=session.out, flush=True)
+    print("\n".join(lines), file=console.out, flush=True)
     return ExitCode.OK
 
 
@@ -284,14 +267,14 @@ def main(
         if not workspace.is_dir():
             workspace.mkdir(parents=True)
             print(f"workspace {workspace} created", file=err)
-        available = available_profiles(recipe.profiles, project)
-        if available.value is None:
-            print("\n".join(diagnostic_lines(available.diagnostics)), file=err)
+        opened = Session.open(recipe, project, workspace)
+        if opened.value is None:
+            print("\n".join(diagnostic_lines(opened.diagnostics)), file=err)
             return ExitCode.INVALID
-        session = _Session(recipe=recipe, workspace=workspace, available=available.value, out=out, err=err)
+        console = _Console(session=opened.value, out=out, err=err)
         if args.command == "run":
-            return _run(session, args, confirm)
-        return _describe(session, args)
+            return _run(console, args, confirm)
+        return _describe(console, args)
     except Exception as e:  # the guard of a command (B19)
         where = f"the command {args.command!r}"
         report = write_bug_report(workspace, where, e, traceback.format_exc(), ())

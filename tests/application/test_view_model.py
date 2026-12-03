@@ -1,0 +1,291 @@
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from csorchestrator.application import view_model
+from csorchestrator.application.session import Session
+from csorchestrator.application.view_model import (
+    Confirm,
+    Done,
+    Refused,
+    Request,
+    RunPhase,
+    RunViewModel,
+    Started,
+    StepStatus,
+    ViewCode,
+)
+from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.events import RunEvent, StepOutput
+from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, SkipReason
+from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.engine.bus import Sink
+from csorchestrator.engine.executor import RunningExecution
+from csorchestrator.engine.history import StepOutcome
+from csorchestrator.engine.run_record import RunRecordSink
+from tests.smoke import smoke_recipe
+
+SLEEP, SHELL, LONG = StepKey("sleep"), StepKey("shell"), StepKey("long-output")
+DEBUG = StepKey("build", PerVariant(Variant("debug")))
+FAIL, RAISE = StepKey("fault/fail"), StepKey("fault/raise")
+
+
+class Ui:
+    """A UI without a display: counts the wakes, takes the changes when asked."""
+
+    def __init__(self, tmp_path: Path, wake: Callable[[], None] | None = None) -> None:
+        self.workspace = tmp_path / "workspace"
+        project = tmp_path / "project"
+        project.mkdir()
+        session = Session.open(smoke_recipe.create_recipe(), project, self.workspace).value
+        assert session is not None
+        self.wakes = 0
+        self.vm = RunViewModel(session, wake=wake or self._wake)
+
+    def _wake(self) -> None:
+        self.wakes += 1
+
+    def finish(self, request: Request) -> RunPhase:
+        assert isinstance(request, Started), request
+        assert self.vm.wait(20)
+        return self.vm.state().run.phase
+
+    def until(self, condition: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 10
+        while not condition():
+            assert time.monotonic() < deadline, "timed out"
+            time.sleep(0.01)
+
+
+@pytest.fixture
+def ui(tmp_path: Path) -> Ui:
+    return Ui(tmp_path)
+
+
+def _codes(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
+    return [str(d.code) for d in diagnostics]
+
+
+def test_before_any_run(ui: Ui) -> None:
+    state = ui.vm.state()
+    assert state.run.phase is RunPhase.IDLE and not ui.vm.running and ui.vm.wait(0)
+    assert [(n.step_id, len(n.keys)) for n in state.tree] == [
+        ("sleep", 1),
+        ("shell", 1),
+        ("long-output", 1),
+        ("build", 2),
+        ("fault/fail", 1),
+        ("fault/raise", 1),
+    ]
+    row = state.row(SHELL)
+    assert row.label == "shell" and row.title == "Write a file" and [a.name for a in row.extras] == ["clean"]
+    assert row.status is None and row.decision is None and row.last is None
+    assert state.row(DEBUG).label == "build [debug]"
+    assert [a.profile.name for a in state.profiles] == ["all", "happy", "faults"]
+    assert ui.vm.take_changes().empty and ui.wakes == 0
+    ui.vm.stop()  # no run: nothing to do
+    assert ui.vm.state().run.phase is RunPhase.IDLE
+
+
+def test_preview_a_profile(ui: Ui) -> None:
+    assert ui.vm.preview("faults") == Done("profile faults: 2 step(s) would run")
+    state = ui.vm.state()
+    assert isinstance(state.row(FAIL).decision, Selected)
+    assert state.row(SLEEP).decision == Skipped(SkipReason.NOT_IN_PROFILE)
+    assert state.row(FAIL).status is None  # a preview runs nothing
+    assert ui.wakes == 1 and ui.vm.take_changes().everything
+    refused = ui.vm.preview("nope")
+    assert isinstance(refused, Refused) and _codes(refused.diagnostics) == ["profile.unknown"]
+
+
+def test_a_happy_run(ui: Ui) -> None:
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    assert ui.wakes == 1  # 2000 lines and many steps: one wake until the UI takes the changes
+    changes = ui.vm.take_changes()
+    assert changes.everything and changes.run and SHELL in changes.steps
+    assert len(changes.lines[LONG]) == 2000 and changes.lines[LONG][0].text == "line 0"
+    assert changes.lines[LONG][0].action == "run"
+    assert ui.vm.take_changes().empty
+
+    state = ui.vm.state()
+    assert state.run.profile == "happy" and state.run.run_id is not None and state.run.duration_s is not None
+    for key in (SLEEP, SHELL, LONG, DEBUG):
+        row = state.row(key)
+        assert row.status is StepStatus.SUCCESS and row.action == "run" and row.duration_s is not None
+        assert row.last is not None and row.last.outcome is StepOutcome.SUCCESS
+        assert row.last.run_id == state.run.run_id
+    assert state.row(FAIL).status is StepStatus.SKIPPED and state.row(FAIL).skip_reason is SkipReason.NOT_IN_PROFILE
+    assert state.row(FAIL).last is None
+    assert len(ui.vm.log(LONG)) == 2000 and state.row(LONG).log_dropped == 0
+    assert ui.vm.log(SHELL)[0].text.startswith("wrote ")
+
+
+def test_faults_a_retry_and_the_last_outcomes(ui: Ui) -> None:
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    assert ui.finish(ui.vm.run("faults")) is RunPhase.FAILED
+    state = ui.vm.state()
+    assert state.row(FAIL).status is StepStatus.FAILED and _codes(state.row(FAIL).diagnostics) == ["smoke.fail"]
+    assert state.row(RAISE).skip_reason is SkipReason.EARLIER_FAILURE
+    # the last outcome skips the runs that did nothing with the step
+    sleep, fail = state.row(SLEEP).last, state.row(FAIL).last
+    assert sleep is not None and sleep.outcome is StepOutcome.SUCCESS
+    assert fail is not None and fail.outcome is StepOutcome.FAILED
+
+    assert ui.finish(ui.vm.retry(RAISE)) is RunPhase.FAILED  # a bug in a handler: a report, the UI goes on
+    state = ui.vm.state()
+    assert state.run.profile == "retry" and state.row(RAISE).status is StepStatus.FAILED
+    assert _codes(state.row(RAISE).diagnostics) == ["internal.error"]
+    assert state.row(FAIL).decision == Skipped(SkipReason.NOT_IN_PROFILE)
+    assert list((ui.workspace / ".csorchestrator" / "bug-reports").iterdir())
+
+
+def test_reused_steps(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = StepKey("shell", PerVariant(Variant("debug")))
+    recipe = smoke_recipe.create_recipe()
+    twice = smoke_recipe.Shell(id="shell", text="smoke", scope=key.scope)
+    session = Session.open(
+        recipe.__class__(name="twice", steps=(*recipe.steps[:2], twice), backend=recipe.backend),
+        ui.workspace.parent / "project",
+        ui.workspace,
+    ).value
+    assert session is not None
+    vm = RunViewModel(session)
+    assert vm.preview("all") == Done("profile all: 2 step(s) would run")
+    assert vm.state().row(key).decision == Reused(by=SHELL)
+    assert isinstance(vm.run("all"), Started) and vm.wait(20)
+    assert vm.state().row(key).status is StepStatus.REUSED and vm.state().row(key).reused_by == SHELL
+
+
+def test_stop_a_run(ui: Ui) -> None:
+    clean, extra = ui.vm.clean_history(), ui.vm.extra(SHELL, "clean")  # answered too late, below
+    assert isinstance(clean, Confirm) and isinstance(extra, Confirm)
+    started = ui.vm.run("happy")
+    assert isinstance(started, Started)
+    ui.until(lambda: ui.vm.state().row(SLEEP).status is StepStatus.RUNNING)
+    busy = ui.vm.run("happy")
+    assert isinstance(busy, Refused) and _codes(busy.diagnostics) == [ViewCode.BUSY]
+    assert isinstance(ui.vm.preview("all"), Refused) and isinstance(ui.vm.retry(SLEEP), Refused)
+    assert isinstance(ui.vm.clean_history(), Refused)
+    assert isinstance(clean.go(), Refused) and isinstance(extra.go(), Refused)  # another run started meanwhile
+    ui.vm.stop()
+    assert ui.vm.state().run.phase in (RunPhase.STOPPING, RunPhase.INTERRUPTED)
+    assert ui.vm.wait(20)
+    state = ui.vm.state()
+    assert state.run.phase is RunPhase.INTERRUPTED and state.run.run_id == started.run_id
+    assert state.row(SLEEP).status is StepStatus.INTERRUPTED
+    assert state.row(SHELL).skip_reason is SkipReason.STOPPED
+
+
+def test_a_stop_while_the_run_starts(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
+    start = Session.start
+
+    def start_then_stop(self: Session, plan: Plan, sinks: list[Sink]) -> RunningExecution:  # type: ignore[type-arg]
+        running = start(self, plan, sinks)
+        ui.vm.stop()  # the view-model has no handle on the run yet
+        return running
+
+    monkeypatch.setattr(Session, "start", start_then_stop)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.INTERRUPTED
+
+
+def test_extras(ui: Ui) -> None:
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    output = ui.workspace / smoke_recipe.OUTPUT
+    assert output.is_file()
+
+    asked = ui.vm.extra(SHELL, "clean")
+    assert isinstance(asked, Confirm) and asked.question == "destructive: shell (clean). Go on?"
+    assert output.is_file()  # nothing runs before the answer
+    assert ui.finish(asked.go()) is RunPhase.SUCCESS
+    assert not output.exists() and ui.vm.state().row(SHELL).action == "clean"
+
+    assert ui.finish(ui.vm.extra(SLEEP, "nap")) is RunPhase.SUCCESS
+    assert ui.vm.state().run.profile == "extra" and ui.vm.log(SLEEP)[0].action == "nap"
+    unknown = ui.vm.extra(SLEEP, "dance")
+    assert isinstance(unknown, Refused) and _codes(unknown.diagnostics) == ["profile.action.unknown"]
+    missing = ui.vm.retry(StepKey("nope"))
+    assert isinstance(missing, Refused) and _codes(missing.diagnostics) == [ViewCode.STEP_UNKNOWN]
+
+
+def test_clean_the_history(ui: Ui) -> None:
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    asked = ui.vm.clean_history()
+    assert isinstance(asked, Confirm) and asked.question.startswith("delete every run in ")
+    ui.vm.take_changes()
+    assert asked.go() == Done("1 run(s) deleted")
+    assert ui.vm.state().row(SLEEP).last is None and ui.vm.take_changes().everything
+
+
+def test_an_unreadable_record_is_said(ui: Ui) -> None:
+    broken = ui.workspace / ".csorchestrator" / "runs" / "20990101T000000.000Z-000000"
+    broken.mkdir(parents=True)
+    (broken / "record.json").write_text("{", encoding="utf-8")
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    assert _codes(ui.vm.state().history) == ["history.record.unreadable"]
+
+
+def test_a_long_log_keeps_its_last_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(view_model, "LOG_LINES", 100)
+    ui = Ui(tmp_path)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    log = ui.vm.log(LONG)
+    assert len(log) == 100 and log[-1].text == "line 1999" and ui.vm.state().row(LONG).log_dropped == 1900
+    assert len(ui.vm.take_changes().lines[LONG]) == 100
+
+
+def test_a_failing_output_is_a_notice(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = RunRecordSink.__call__
+
+    def broken(self: RunRecordSink, event: RunEvent) -> None:
+        if isinstance(event, StepOutput):
+            raise RuntimeError("record bug")
+        record(self, event)
+
+    monkeypatch.setattr(RunRecordSink, "__call__", broken)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    state = ui.vm.state()
+    assert _codes(state.run.notices) == ["internal.error"] and "record bug" in state.run.notices[0].message
+    assert _codes(state.run.diagnostics) == ["internal.error"]
+
+
+def test_a_bug_in_the_view_model_is_a_notice(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
+    fold = RunViewModel._fold
+
+    def broken(self: RunViewModel, event: RunEvent) -> None:
+        if isinstance(event, StepOutput):
+            raise RuntimeError("view-model bug")
+        fold(self, event)
+
+    monkeypatch.setattr(RunViewModel, "_fold", broken)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS  # the run and the state go on
+    notices = ui.vm.state().run.notices
+    assert notices and all("view-model bug" in n.message for n in notices)
+    assert "the view-model, on StepOutput" in notices[0].message
+
+
+def test_a_failing_wake_is_dropped_and_said(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def wake() -> None:
+        calls.append(1)
+        raise RuntimeError("ui bug")
+
+    ui = Ui(tmp_path, wake=wake)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    assert len(calls) == 1
+    assert "the wake-up of the UI" in ui.vm.state().run.notices[0].message
+    assert list((ui.workspace / ".csorchestrator" / "bug-reports").iterdir())
+
+
+def test_a_bug_starting_a_run_is_refused(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(self: Session, plan: Plan, sinks: list[Sink]) -> None:
+        raise RuntimeError("start bug")
+
+    monkeypatch.setattr(Session, "start", broken)
+    refused = ui.vm.run("happy")
+    assert isinstance(refused, Refused) and _codes(refused.diagnostics) == ["internal.error"]
+    assert ui.vm.state().run.phase is RunPhase.FAILED and not ui.vm.running
+    assert ui.vm.wait(0)

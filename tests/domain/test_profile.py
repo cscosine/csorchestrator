@@ -3,6 +3,7 @@ from csorchestrator.domain.profile import (
     DEFAULT,
     EVERY_VARIANT,
     AllSteps,
+    KeyTarget,
     OnlyVariants,
     Selection,
     StepTarget,
@@ -22,6 +23,14 @@ def test_targets() -> None:
         "tag 'libs'",
         "every step",
     ]
+
+
+def test_a_key_target_is_one_step_in_one_scope() -> None:
+    debug = Step(id="build", scope=PerVariant(Variant("debug")))
+    release = Step(id="build", scope=PerVariant(Variant("release")))
+    target = KeyTarget(debug.key)
+    assert target.matches(debug) and not target.matches(release)
+    assert target.describe() == "step 'build [debug]'"
 
 
 def test_variant_filters() -> None:

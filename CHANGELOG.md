@@ -56,6 +56,23 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - The smoke project, `tests/smoke/smoke_recipe.py`: `Sleep` (extra `nap`), `Shell` (extra `clean`, destructive),
     `LongOutput`, two variants of one step, `Fail`, `Raise`; profiles `happy` and `faults`.
 
+- S0e: the view-model (`application/view_model.py`), plain Python, tested without a display: what the TUI and the
+  GUI (S0f) draw and call.
+  - `RunViewModel` folds the events of a run into a `ViewState` snapshot: the step tree (a node per step id, its
+    variants under it), per step its plan decision, status, action, duration, diagnostics, a log of its last 10000
+    lines (the whole one is in the run folder) and its last outcome from the history of the runs (display only); the
+    run's phase, notices and diagnostics.
+  - Commands: `preview(profile)` (the decisions, nothing runs), `run(profile)`, `stop()`, `retry(step)` (its default
+    action alone), `extra(step, action)`, `clean_history()`; each returns `Started`, `Done`, `Refused` (with the
+    diagnostics; one run at a time) or `Confirm` (a destructive action or the clean: the UI asks the question, `go()`
+    on a yes).
+  - Threads: the events come from the worker; the view-model wakes its UI once until the UI takes the changes
+    (`take_changes()`: the run, the steps changed, their new log lines), so a long output costs a few wake-ups. A bug
+    in the view-model or a failing wake-up is a notice with a bug report, never a stuck UI.
+  - `Session` (`application/session.py`): plans a profile and starts a run, the same for the command line and the
+    view-model; the run record is the first output of a run, so the others can read it at its end. `KeyTarget`: a
+    selection of one step in one scope.
+
 ## v0.1.5 (2026-12-02)
 
 - Same code as v0.1.4: a fixed test (its fixture wrote text, `\r\n` on Windows), so that the release has a green CI on

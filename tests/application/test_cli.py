@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from csorchestrator.application import cli
+from csorchestrator.application import cli, session
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.profiles import LOCAL_FILE
@@ -146,7 +146,7 @@ def test_a_bug_in_a_command_is_a_report(run: Cli, monkeypatch: pytest.MonkeyPatc
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("cli bug")
 
-    monkeypatch.setattr(cli, "make_plan", broken)
+    monkeypatch.setattr(session, "make_plan", broken)
     assert run("run") == ExitCode.INTERNAL
     assert "internal error in the command 'run': RuntimeError: cli bug" in run.err.getvalue()
 
@@ -239,7 +239,7 @@ def test_the_runs_do_not_load_the_recipe(run: Cli) -> None:
 
 
 def test_a_run_prunes_the_history(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "KEEP", 2)
+    monkeypatch.setattr(session, "KEEP", 2)
     for _ in range(3):
         assert run("run", "-p", "happy") == ExitCode.OK
     assert len(list((run.workspace / ".csorchestrator" / "runs").iterdir())) == 2

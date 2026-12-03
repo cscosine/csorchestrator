@@ -223,6 +223,10 @@ class RunningExecution(Generic[C]):
         finally:
             self._ended.set()
 
+    @property
+    def run_id(self) -> str:
+        return self._executor.run_id
+
     def stop(self) -> None:
         self._executor.stop()
 
