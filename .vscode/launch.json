@@ -1662,6 +1662,186 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_a_new_repository_and_failures",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_a_new_repository_and_failures"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_a_token_is_a_header_never_an_argument",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_a_token_is_a_header_never_an_argument"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_clone_status_and_the_output_shown",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_clone_status_and_the_output_shown"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_git_not_installed",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_git_not_installed"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_is_commit_id",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_is_commit_id"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_ls_remote_branches_and_tags",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_ls_remote_branches_and_tags"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_ls_remote_of_a_missing_remote",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_ls_remote_of_a_missing_remote"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_a_local_url",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_a_local_url"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[git@GitHub.com:cscosine/csCore]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[git@GitHub.com:cscosine/csCore]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[git@github.com:cscosine/csCore.git]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[git@github.com:cscosine/csCore.git]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[https://github.com/cscosine/csCore.git/]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[https://github.com/cscosine/csCore.git/]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[https://github.com/cscosine/csCore]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[https://github.com/cscosine/csCore]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[https://x-access-token:secret@github.com/cscosine/csCore.git]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[https://x-access-token:secret@github.com/cscosine/csCore.git]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_normalise_url[ssh://git@github.com/cscosine/csCore.git]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_normalise_url[ssh://git@github.com/cscosine/csCore.git]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_parse_status_conflicts_and_renames",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_parse_status_conflicts_and_renames"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_status_dirty_ahead_behind_detached",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_status_dirty_ahead_behind_detached"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_stopped",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_stopped"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/foundation/test_git \u2192 test_tags_at",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/foundation/test_git.py::test_tags_at"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83e\uddea tests/foundation/test_process \u2192 test_a_missing_executable_raises_oserror",
       "type": "debugpy",
       "request": "launch",
