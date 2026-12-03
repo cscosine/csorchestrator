@@ -14,10 +14,11 @@ Who owns which file (template: [cs-project-template](https://github.com/cscosine
 there, then `copier update --defaults`; never edit its parts here):
 
 - Template: `setup.sh`, `setup.ps1`, `open-code.sh`, `open-code.ps1`, `conftest.py`, `.clang-format`,
-  `.vscode/`, `.github/` (the workflows: `checks.yml`, `ci.yml` only), `CLAUDE.md`, `.claude/cscosine-rules.md`, `.claude/settings.json`,
+  `.vscode/`, `.github/` (the workflows: `checks.yml` only), `CLAUDE.md`, `.claude/cscosine-rules.md`, `.claude/settings.json`,
   `LICENSE`.
 - Template and project: `pyproject.toml` (template tables between the `template` markers), `.pre-commit-config.yaml` (project hooks
-  between the `project: begin` / `project: end` markers), `.gitignore`, `.gitattributes` (project lines after
+  between the `project: begin` / `project: end` markers), `.github/workflows/ci.yml` (project
+  steps before the install, between the same markers), `.gitignore`, `.gitattributes` (project lines after
   `--- project ---`), `README.md` and this file (the
   `cs-template` block).
 - The project: everything else.

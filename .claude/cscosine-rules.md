@@ -38,7 +38,7 @@ The commands for each case: [CONTRIBUTING.md](https://github.com/cscosine/.githu
 | Branch | Where | Meaning | How it moves |
 |---|---|---|---|
 | `main` | every repository (default branch) | The trunk: the latest work, kept green | Direct commits; `feature/*` / `fix/*` merged in; never force pushed (forks: rebased on an upstream sync) or deleted |
-| `stable` | outer repositories | The last final release | Only fast-forwarded to a final release tag (`git push origin vX.Y.Z:stable`) |
+| `stable` | outer repositories | The last final release | Only fast-forwarded to a final release tag (`git push origin 'vX.Y.Z^{commit}:stable'`: the commit, also for an annotated tag) |
 | `feature/<topic>`, `fix/<topic>` | any | Work in progress, also on the inner repositories of a change (same name) | Free; CI on demand (`gh workflow run <workflow> --ref feature/<topic>`); deleted after the merge |
 | `cpu`, `cuda` | the opencv fork | `main` (the common stack) plus the setup of the variant | Rebased on `main` |
 
