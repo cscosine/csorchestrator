@@ -8,6 +8,7 @@ from csorchestrator.application.view_model import (
     EVERY_FIELD,
     ChoiceField,
     Confirm,
+    Discard,
     Done,
     GroupNode,
     Refused,
@@ -131,10 +132,19 @@ def test_clean_the_checkouts(tmp_path: Path) -> None:
     (vm._session.workspace / "src" / "beta" / "STATUS.txt").write_text("mine", encoding="utf-8")
     asked = vm.clean_workspace(Area.SRC)
     assert isinstance(asked, Confirm) and "  src/beta: 1 modified or untracked file" in asked.question
-    done = asked.go()
+    louder = asked.go()  # yes: then which of the kept ones to delete too
+    assert isinstance(louder, Discard) and [k.path.as_posix() for k in louder.kept] == ["src/beta"]
+    assert louder.kept[0].modified == ("STATUS.txt",)
+    done = louder.go(())  # keep them
     assert isinstance(done, Done) and done.message == "2 deleted in the checkouts (src), 1 checkout(s) kept"
     assert vm.state().row(ALPHA).checkout.on_disk == "not checked out"  # type: ignore[union-attr]
     assert vm.state().row(BETA).checkout.on_disk.startswith("branch dev @ ")  # type: ignore[union-attr]
+
+    louder = vm.clean_workspace(Area.SRC)  # only beta left: straight to the question about it
+    assert isinstance(louder, Discard)
+    done = louder.go([Path("src/beta")])  # ticked: deleted too
+    assert isinstance(done, Done) and done.message == "1 deleted in the checkouts (src)"
+    assert vm.state().row(BETA).checkout.on_disk == "not checked out"  # type: ignore[union-attr]
     vm.view(vm.state().runs[0].run_id)
     assert isinstance(vm.clean_workspace(Area.ALL), Refused)
 

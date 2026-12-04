@@ -6,10 +6,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from textual.pilot import Pilot
-from textual.widgets import Button, Input, RichLog, Select, Static, Tree
+from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tree
 
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, NameScreen, QuitScreen
+from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
@@ -261,5 +262,66 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             await _until(pilot, lambda: app.query_one("#profile", Select).value == "mine")
             assert not app.vm.state().unsaved and "[profiles.mine]" in (app.session.project / LOCAL_FILE).read_text()
             await pilot.press("q")  # nothing unsaved: quits
+
+    asyncio.run(scenario())
+
+
+def test_the_problems_panel(tmp_path: Path) -> None:
+    session = smoke_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            assert app.problems_text() == ""
+            app.query_one("#profile", Select).value = "faults"
+            await pilot.click("#run")
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.FAILED)
+            assert "fault/fail\n  ✘ " in app.problems_text()
+            app.query_one("#problem-filter", Select).value = "error"
+            await pilot.pause()
+            assert "⚠" not in app.problems_text()
+            problems = app.query_one("#problems", Tree)
+            node = next(n for n in problems.root.children if str(n.label) == "fault/fail")
+            problems.select_node(node.children[0])
+            await _until(pilot, lambda: app.selected == (StepKey("fault/fail"),))
+            assert "status: failed" in _details(app)
+            await pilot.press("p")  # the panel hidden
+            assert not app.query_one("#problems-box").display
+            await pilot.press("g")  # the checkouts read again, in the background
+            await _until(pilot, lambda: not app.vm._refreshing)
+
+    asyncio.run(scenario())
+
+
+def test_clean_asks_again_for_the_checkouts_with_local_work(tmp_path: Path) -> None:
+    session, _ = checkout_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.click("#run")
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS)
+            beta = session.workspace / "src" / "beta"
+            for i in range(250):
+                (beta / f"new-{i}.txt").write_text("mine", encoding="utf-8")
+            app.query_one("#clean", Select).value = "src"
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen) and app.screen.question.startswith("delete the checkouts")
+            assert len(app.screen_stack) == 2  # one question: the menu's return to its prompt is no choice
+            app.screen.query_one("#yes", Button).press()
+            await _until(pilot, lambda: isinstance(app.screen, DiscardScreen))
+            assert app.screen.query_one("#discard", Button).disabled  # nothing ticked: only Keep
+            app.screen.query_one("#details-0", Button).press()
+            await _until(pilot, lambda: isinstance(app.screen, DetailsScreen))
+            assert isinstance(app.screen, DetailsScreen) and "  … and 50 more" in app.screen.lines
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, DiscardScreen)
+            app.screen.query_one("#kept-0", Checkbox).value = True
+            await pilot.pause()
+            assert str(app.screen.query_one("#discard", Button).label) == "Delete the 1 ticked too"
+            app.screen.query_one("#discard", Button).press()
+            await _until(pilot, lambda: not beta.exists())
+            assert not (session.workspace / "src" / "alpha").exists()
 
     asyncio.run(scenario())

@@ -50,10 +50,19 @@ class Doomed:
 
 @dataclass(frozen=True)
 class Kept:
-    """A git checkout left in place: its work is found nowhere else."""
+    """A git checkout left in place: its work is found nowhere else. The lists, for the developer to decide (each
+    at most ``LISTED`` long; ``commits`` may be more)."""
 
     path: Path
     why: str
+    modified: tuple[str, ...] = ()
+    untracked: tuple[str, ...] = ()
+    commits: tuple[str, ...] = ()
+    """Commits on no branch or tag of its remote (``1a2b3c4 subject``), the newest first."""
+
+
+LISTED = 1000
+"""The most commits looked for in a kept checkout: a list to read, not a history."""
 
 
 @dataclass(frozen=True)
@@ -105,13 +114,13 @@ def plan_clean(
             for p in unknown
         )
     git = Git(token or CancellationToken())
-    protected: dict[Path, str] = {}
+    protected: dict[Path, Kept] = {}
     for repo in repositories:
-        why = None if repo.relative_to(workspace) in discarded else _local_work(git, repo)
-        if why is not None:
-            protected[repo] = why
+        work = None if repo.relative_to(workspace) in discarded else _local_work(git, repo, workspace)
+        if work is not None:
+            protected[repo] = work
     doomed = [Doomed(p.relative_to(workspace), size_of(p)) for p in _places(root, skip, set(protected))]
-    kept = [Kept(p.relative_to(workspace), why) for p, why in sorted(protected.items())]
+    kept = [work for _, work in sorted(protected.items())]
     return Result.success(CleanPlan(workspace, area, tuple(doomed), tuple(kept)))
 
 
@@ -162,22 +171,29 @@ def _repositories(root: Path, skip: set[Path]) -> list[Path]:
     return found
 
 
-def _local_work(git: Git, repo: Path) -> str | None:
-    """Why ``repo`` holds work found nowhere else, or ``None``."""
+def _local_work(git: Git, repo: Path, workspace: Path) -> Kept | None:
+    """The work ``repo`` holds that is found nowhere else, or ``None``."""
+    path = repo.relative_to(workspace)
     state = git.status(repo)
     if isinstance(state, GitFailed | Stopped):
-        return "git cannot read it" + (f" ({state.describe()})" if isinstance(state, GitFailed) else "")
+        return Kept(path, "git cannot read it" + (f" ({state.describe()})" if isinstance(state, GitFailed) else ""))
+    commits: tuple[str, ...] = ()
+    if state.commit is not None:
+        found = git.local_commits(repo, state.commit, LISTED)
+        if isinstance(found, GitFailed | Stopped):
+            return Kept(path, "git cannot read it")
+        commits = tuple(c for c in found if c)
+    if not state.dirty and not commits:
+        return None
+    untracked = set(state.untracked)
+    modified = tuple(c for c in state.changes if c not in untracked)
     if state.dirty:
         count = len(state.changes)
-        return f"{count} modified or untracked file{'s' if count > 1 else ''}"
-    if state.commit is None:
-        return None
-    holders = git.refs_containing(repo, state.commit)
-    if isinstance(holders, GitFailed | Stopped):
-        return "git cannot read it"
-    if not holders:
-        return f"commit {state.commit[:12]} is on no branch or tag of its remote"
-    return None
+        why = f"{count} modified or untracked file{'s' if count > 1 else ''}"
+    else:
+        assert state.commit is not None
+        why = f"commit {state.commit[:12]} is on no branch or tag of its remote"
+    return Kept(path, why, modified, state.untracked, commits)
 
 
 def _places(folder: Path, skip: set[Path], protected: set[Path]) -> Sequence[Path]:

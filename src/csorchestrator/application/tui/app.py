@@ -16,7 +16,7 @@ from typing import ClassVar, assert_never
 from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
-from textual import on
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -29,12 +29,14 @@ from textual.widgets.tree import TreeNode as UiNode
 from csorchestrator.application import presentation
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
+from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.view_model import (
     EVERY_FIELD,
     LOG_LINES,
     Changes,
     ChoiceField,
     Confirm,
+    Discard,
     Done,
     GroupNode,
     LogLine,
@@ -47,6 +49,7 @@ from csorchestrator.application.view_model import (
     TreeNode,
 )
 from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.foundation.stream import Stream
@@ -208,6 +211,8 @@ class CsorchestratorTui(App[None]):
         Binding("s", "stop", "stop"),
         Binding("t", "retry", "retry selection"),
         Binding("f", "follow", "follow the run"),
+        Binding("p", "problems", "problems"),
+        Binding("g", "reread", "read the checkouts again"),
         Binding("q", "quit", "quit"),
     ]
     DEFAULT_CSS = """
@@ -227,6 +232,10 @@ class CsorchestratorTui(App[None]):
     #actions { height: auto; }
     #actions Button { margin-right: 1; }
     #log { border: round $secondary; }
+    #problems-box { height: 12; border: round $warning; }
+    #problems-head { height: auto; padding: 0 1; }
+    #problem-count { width: 1fr; }
+    #problem-filter { width: 28; }
     """
 
     class Changed(Message):
@@ -245,6 +254,7 @@ class CsorchestratorTui(App[None]):
         self._profiles_shown: tuple[str, ...] = ()
         self._choices_for: Keys | None = None  # the selection the text fields were filled for
         self._details_lines: list[str] = []
+        self._problems_shown: tuple[presentation.Problem, ...] | None = None
         self._options_shown: dict[str | None, list[tuple[str, presentation.Option]]] = {}
 
     # --- layout ---
@@ -287,6 +297,16 @@ class CsorchestratorTui(App[None]):
                     for value, label, tooltip in presentation.RESETS:
                         yield Button(label, id=f"choices-{value}", tooltip=f"{tooltip}; the selected checkouts")
                 yield RichLog(id="log", max_lines=LOG_LINES, wrap=False, markup=False, highlight=False)
+        with Vertical(id="problems-box"):  # every problem in view; one selected selects its step
+            with Horizontal(id="problems-head"):
+                yield Static(id="problem-count")
+                yield Select(
+                    [(label, level.value) for label, level in presentation.LEVEL_FILTERS],
+                    value=Level.INFO.value,
+                    allow_blank=False,
+                    id="problem-filter",
+                )
+            yield Tree[StepKey | None]("problems", id="problems")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -340,7 +360,9 @@ class CsorchestratorTui(App[None]):
             self._draw_run()
             self._draw_details()
             self._draw_log()
+            self._draw_problems()
             return
+        self._draw_problems()
         for key in changes.steps:
             self._draw_step(key)
         if changes.run:
@@ -372,6 +394,47 @@ class CsorchestratorTui(App[None]):
         self._draw_runs()
         self._draw_details()
         self._draw_log()
+        self._draw_problems()
+
+    def _draw_problems(self, *, force: bool = False) -> None:
+        """Drawn anew only when the problems or the filter change: the panel keeps its cursor and what is open."""
+        state = self.vm.state()
+        found = presentation.problems(state)
+        worst = max((presentation.LEVEL_RANK[p.level] for p in found), default=0)
+        style = {2: STYLES[Tone.BAD], 1: STYLES[Tone.WARNING]}.get(worst, "")
+        count = self.query_one("#problem-count", Static)
+        count.update(Text(f"Problems: {presentation.problem_counts(found)}", style=style or "bold"))
+        level = Level(str(self.query_one("#problem-filter", Select).value))
+        shown = tuple(presentation.at_least(found, level))
+        if not force and shown == self._problems_shown:
+            return
+        self._problems_shown = shown
+        tree = self.query_one("#problems", Tree)
+        tree.clear()
+        tree.show_root = False
+        for group in presentation.problem_groups(state, shown):
+            parent = tree.root
+            if group.title is not None:
+                parent = tree.root.add(Text(group.title, style="bold"), data=None, expand=True)
+            for step in group.steps:
+                node = parent.add(Text(step.label), data=step.key, expand=True)
+                for problem in step.problems:
+                    mark = presentation.PROBLEM_MARKS[problem.level]
+                    label = Text(f"{mark} {problem.message}", style=STYLES[presentation.LEVEL_TONES[problem.level]])
+                    label.append(f"  {problem.source.value}" + (f" [{problem.code}]" if problem.code else ""), "dim")
+                    node.add_leaf(label, data=step.key)
+
+    def problems_text(self) -> str:
+        """The panel as text: a line per group, step and problem (indented), for the tests."""
+        lines: list[str] = []
+
+        def walk(node: UiNode[StepKey | None], depth: int) -> None:
+            for child in node.children:
+                lines.append("  " * depth + str(child.label).split("  ")[0])
+                walk(child, depth + 1)
+
+        walk(self.query_one("#problems", Tree).root, 0)
+        return "\n".join(lines)
 
     def _draw_step(self, key: StepKey) -> None:
         state = self.vm.state()
@@ -387,10 +450,8 @@ class CsorchestratorTui(App[None]):
     def _draw_run(self) -> None:
         state = self.vm.state()
         run = state.run
-        lines = [presentation.view_line(run, state.viewing)]
-        lines += presentation.diagnostic_lines((*run.diagnostics, *run.notices))
         self.query_one("#run-line", Static).update(
-            Text("\n".join(lines), style=STYLES[presentation.PHASE_TONES[run.phase]])
+            Text(presentation.view_line(run, state.viewing), style=STYLES[presentation.PHASE_TONES[run.phase]])
         )
         idle = not self.vm.running and not state.read_only
         self.query_one("#run", Button).disabled = not idle
@@ -514,6 +575,12 @@ class CsorchestratorTui(App[None]):
                 )
             case Confirm(question=question, go=go):
                 self.push_screen(ConfirmScreen(question), lambda yes: self._handle(go()) if yes else None)
+            case Discard(workspace=workspace, kept=kept, go=discard):
+                self.call_later(  # after the question before it is gone: pushed now, it would go with it
+                    self.push_screen,
+                    DiscardScreen(workspace, kept),
+                    lambda ticked: self._handle(discard(ticked)) if ticked is not None else None,
+                )
             case _:  # pragma: no cover - mypy proves every request is matched
                 assert_never(request)
 
@@ -523,6 +590,20 @@ class CsorchestratorTui(App[None]):
     def _profile(self, event: Select.Changed) -> None:
         if not self.vm.running and not self.vm.state().read_only:
             self._handle(self.vm.preview(str(event.value)))
+
+    @on(Select.Changed, "#problem-filter")
+    def _problem_filter(self) -> None:
+        self._draw_problems(force=True)
+
+    @on(Tree.NodeSelected, "#problems")
+    def _problem_selected(self, event: Tree.NodeSelected[StepKey | None]) -> None:
+        key = event.node.data
+        if key is not None and key in self._step_nodes:
+            self.query_one("#steps", Tree).move_cursor(self._step_nodes[key])
+
+    def action_problems(self) -> None:
+        box = self.query_one("#problems-box", Vertical)
+        box.display = not box.display
 
     @on(Select.Changed, "#step-mode")
     def _step_mode(self, event: Select.Changed) -> None:
@@ -554,7 +635,7 @@ class CsorchestratorTui(App[None]):
     @on(Select.Changed, "#every-choice")
     def _reset_every(self, event: Select.Changed) -> None:
         """A menu: what was chosen is done, then the prompt comes back."""
-        if event.value == Select.BLANK:
+        if event.value is Select.NULL:  # the menu back to its prompt
             return
         event.select.clear()
         self._reset_choices(str(event.value), presentation.checkout_keys(self.vm.state().rows.values()))
@@ -613,6 +694,13 @@ class CsorchestratorTui(App[None]):
     def action_stop(self) -> None:
         self.vm.stop()
 
+    def on_app_focus(self, _: events.AppFocus) -> None:
+        """The terminal got the focus (where it says so): the checkouts read again."""
+        self.vm.refresh_checkouts(background=True)
+
+    def action_reread(self) -> None:
+        self.vm.refresh_checkouts(background=True)
+
     def action_follow(self) -> None:
         self.follow = True
         running = [k for k, r in self.vm.state().rows.items() if r.status is StepStatus.RUNNING]
@@ -624,7 +712,7 @@ class CsorchestratorTui(App[None]):
     @on(Select.Changed, "#clean")
     def _clean(self, event: Select.Changed) -> None:
         """A menu: what was chosen is done, then the prompt comes back."""
-        if event.value == Select.BLANK:
+        if event.value is Select.NULL:  # the menu back to its prompt
             return
         event.select.clear()
         area = next((area for value, _, area in presentation.CLEAN_CHOICES if value == event.value), None)

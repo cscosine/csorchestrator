@@ -169,8 +169,20 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     offer the recipe's value (`mode: update [recipe]`). Undo here (the choices made here taken back) and Recipe
     values (the recipe's ref, depth, mode and folder, over a profile and the developer's file) for the selection, and
     for every checkout in the Choices menu.
+  - A problems panel under the steps: every error, warning and notice in view (the plan's, the run's, each step's,
+    what the next run of a checkout will do by the state on disk, a checkout changed on disk since the last run),
+    by group and step, a level filter, the counts in the status bar; selecting one selects its step. The TUI shows
+    or hides it with `p`.
+  - The checkouts are read again when the window gets the focus (in the background; the TUI where the terminal says
+    so, and with `g`); a checkout changed since the last run says how it was then.
+  - Clean with checkouts holding work found nowhere else: after the usual question, a second and louder one, a
+    checkbox each (unticked: keeping them is the default), their counts (modified, untracked, commits only here),
+    the lists in a window of their own (capped), the folder opened in the file manager (GUI); ticked ones are
+    deleted too. When only such checkouts are left, Clean asks that question alone.
   - Fixed: a checkout's state on disk is read again when its ref or folder is changed (whether it is at its ref
     depends on the ref).
+  - Fixed (TUI): a choice in the Clean menu no longer asks to delete the run history too (the menu's return to its
+    prompt was taken for a choice).
 
 ## v0.1.5 (2026-12-02)
 

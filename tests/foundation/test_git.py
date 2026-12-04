@@ -122,6 +122,7 @@ def test_status_dirty_ahead_behind_detached(repo: TestRepo, tmp_path: Path) -> N
     assert not isinstance(state, GitFailed | Stopped)
     assert (state.ahead, state.behind) == (1, 1) and state.dirty
     assert set(state.changes) == {"STATUS.txt", "untracked.txt", "MOVED.txt"}
+    assert state.untracked == ("untracked.txt",)
 
     assert g.is_ancestor(folder, repo.tagged, new) is True
     assert g.is_ancestor(folder, new, repo.tagged) is False

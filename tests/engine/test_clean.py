@@ -48,6 +48,9 @@ def test_src_keeps_the_checkouts_with_work_found_nowhere_else(tmp_path: Path, re
             " or tag of its remote",
         ),
     ]
+    dirty, ahead = plan.kept
+    assert (dirty.modified, dirty.untracked, dirty.commits) == (("STATUS.txt",), (), ())
+    assert ahead.modified == ahead.untracked == () and [c.split(" ", 1)[1] for c in ahead.commits] == ["a local commit"]
     assert plan.lines()[0].startswith(f"delete the checkouts (src) of {workspace}, ")
     done = apply_clean(plan)
     assert done.value == 1 and [d.code for d in done.diagnostics] == [CleanCode.KEPT, CleanCode.KEPT]

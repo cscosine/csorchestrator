@@ -10,12 +10,15 @@ import pytest
 # Qt needs its system libraries even offscreen (libEGL on Linux: CI installs them)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPlainTextEdit, QPushButton  # noqa: E402
 
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
+from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
+from csorchestrator.engine.clean import Kept  # noqa: E402
 from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
 from tests.application.shells import (  # noqa: E402
     ALPHA,
@@ -253,3 +256,52 @@ def test_a_group_of_checkouts_and_their_modes(
     asked = len(answers.questions)
     assert window.close()
     assert len(answers.questions) == asked  # nothing unsaved: not asked
+
+
+def test_the_problems_panel(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    Answers(monkeypatch)
+    window = MainWindow(smoke_session(tmp_path))
+    window.show()
+    assert window.problems_text() == "" and window.problem_count.text() == "no problems"
+    window.profile.setCurrentText("faults")
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.FAILED)
+    text = window.problems_text()
+    assert "fault/fail\n  ✘ " in text and "error" in window.problem_count.text()
+    window.problem_filter.setCurrentIndex(window.problem_filter.count() - 1)  # errors only
+    assert "⚠" not in window.problems_text()
+    (fail,) = window.problems.findItems("fault/fail", Qt.MatchFlag.MatchExactly)
+    window.problems.itemClicked.emit(fail.child(0), 0)
+    assert window.selected == (StepKey("fault/fail"),) and "status: failed" in window.details_text()
+
+
+def test_clean_asks_again_for_the_checkouts_with_local_work(
+    qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = Answers(monkeypatch)
+    session, _ = checkout_session(tmp_path)
+    window = MainWindow(session)
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    beta = session.workspace / "src" / "beta"
+    for i in range(250):
+        (beta / f"new-{i}.txt").write_text("mine", encoding="utf-8")
+    asked: list[tuple[Path, ...]] = []
+
+    def ask(workspace: Path, kept: tuple[Kept, ...]) -> tuple[Path, ...] | None:
+        asked.append(tuple(k.path for k in kept))
+        dialog = DiscardDialog(workspace, kept, window)
+        assert not dialog.discard.isEnabled() and dialog.keep.isDefault()  # nothing ticked: only Keep
+        details = dialog.show_details(kept[0])
+        assert "  … and 50 more" in details.findChild(QPlainTextEdit).toPlainText()  # type: ignore[union-attr]
+        details.close()
+        dialog.boxes[0].setChecked(True)
+        assert dialog.discard.isEnabled() and dialog.discard.text() == "Delete the 1 ticked too"
+        dialog.discard.click()
+        return dialog.ticked()
+
+    monkeypatch.setattr(window, "ask_discard", ask)
+    window.clean_actions["src"].trigger()
+    _until(qt, lambda: not beta.exists())
+    assert asked == [(Path("src/beta"),)] and answers.questions[-1].startswith("delete the checkouts")
+    window.close()

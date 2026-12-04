@@ -81,6 +81,7 @@ class RepoState:
     ahead: int
     behind: int
     changes: tuple[str, ...]  # modified, added, deleted, untracked: their paths
+    untracked: tuple[str, ...] = ()  # those of ``changes`` git does not track (a new folder: the folder)
 
     @property
     def dirty(self) -> bool:
@@ -285,6 +286,13 @@ class Git:
             ["for-each-ref", "--format=%(refname)", f"--contains={commit}", "refs/remotes", "refs/tags"], folder
         )
 
+    def local_commits(self, folder: Path, commit: str, limit: int) -> tuple[str, ...] | GitError:
+        """The commits of ``commit``'s history on no remote-tracking branch and no tag (``1a2b3c4 subject``), the
+        newest first, at most ``limit``: work found only here."""
+        return self._query(
+            ["log", "--format=%h %s", f"--max-count={limit}", commit, "--not", "--remotes", "--tags"], folder
+        )
+
     def known_refs(self, folder: Path) -> tuple[str, ...] | GitError:
         """The remote's branches (``origin/`` dropped) and the tags this clone knows, by name; no network."""
         listed = self._query(
@@ -315,6 +323,7 @@ def parse_status(text: str) -> RepoState:
     upstream: str | None = None
     ahead = behind = 0
     changes: list[str] = []
+    untracked: list[str] = []
     records = iter(text.split("\0"))
     for record in records:
         if record.startswith("# branch.oid "):
@@ -337,6 +346,13 @@ def parse_status(text: str) -> RepoState:
             changes.append(record.split(" ", 10)[10])
         elif record.startswith("? "):
             changes.append(record[2:])
+            untracked.append(record[2:])
     return RepoState(
-        commit=commit, branch=branch, upstream=upstream, ahead=ahead, behind=behind, changes=tuple(changes)
+        commit=commit,
+        branch=branch,
+        upstream=upstream,
+        ahead=ahead,
+        behind=behind,
+        changes=tuple(changes),
+        untracked=tuple(untracked),
     )

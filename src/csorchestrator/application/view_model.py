@@ -60,7 +60,7 @@ from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason
 from csorchestrator.domain.profile import ALL, KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
-from csorchestrator.engine.clean import Area, CleanPlan, apply_clean, plan_clean
+from csorchestrator.engine.clean import Area, CleanPlan, Kept, apply_clean, plan_clean
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import RecordedDiagnostic, RecordedRun, RecordedStep, RunState, StepOutcome
@@ -162,6 +162,7 @@ class CheckoutRow:
     on_disk: str
     view: CheckoutView | None = None  # its settings and where they come from, on disk, the next run
     defaults: CheckoutView | None = None  # the same without the choices made here: what "default" gives
+    changed_on_disk: str | None = None  # how it changed since the last run (or since the window opened)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -254,6 +255,7 @@ class ViewState:
     viewing: str | None = None  # the past run shown instead of the live one: read only
     profile: str | None = None  # the profile previewed or run last
     unsaved: bool = False  # choices made here, in no profile yet (save_profile)
+    planned: tuple[Diagnostic, ...] = ()  # the warnings of the plan previewed or run last
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
@@ -302,7 +304,18 @@ class Confirm:
     go: Callable[[], "Request"]
 
 
-Request = Started | Done | Refused | Confirm
+@dataclass(frozen=True)
+class Discard:
+    """After a yes to a clean, the second and louder question: the checkouts it keeps for their work found nowhere
+    else. ``go(ticked)``: the clean done, the checkouts ``ticked`` (paths of ``kept``) deleted too, their work lost;
+    ``go(())``: all kept. No answer: nothing done."""
+
+    workspace: Path
+    kept: tuple[Kept, ...]
+    go: Callable[[Collection[Path]], "Request"]
+
+
+Request = Started | Done | Refused | Confirm | Discard
 """What a command did: a closed set, matched by the UI (``assert_never``)."""
 
 
@@ -351,6 +364,7 @@ class RunViewModel:
         self._tree = make_tree(tuple((TreeNode(i, tuple(keys)), groups[i]) for i, keys in ids.items()))
         self._logs: dict[StepKey, deque[LogLine]] = {key: deque(maxlen=LOG_LINES) for key in self._rows}
         self._run = RunView()
+        self._planned: tuple[Diagnostic, ...] = ()
         self._history: tuple[Diagnostic, ...] = ()
         self._pending = _Pending()
         self._running: RunningExecution[Any] | None = None
@@ -360,8 +374,11 @@ class RunViewModel:
         self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
+        self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
+        self._baseline_when = ""
+        self._refreshing = False
         self._load_last()
-        self._refresh_checkouts(disk=True)
+        self._refresh_checkouts(disk=True, baseline="the window opened")
         self._pending = _Pending()  # the first state is drawn whole: nothing changed yet
 
     # --- what the UI draws ---
@@ -379,6 +396,7 @@ class RunViewModel:
                 viewing=viewed.record.run_id if viewed is not None else None,
                 profile=self._profile.name if self._profile is not None else None,
                 unsaved=bool(self._chosen),
+                planned=self._planned if viewed is None else (),
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -412,6 +430,7 @@ class RunViewModel:
             if planned.value is None:
                 return Refused(planned.diagnostics)
             self._profile = planned.value.profile
+            self._planned = planned.diagnostics
             self._apply_plan(planned.value, status=False)
         self._refresh_checkouts(disk=False)
         self._notify()
@@ -487,6 +506,33 @@ class RunViewModel:
     def undo_choices(self, *keys: StepKey) -> Request:
         """Take back every choice made here for these checkouts: as the profile and the developer's file say."""
         return self._choose(keys, lambda _, __: CheckoutChoice(), "no choice here")
+
+    def refresh_checkouts(self, *, background: bool = False) -> None:
+        """Read the checkouts on disk again (the window got the focus: the developer may have changed them); not
+        during a run (it changes them), nor while a past run is shown, nor twice at once. ``background``: on a
+        thread of its own (git takes time; the UI is woken when it is done)."""
+        with self._lock:
+            if self._run.phase.active or self._viewed is not None or self._refreshing:
+                return
+            self._refreshing = True
+
+        def read() -> None:
+            try:
+                self._refresh_checkouts(disk=True)
+            except Exception as e:  # the guard of a UI command (B19)
+                diagnostic = self._report("the view-model, reading the checkouts", e)
+                with self._lock:
+                    self._run = dataclasses.replace(self._run, notices=(*self._run.notices, diagnostic))
+                    self._pending.run = True
+            finally:
+                with self._lock:
+                    self._refreshing = False
+            self._notify()
+
+        if background:
+            threading.Thread(target=read, name="csorchestrator-checkouts", daemon=True).start()
+        else:
+            read()
 
     def save_profile(self, name: str) -> Request:
         """The profile previewed or run (``all`` before any), with the choices made here, saved as ``name`` in the
@@ -592,16 +638,29 @@ class RunViewModel:
         if planned.value is None:
             return Refused(planned.diagnostics)
         plan = planned.value
-        if not plan.doomed:
-            return Done("\n".join(plan.lines()))
-        return Confirm("\n".join([*plan.lines(), "delete them?"]), lambda: self._clean_workspace(plan))
+        if not plan.doomed:  # nothing but checkouts with local work: only the question about them
+            return self._kept_question(plan) if plan.kept else Done("\n".join(plan.lines()))
+        return Confirm("\n".join([*plan.lines(), "delete them?"]), lambda: self._kept_question(plan))
+
+    def _kept_question(self, plan: CleanPlan) -> Request:
+        """Yes to the clean: when it keeps checkouts with local work, which to delete too."""
+        if not plan.kept:
+            return self._clean_workspace(plan)
+
+        def go(ticked: Collection[Path]) -> Request:
+            if not ticked:
+                return self._clean_workspace(plan)
+            again = plan_clean(self._session.workspace, plan.area, discard=ticked)  # read again: the latest state
+            return Refused(again.diagnostics) if again.value is None else self._clean_workspace(again.value)
+
+        return Discard(plan.workspace, plan.kept, go)
 
     def _clean_workspace(self, plan: CleanPlan) -> Request:
         refused = self._refused()
         if refused is not None:
             return refused
         done = apply_clean(plan)
-        self._refresh_checkouts(disk=True)
+        self._refresh_checkouts(disk=True, baseline="the clean")
         self._notify()
         if done.value is None:
             return Refused(done.diagnostics)
@@ -656,9 +715,10 @@ class RunViewModel:
             checkouts = self._profile.checkouts if self._profile is not None else ()
         return dataclasses.replace(profile, checkouts=checkouts)
 
-    def _refresh_checkouts(self, *, disk: bool) -> None:
+    def _refresh_checkouts(self, *, disk: bool, baseline: str | None = None) -> None:
         """Each checkout's row: how the next run does it; ``disk``: also its state on disk read again (git, outside
-        the lock)."""
+        the lock). ``baseline``: what the states read now are (``the last run``): a later change on disk is shown as
+        one since then."""
         with self._lock:
             profile = self._profile
         steps = self._session.steps(profile, None, self._choices()).value
@@ -674,6 +734,9 @@ class RunViewModel:
         origins_below = self._session.origins(profile)
         with self._lock:
             self._on_disk |= {state.step.key: state for state in read}
+            if baseline is not None:
+                self._baseline = {key: describe_state(state) for key, state in self._on_disk.items()}
+                self._baseline_when = baseline
             for step in checkouts:
                 row = self._rows[step.key]
                 state = dataclasses.replace(self._on_disk[step.key], step=step)
@@ -689,6 +752,7 @@ class RunViewModel:
                     known_refs=state.known_refs,
                     local_path=step.local_path,
                     on_disk=describe_state(state),
+                    changed_on_disk=_since(self._baseline.get(step.key), describe_state(state), self._baseline_when),
                     view=checkout_view(state, recipe[step.key], origins.get(step.id)),
                     defaults=checkout_view(
                         dataclasses.replace(state, step=below.get(step.key, step)),
@@ -715,6 +779,7 @@ class RunViewModel:
             if refused is not None:
                 return refused
             self._apply_plan(plan, status=True)
+            self._planned = warnings
             self._run = RunView(phase=RunPhase.RUNNING, profile=plan.profile.name, diagnostics=warnings)
             self._running, self._stop_asked = None, False
         self._notify()
@@ -793,7 +858,7 @@ class RunViewModel:
                 self._pending.run = True
         if isinstance(event, RunFinished):  # the checkouts as the run left them
             try:
-                self._refresh_checkouts(disk=True)
+                self._refresh_checkouts(disk=True, baseline="the last run")
             except Exception as e:
                 diagnostic = self._report("the view-model, reading the checkouts", e)
                 with self._lock:
@@ -968,3 +1033,8 @@ def _read_logs(steps: tuple[RecordedStep, ...]) -> tuple[LogLine, ...]:
 def _stale(state: CheckoutState | None, step: Checkout) -> bool:
     """Not read yet, or read for another ref or folder: whether it is at its ref depends on the ref."""
     return state is None or state.step.ref != step.ref or state.step.local_path != step.local_path
+
+
+def _since(before: str | None, now: str, when: str) -> str | None:
+    """``since the last run: was branch main @ …, clean``; ``None``: unchanged, or not read before."""
+    return f"since {when}: was {before}" if before is not None and before != now else None

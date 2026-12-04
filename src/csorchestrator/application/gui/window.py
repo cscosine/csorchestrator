@@ -15,12 +15,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import assert_never
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QCompleter,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -42,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from csorchestrator.application import presentation
+from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
@@ -50,6 +52,7 @@ from csorchestrator.application.view_model import (
     Changes,
     ChoiceField,
     Confirm,
+    Discard,
     Done,
     GroupNode,
     LogLine,
@@ -64,7 +67,7 @@ from csorchestrator.application.view_model import (
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
-from csorchestrator.engine.clean import Area
+from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.foundation.stream import Stream
 
 COLOURS = {
@@ -211,7 +214,7 @@ class MainWindow(QMainWindow):
         self.log.setFont(QFont("monospace"))
         side = QWidget()
         column = QVBoxLayout(side)
-        column.addWidget(self.details, stretch=1)
+        column.addWidget(self.details, stretch=3)
         column.addLayout(self.action_row)
         column.addWidget(self.choices)
         column.addWidget(self.log, stretch=2)
@@ -220,9 +223,47 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.tree)
         splitter.addWidget(side)
         splitter.setSizes([450, 750])
-        self.setCentralWidget(splitter)
+        outer = QSplitter(Qt.Orientation.Vertical)
+        outer.addWidget(splitter)
+        outer.addWidget(self._build_problems())
+        outer.setSizes([600, 160])
+        self.setCentralWidget(outer)
         self.run_line = QLabel()
         self.statusBar().addPermanentWidget(self.run_line, 1)  # beside the messages, never hidden by them
+        self.problem_count = QLabel()
+        self.statusBar().addPermanentWidget(self.problem_count)
+
+    def _build_problems(self) -> QWidget:
+        """The problems panel: every problem in view by group and step, a level filter; one selected selects its
+        step."""
+        panel = QWidget()
+        column = QVBoxLayout(panel)
+        column.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        title = QLabel("Problems")
+        title.setFont(QFont(title.font().family(), weight=QFont.Weight.Bold))
+        self.problem_filter = QComboBox()
+        self.problem_filter.setObjectName("problem-filter")
+        for label, level in presentation.LEVEL_FILTERS:
+            self.problem_filter.addItem(label, level)
+        self.problem_filter.currentIndexChanged.connect(lambda _: self._draw_problems(force=True))
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(self.problem_filter)
+        self.problems = QTreeWidget()
+        self.problems.setObjectName("problems")
+        self.problems.setHeaderLabels(["problem", "seen in", "code"])
+        self.problems.setIndentation(14)
+        header = self.problems.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.problems.itemClicked.connect(self._problem_clicked)
+        self._problems_shown: tuple[object, ...] | None = None
+        column.addLayout(head)
+        column.addWidget(self.problems)
+        return panel
 
     def _add_node(self, parent: QTreeWidgetItem, node: TreeNode) -> None:
         """A step id: an item, or its variants under it."""
@@ -302,7 +343,9 @@ class MainWindow(QMainWindow):
             self._draw_run()
             self._draw_details()
             self._draw_log()
+            self._draw_problems()
             return
+        self._draw_problems()
         for key in changes.steps:
             self._draw_step(key)
         if changes.run:
@@ -334,6 +377,7 @@ class MainWindow(QMainWindow):
         self._draw_runs()
         self._draw_details()
         self._draw_log()
+        self._draw_problems()
 
     def _draw_step(self, key: StepKey) -> None:
         row = self.vm.state().row(key)
@@ -386,6 +430,61 @@ class MainWindow(QMainWindow):
             )
         self.profile.setCurrentText(state.profile or "all")
         self.profile.blockSignals(False)
+
+    def _draw_problems(self, *, force: bool = False) -> None:
+        """Drawn anew only when the problems or the filter change: the panel keeps its scroll and what is open."""
+        state = self.vm.state()
+        found = presentation.problems(state)
+        self.problem_count.setText(presentation.problem_counts(found))
+        worst = max((presentation.LEVEL_RANK[p.level] for p in found), default=0)
+        tone = {2: Tone.BAD, 1: Tone.WARNING}.get(worst)
+        colour = COLOURS[tone] if tone is not None else None
+        self.problem_count.setStyleSheet(f"color: {colour.name()}; font-weight: bold" if colour is not None else "")
+        level = self.problem_filter.currentData()
+        shown = presentation.at_least(found, level)
+        if not force and tuple(shown) == self._problems_shown:
+            return
+        self._problems_shown = tuple(shown)
+        self.problems.clear()
+        for group in presentation.problem_groups(state, shown):
+            parent = self.problems.invisibleRootItem()
+            if group.title is not None:
+                parent = QTreeWidgetItem(self.problems, [group.title])
+                parent.setFirstColumnSpanned(True)
+                _bold(parent, 0)
+            for step in group.steps:
+                step_item = QTreeWidgetItem(parent, [step.label])
+                step_item.setFirstColumnSpanned(True)
+                step_item.setData(0, KEY_ROLE, step.key)
+                for problem in step.problems:
+                    mark = presentation.PROBLEM_MARKS[problem.level]
+                    item = QTreeWidgetItem(step_item, [f"{mark} {problem.message}", problem.source.value, problem.code])
+                    item.setData(0, KEY_ROLE, step.key)
+                    item.setToolTip(
+                        0, "\n".join(p for p in (problem.message, problem.hint and f"hint: {problem.hint}") if p)
+                    )
+                    colour = COLOURS[presentation.LEVEL_TONES[problem.level]]
+                    if colour is not None:
+                        item.setForeground(0, QBrush(colour))
+        self.problems.expandAll()
+
+    def problems_text(self) -> str:
+        """The panel as text: a line per group, step and problem (indented), for the tests."""
+        lines: list[str] = []
+
+        def walk(item: QTreeWidgetItem, depth: int) -> None:
+            for child in _children(item):
+                lines.append("  " * depth + child.text(0))
+                walk(child, depth + 1)
+
+        walk(self.problems.invisibleRootItem(), 0)
+        return "\n".join(lines)
+
+    def _problem_clicked(self, item: QTreeWidgetItem) -> None:
+        key = item.data(0, KEY_ROLE)
+        if isinstance(key, StepKey) and key in self._items:
+            self.tree.setCurrentItem(self._items[key])
+            self.tree.scrollToItem(self._items[key])
 
     def _draw_runs(self) -> None:
         """The run picker: the live run, then the past ones; refreshed only when they change."""
@@ -523,6 +622,10 @@ class MainWindow(QMainWindow):
                 )
                 if answer == QMessageBox.StandardButton.Yes:
                     self._show(go())
+            case Discard(workspace=workspace, kept=kept, go=discard):
+                ticked = self.ask_discard(workspace, kept)
+                if ticked is not None:
+                    self._show(discard(ticked))
             case _:  # pragma: no cover - mypy proves every request is matched
                 assert_never(request)
 
@@ -576,6 +679,12 @@ class MainWindow(QMainWindow):
         if name:
             self._show(self.vm.save_profile(name))
 
+    def ask_discard(self, workspace: Path, kept: tuple[Kept, ...]) -> tuple[Path, ...] | None:
+        """The checkouts with local work to delete too (none: all kept); ``None``: the clean cancelled. (A method:
+        the tests answer it.)"""
+        dialog = DiscardDialog(workspace, kept, self)
+        return dialog.ticked() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
     def ask_profile_name(self) -> str | None:
         """The name of the profile to save; ``None``: cancelled. (A method: the tests answer it.)"""
         name, ok = QInputDialog.getText(
@@ -627,6 +736,12 @@ class MainWindow(QMainWindow):
 
     def _clean(self, area: Area | None) -> None:
         self._show(self.vm.clean_workspace(area) if area is not None else self.vm.clean_history())
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt's name
+        """The window got the focus: the checkouts read again (the developer may have changed them meanwhile)."""
+        super().changeEvent(event)
+        if event.type() is QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.vm.refresh_checkouts(background=True)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
         """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left

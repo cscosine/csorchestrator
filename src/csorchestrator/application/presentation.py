@@ -3,16 +3,26 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import assert_never
 
 from csorchestrator.application.checkouts import Setting, Verdict
-from csorchestrator.application.view_model import GroupNode, RunPhase, RunView, Shown, StepRow, StepStatus
+from csorchestrator.application.view_model import (
+    GroupNode,
+    RunPhase,
+    RunView,
+    Shown,
+    StepRow,
+    StepStatus,
+    TreeNode,
+    ViewState,
+)
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
-from csorchestrator.engine.clean import Area
+from csorchestrator.engine.clean import Area, Kept
 
 STATUS_MARKS = {
     StepStatus.PENDING: "·",
@@ -240,7 +250,10 @@ def step_sections(row: StepRow) -> list[Section]:
     view = row.checkout.view if row.checkout is not None else None
     if view is not None:
         fields = [_setting(s) for s in view.settings]
-        fields.append(Field("on disk", view.on_disk))
+        changed_since = row.checkout.changed_on_disk if row.checkout is not None else None
+        fields.append(
+            Field("on disk", view.on_disk, Tone.WARNING if changed_since else Tone.NEUTRAL, changed_since or "")
+        )
         fields.append(Field("next run", view.next_run.text, VERDICT_TONES[view.next_run.verdict]))
         sections.append(Section("checkout", tuple(fields)))
     if row.log_dropped:
@@ -363,3 +376,177 @@ def all_checkouts(rows: Sequence[StepRow]) -> bool:
 def view_line(run: RunView, viewing: str | None) -> str:
     """The run line, saying when a past run is shown (read only)."""
     return f"past run, read only: {run_line(run)}" if viewing is not None else run_line(run)
+
+
+class ProblemSource(Enum):
+    """Where a problem is seen."""
+
+    PLAN = "plan"
+    NEXT_RUN = "next run"
+    RUN = "run"
+    DISK = "on disk"
+
+
+@dataclass(frozen=True)
+class Problem:
+    level: Level
+    source: ProblemSource
+    message: str
+    key: StepKey | None = None
+    """Its step; ``None``: the run's or the plan's."""
+    code: str = ""
+    hint: str | None = None
+
+    def line(self) -> str:
+        return f"{self.level.value}: {self.message}" + (f" [{self.code}]" if self.code else "")
+
+
+@dataclass(frozen=True)
+class ProblemStep:
+    key: StepKey | None
+    label: str
+    problems: tuple[Problem, ...]
+
+
+@dataclass(frozen=True)
+class ProblemGroup:
+    title: str | None
+    """A group of steps; ``None``: steps of no group (and the run's own problems), drawn at the top level."""
+    steps: tuple[ProblemStep, ...]
+
+
+LEVEL_RANK = {Level.INFO: 0, Level.WARNING: 1, Level.ERROR: 2}
+LEVEL_FILTERS: tuple[tuple[str, Level], ...] = (
+    ("all problems", Level.INFO),
+    ("errors and warnings", Level.WARNING),
+    ("errors only", Level.ERROR),
+)
+"""The problems panel's filter: a label, the lowest level shown."""
+
+PROBLEM_MARKS = {Level.ERROR: "✘", Level.WARNING: "⚠", Level.INFO: "ℹ"}
+
+
+def problems(state: ViewState) -> list[Problem]:
+    """Every problem in view: the plan's, the run's, each step's (its diagnostics, a failure, what the next run of
+    a checkout will do by the state on disk); each once, the most severe first within a step."""
+    found: list[Problem] = []
+    seen: set[tuple[object, ...]] = set()
+
+    def add(problem: Problem) -> None:
+        identity = (problem.level, problem.code, problem.message, problem.key)
+        if identity not in seen:
+            seen.add(identity)
+            found.append(problem)
+
+    def diagnostic(d: Shown, source: ProblemSource, key: StepKey | None) -> Problem:
+        step = getattr(d, "step", None)
+        return Problem(d.level, source, d.message, step if step is not None else key, str(d.code), d.hint)
+
+    for planned in state.planned:
+        add(diagnostic(planned, ProblemSource.PLAN, None))
+    for ran in (*state.run.diagnostics, *state.run.notices):
+        add(diagnostic(ran, ProblemSource.RUN, None))
+    for row in state.rows.values():
+        for own in row.diagnostics:
+            add(diagnostic(own, ProblemSource.RUN, row.key))
+        if row.status in (StepStatus.FAILED, StepStatus.INTERRUPTED) and not row.diagnostics:
+            level = Level.ERROR if row.status is StepStatus.FAILED else Level.WARNING
+            add(
+                Problem(
+                    level, ProblemSource.RUN, row.status.value + (f" ({row.action})" if row.action else ""), row.key
+                )
+            )
+        if row.checkout is not None and row.checkout.changed_on_disk is not None:
+            add(Problem(Level.INFO, ProblemSource.DISK, f"changed {row.checkout.changed_on_disk}", row.key))
+        view = row.checkout.view if row.checkout is not None else None
+        runs = row.decision is None or isinstance(row.decision, Selected)
+        if view is not None and runs and view.next_run.verdict is not Verdict.OK:
+            level = Level.ERROR if view.next_run.verdict is Verdict.FAILS else Level.WARNING
+            add(Problem(level, ProblemSource.NEXT_RUN, f"next run: {view.next_run.text}", row.key))
+    return found
+
+
+def at_least(found: Iterable[Problem], level: Level) -> list[Problem]:
+    return [p for p in found if LEVEL_RANK[p.level] >= LEVEL_RANK[level]]
+
+
+def problem_counts(found: Sequence[Problem]) -> str:
+    """``2 errors, 1 warning``; ``no problems``."""
+    parts = []
+    for level, name in ((Level.ERROR, "error"), (Level.WARNING, "warning"), (Level.INFO, "notice")):
+        n = sum(1 for p in found if p.level is level)
+        if n:
+            parts.append(f"{n} {name}{'s' if n > 1 else ''}")
+    return ", ".join(parts) or "no problems"
+
+
+def problem_groups(state: ViewState, found: Sequence[Problem]) -> list[ProblemGroup]:
+    """The problems by group and step in the recipe's order; the run's own first. A step with none is left out."""
+    by_key: dict[StepKey | None, list[Problem]] = {}
+    for problem in found:
+        by_key.setdefault(problem.key, []).append(problem)
+
+    def ordered(problems: list[Problem]) -> tuple[Problem, ...]:
+        return tuple(sorted(problems, key=lambda p: -LEVEL_RANK[p.level]))
+
+    def steps(node: TreeNode) -> list[ProblemStep]:
+        return [ProblemStep(k, k.describe(), ordered(by_key[k])) for k in node.keys if k in by_key]
+
+    groups: list[ProblemGroup] = []
+    if None in by_key:
+        groups.append(ProblemGroup(None, (ProblemStep(None, "the run", ordered(by_key[None])),)))
+    for item in state.tree:
+        match item:
+            case GroupNode():
+                inside = [s for node in item.nodes for s in steps(node)]
+                if inside:
+                    groups.append(ProblemGroup(item.group, tuple(inside)))
+            case TreeNode():
+                alone = steps(item)
+                if alone:
+                    groups.append(ProblemGroup(None, tuple(alone)))
+            case _:  # pragma: no cover - mypy proves every item is matched
+                assert_never(item)
+    return groups
+
+
+SHOWN_PATHS = 200
+"""The most paths or commits of one list in the details of a kept checkout; the rest counted."""
+
+DISCARD_WARNING = (
+    "These checkouts hold work found nowhere else: changed files, new files, commits on no branch or tag of their "
+    "remote. Tick one to delete it too: its work is lost, and that cannot be undone."
+)
+
+
+def _counted(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def kept_counts(kept: Kept) -> str:
+    """``2 modified, 1 untracked, 3 commits only here``; else why it is kept."""
+    parts = []
+    if kept.modified:
+        parts.append(_counted(len(kept.modified), "modified file"))
+    if kept.untracked:
+        parts.append(_counted(len(kept.untracked), "untracked file"))
+    if kept.commits:
+        parts.append(_counted(len(kept.commits), "commit") + " only here")
+    return ", ".join(parts) or kept.why
+
+
+def kept_details(kept: Kept, workspace: Path) -> list[str]:
+    """The lists of a kept checkout, each capped (``… and 1234 more``): for a window of its own, never inline."""
+    lines = [f"{(workspace / kept.path).as_posix()}: {kept_counts(kept)}"]
+    for title, items in (
+        ("modified", kept.modified),
+        ("untracked (a new folder: the folder)", kept.untracked),
+        ("commits on no branch or tag of its remote, the newest first", kept.commits),
+    ):
+        if not items:
+            continue
+        lines += ["", f"{title}:"]
+        lines += [f"  {item}" for item in items[:SHOWN_PATHS]]
+        if len(items) > SHOWN_PATHS:
+            lines.append(f"  … and {len(items) - SHOWN_PATHS} more")
+    return lines
