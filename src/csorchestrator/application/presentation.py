@@ -59,6 +59,13 @@ STEP_MODES: tuple[tuple[str, CheckoutMode | None], ...] = (
 )
 """The mode of the selected checkouts, over every other choice; none: no choice made here."""
 
+STEP_DEPTHS: tuple[tuple[str, int | None], ...] = (
+    ("depth: no choice here", None),
+    ("depth: the full history", 0),
+    ("depth: the last commit", 1),
+)
+"""The depth of the selected checkouts, over every other choice; none: no choice made here."""
+
 
 CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
     ("history", "the run history", None),
@@ -199,6 +206,30 @@ def chosen_mode(rows: Sequence[StepRow]) -> CheckoutMode | None:
     """The mode chosen here for every selected checkout, when it is the same for all."""
     chosen = {r.checkout.chosen for r in rows if r.checkout is not None}
     return chosen.pop() if len(chosen) == 1 else None
+
+
+def chosen_depth(rows: Sequence[StepRow]) -> int | None:
+    """The depth chosen here for every selected checkout, when it is the same for all."""
+    chosen = {r.checkout.chosen_depth for r in rows if r.checkout is not None}
+    return chosen.pop() if len(chosen) == 1 else None
+
+
+def chosen_ref(rows: Sequence[StepRow]) -> str:
+    """The ref chosen here for every selected checkout, when it is the same for all; else empty."""
+    chosen = {r.checkout.chosen_ref for r in rows if r.checkout is not None}
+    return (chosen.pop() or "") if len(chosen) == 1 else ""
+
+
+def chosen_path(rows: Sequence[StepRow]) -> str:
+    """One's own checkout chosen here, for the one selected checkout; else empty (one folder is one checkout)."""
+    if len(rows) != 1 or rows[0].checkout is None or rows[0].checkout.chosen_path is None:
+        return ""
+    return str(rows[0].checkout.chosen_path)
+
+
+def known_refs(rows: Sequence[StepRow]) -> tuple[str, ...]:
+    """The branches and tags the selected checkouts know: what the ref field suggests."""
+    return tuple(sorted({ref for r in rows if r.checkout is not None for ref in r.checkout.known_refs}))
 
 
 def all_checkouts(rows: Sequence[StepRow]) -> bool:

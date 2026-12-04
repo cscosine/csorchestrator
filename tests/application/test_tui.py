@@ -6,17 +6,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 from textual.pilot import Pilot
-from textual.widgets import Button, RichLog, Select, Static, Tree
+from textual.widgets import Button, Input, RichLog, Select, Static, Tree
 
 from csorchestrator.application.tui import CsorchestratorTui
-from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, NameScreen, QuitScreen
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
+from csorchestrator.engine.profiles import LOCAL_FILE
 from tests.application.shells import (
     ALPHA,
     CHECKOUTS,
     DEBUG,
+    GAMMA,
     LONG,
     RELEASE,
     SHELL,
@@ -207,7 +209,7 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             assert "3 ✔" in str(node.label)
             tree.move_cursor(app._step_nodes[StepKey("sleep")])
             await pilot.pause()
-            assert not app.query_one("#step-mode", Select).display  # not a checkout
+            assert not app.query_one("#choices").display  # not a checkout
 
             tree.move_cursor(node)
             await pilot.pause()
@@ -221,6 +223,31 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             _button(app, "status").press()
             await _until(pilot, lambda: app.vm.state().run.profile == "extra" and not app.vm.running)
             assert any(line.startswith("[beta] ") for line in _log(app))  # each line names its step
-            await pilot.press("q")
+
+            app.query_one("#step-depth", Select).value = "1"  # the group: all three
+            await _until(pilot, lambda: "depth: the last commit (chosen here)" in _details(app))
+            assert not app.query_one("#step-path", Input).display  # one folder, one checkout: not a group
+            tree.move_cursor(app._step_nodes[GAMMA])
+            await pilot.pause()
+            ref = app.query_one("#step-ref", Input)
+            assert app.query_one("#step-path", Input).display and ref.value == ""
+            ref.value = "main"
+            await ref.action_submit()
+            await _until(pilot, lambda: "ref: main (recipe: v0.0.1)" in _details(app))
+
+            await pilot.press("q")  # choices in no profile: asked first
+            await pilot.pause()
+            assert isinstance(app.screen, QuitScreen)
+            await pilot.click("#stay")
+            await pilot.pause()
+            await pilot.click("#save")
+            await pilot.pause()
+            assert isinstance(app.screen, NameScreen)
+            name = app.screen.query_one("#name", Input)
+            name.value = "mine"
+            await name.action_submit()
+            await _until(pilot, lambda: app.query_one("#profile", Select).value == "mine")
+            assert not app.vm.state().unsaved and "[profiles.mine]" in (app.session.project / LOCAL_FILE).read_text()
+            await pilot.press("q")  # nothing unsaved: quits
 
     asyncio.run(scenario())

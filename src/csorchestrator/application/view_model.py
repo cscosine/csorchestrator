@@ -26,11 +26,18 @@ import traceback
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, assert_never
 
-from csorchestrator.application.checkouts import CheckoutState, checkout_states, describe_state, preview_lines
+from csorchestrator.application.checkouts import (
+    CheckoutState,
+    checkout_states,
+    depth_text,
+    describe_state,
+    preview_lines,
+)
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -49,7 +56,7 @@ from csorchestrator.domain.events import (
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason
-from csorchestrator.domain.profile import KeyTarget, NamedActions, Profile, Selection
+from csorchestrator.domain.profile import ALL, KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, CleanPlan, apply_clean, plan_clean
@@ -71,6 +78,8 @@ class ViewCode(StrEnum):
     RUN_UNKNOWN = "view.run.unknown"
     STEP_NOT_IN_RECIPE = "view.step.not-in-recipe"
     NOT_A_CHECKOUT = "view.not-a-checkout"
+    PATH_RELATIVE = "view.path.relative"
+    PATH_SHARED = "view.path.shared"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -131,6 +140,11 @@ class CheckoutRow:
     ref: str
     mode: CheckoutMode
     chosen: CheckoutMode | None  # the mode chosen for it here, over every other
+    depth: int | None = None
+    chosen_depth: int | None = None  # the depth chosen for it here (0: the full history)
+    chosen_ref: str | None = None  # the ref chosen for it here
+    chosen_path: Path | None = None  # one's own checkout chosen for it here
+    known_refs: tuple[str, ...] = ()  # the branches and tags its clone knows: what a ref field suggests
     local_path: Path | None
     on_disk: str
     preview: tuple[str, ...] = ()  # each value, the state on disk, what the next run does (application.checkouts)
@@ -224,6 +238,8 @@ class ViewState:
     history: tuple[Diagnostic, ...]  # runs whose record cannot be read
     runs: tuple[RecordedRun, ...]  # the past runs, newest first
     viewing: str | None = None  # the past run shown instead of the live one: read only
+    profile: str | None = None  # the profile previewed or run last
+    unsaved: bool = False  # choices made here, in no profile yet (save_profile)
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
@@ -327,7 +343,7 @@ class RunViewModel:
         self._stop_asked = False
         self._runs: tuple[RecordedRun, ...] = ()
         self._viewed: _Viewed | None = None
-        self._chosen: dict[str, CheckoutMode] = {}
+        self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._load_last()
@@ -347,6 +363,8 @@ class RunViewModel:
                 history=self._history,
                 runs=self._runs,
                 viewing=viewed.record.run_id if viewed is not None else None,
+                profile=self._profile.name if self._profile is not None else None,
+                unsaved=bool(self._chosen),
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -407,6 +425,59 @@ class RunViewModel:
 
     def set_checkout_mode(self, mode: CheckoutMode | None, *keys: StepKey) -> Request:
         """The mode of these checkouts in the next runs, over every other choice (``None``: no choice here)."""
+        said = mode.value if mode is not None else "no mode chosen here"
+        return self._choose(keys, lambda c: dataclasses.replace(c, mode=mode), said)
+
+    def set_checkout_depth(self, depth: int | None, *keys: StepKey) -> Request:
+        """The depth of these checkouts in the next runs, over every other choice (``0``: the full history; ``None``:
+        no choice here)."""
+        said = depth_text(depth) if depth is not None else "no depth chosen here"
+        return self._choose(keys, lambda c: dataclasses.replace(c, depth=depth), said)
+
+    def set_checkout_ref(self, ref: str | None, *keys: StepKey) -> Request:
+        """Another branch, tag or commit for these checkouts (``None`` or empty: the recipe's)."""
+        ref = ref.strip() if ref is not None and ref.strip() else None
+        return self._choose(keys, lambda c: dataclasses.replace(c, ref=ref), f"ref {ref or 'as set'}")
+
+    def set_checkout_path(self, path: Path | None, *keys: StepKey) -> Request:
+        """One's own checkout for these checkouts, used as it is (mode keep); ``None``: the workspace's."""
+        if path is not None and not path.is_absolute():
+            return Refused((Diagnostic.error(ViewCode.PATH_RELATIVE, f"{path}: give the absolute path of a folder"),))
+        if path is not None and len({k.id for k in keys}) > 1:
+            return Refused((Diagnostic.error(ViewCode.PATH_SHARED, "one folder is one checkout: select one"),))
+        said = f"your own checkout {path}" if path is not None else "the workspace's checkout"
+        return self._choose(keys, lambda c: dataclasses.replace(c, local_path=path), said)
+
+    def save_profile(self, name: str) -> Request:
+        """The profile previewed or run (``all`` before any), with the choices made here, saved as ``name`` in the
+        developer's file; it is the current profile then, and the choices are its own."""
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        with self._lock:
+            base = self._profile or ALL
+            chosen = dict(self._chosen)
+        own = dict(base.checkouts)
+        checkouts = tuple(
+            (step_id, chosen.get(step_id, CheckoutChoice()).over(own.get(step_id, CheckoutChoice())))
+            for step_id in sorted(own.keys() | chosen.keys())
+        )
+        profile = dataclasses.replace(
+            base, name=name, description=f"{base.name}, with the checkout choices of a session", checkouts=checkouts
+        )
+        when = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+        saved = self._session.save_profile(profile, f"saved by csorchestrator on {when}, from profile {base.name!r}")
+        if saved.value is None:
+            return Refused(saved.diagnostics)
+        with self._lock:
+            self._session = saved.value
+            self._chosen.clear()
+            self._pending.everything = True
+        return self.preview(name)
+
+    def _choose(
+        self, keys: tuple[StepKey, ...], change: Callable[[CheckoutChoice], CheckoutChoice], said: str
+    ) -> Request:
         with self._lock:
             if self._viewed is not None:
                 return self._read_only()
@@ -417,14 +488,15 @@ class RunViewModel:
                 )
                 return Refused((Diagnostic.error(ViewCode.NOT_A_CHECKOUT, f"not a checkout: {what or 'nothing'}"),))
             for key in keys:
-                if mode is None:
+                choice = change(self._chosen.get(key.id, CheckoutChoice()))
+                if choice == CheckoutChoice():
                     self._chosen.pop(key.id, None)
                 else:
-                    self._chosen[key.id] = mode
+                    self._chosen[key.id] = choice
         self._refresh_checkouts(disk=False)
         self._notify()
         names = ", ".join(sorted({k.id for k in keys}))
-        return Done(f"{names}: {mode.value if mode is not None else 'no choice here'}")
+        return Done(f"{names}: {said}")
 
     def view(self, run_id: str | None) -> Request:
         """Show a past run (read only), or the live one again (``None``)."""
@@ -531,13 +603,13 @@ class RunViewModel:
 
     def _choices(self) -> dict[str, CheckoutChoice]:
         with self._lock:
-            return {step_id: CheckoutChoice(mode=mode) for step_id, mode in self._chosen.items()}
+            return dict(self._chosen)
 
     def _with_modes(self, profile: Profile) -> Profile:
         """A retry or an extra keeps the checkout modes of the profile previewed or run."""
         with self._lock:
-            modes = self._profile.checkout_modes if self._profile is not None else ()
-        return dataclasses.replace(profile, checkout_modes=modes)
+            checkouts = self._profile.checkouts if self._profile is not None else ()
+        return dataclasses.replace(profile, checkouts=checkouts)
 
     def _refresh_checkouts(self, *, disk: bool) -> None:
         """Each checkout's row: how the next run does it; ``disk``: also its state on disk read again (git, outside
@@ -557,14 +629,19 @@ class RunViewModel:
             for step in checkouts:
                 row = self._rows[step.key]
                 state = dataclasses.replace(self._on_disk[step.key], step=step)
-                chosen = self._chosen.get(step.id)
+                chosen = self._chosen.get(step.id, CheckoutChoice())
                 checkout = CheckoutRow(
                     ref=step.ref,
                     mode=step.mode,
-                    chosen=chosen,
+                    chosen=chosen.mode,
+                    depth=step.depth,
+                    chosen_depth=chosen.depth,
+                    chosen_ref=chosen.ref,
+                    chosen_path=chosen.local_path,
+                    known_refs=state.known_refs,
                     local_path=step.local_path,
                     on_disk=describe_state(state),
-                    preview=tuple(preview_lines(state, recipe[step.key], chosen_here=chosen is not None)),
+                    preview=tuple(preview_lines(state, recipe[step.key], chosen=chosen)),
                 )
                 if checkout != row.checkout:
                     self._update(dataclasses.replace(row, checkout=checkout))

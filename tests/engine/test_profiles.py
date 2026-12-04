@@ -79,7 +79,7 @@ def test_the_long_form_is_the_same(tmp_path: Path) -> None:
         ("profiles = 1\n", [ProfilesCode.VALUE_INVALID]),
         ("[profiles]\ndev = 1\n", [ProfilesCode.VALUE_INVALID]),
         ('[profiles.dev]\nrepos = "keep"\n', [ProfilesCode.VALUE_INVALID]),
-        ('[profiles.dev.repos.core]\nref = "dev"\n', [ProfilesCode.KEY_UNKNOWN]),
+        ('[profiles.dev.repos.core]\nwhat = "dev"\n', [ProfilesCode.KEY_UNKNOWN]),
         ('[profiles.dev.repos.core]\nmode = "fast"\n', [ProfilesCode.VALUE_INVALID]),
         ("repos = 1\n", [ProfilesCode.VALUE_INVALID]),
         ("[repos]\ncore = 1\n", [ProfilesCode.VALUE_INVALID]),
@@ -151,7 +151,7 @@ def test_the_choices_per_checkout(tmp_path: Path) -> None:
     )
     local = load_local(tmp_path).value
     assert local is not None
-    assert local.profiles[0].checkout_modes == (("core", CheckoutMode.KEEP),)
+    assert local.profiles[0].checkouts == (("core", CheckoutChoice(mode=CheckoutMode.KEEP)),)
     assert local.repos == {
         "core": CheckoutChoice(local_path=(tmp_path / ".." / "csCore").resolve()),
         "lie": CheckoutChoice(ref="feature/x", mode=CheckoutMode.RESET, depth=0),

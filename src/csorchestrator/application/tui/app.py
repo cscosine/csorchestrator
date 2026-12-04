@@ -9,6 +9,7 @@ The view-model wakes the app from the run's worker by posting a message (thread-
 its own thread and redraws what changed.
 """
 
+from pathlib import Path
 from typing import ClassVar, assert_never
 
 from rich.text import Text
@@ -18,7 +19,8 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Footer, Header, RichLog, Select, Static, Tree
+from textual.suggester import SuggestFromList
+from textual.widgets import Button, Footer, Header, Input, RichLog, Select, Static, Tree
 from textual.widgets.tree import TreeNode as UiNode
 
 from csorchestrator.application import presentation
@@ -51,6 +53,10 @@ AS_SET = "-"  # a mode picker's value for no mode (Textual's Select has no None 
 
 def _mode_options(choices: tuple[tuple[str, CheckoutMode | None], ...]) -> list[tuple[str, str]]:
     return [(label, mode.value if mode is not None else AS_SET) for label, mode in choices]
+
+
+def _depth_options() -> list[tuple[str, str]]:
+    return [(label, str(depth) if depth is not None else AS_SET) for label, depth in presentation.STEP_DEPTHS]
 
 
 def _mode_of(value: object) -> CheckoutMode | None:
@@ -90,6 +96,57 @@ class ConfirmScreen(ModalScreen[bool]):
         self.dismiss(yes)
 
 
+class NameScreen(ModalScreen[str | None]):
+    """A name for the profile to save; ``None``: cancelled (Escape)."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "cancel")]
+    DEFAULT_CSS = """
+    NameScreen { align: center middle; }
+    #dialog { width: 70; height: auto; border: thick $primary; padding: 1 2; background: $surface; }
+    #answers { height: auto; margin-top: 1; }
+    #answers Button { margin-right: 2; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static("Save the profile and the choices made here, as a new profile (cs-workspace.local.toml):")
+            yield Input(placeholder="its name: letters, digits, - and _", id="name")
+            with Horizontal(id="answers"):
+                yield Button("Save", variant="primary", id="save")
+                yield Button("Cancel", id="cancel")
+
+    @on(Input.Submitted, "#name")
+    @on(Button.Pressed, "#save")
+    def _save(self) -> None:
+        self.dismiss(self.query_one("#name", Input).value.strip() or None)
+
+    @on(Button.Pressed, "#cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class QuitScreen(ModalScreen[str]):
+    """Choices made here and in no profile: ``save``, ``quit`` or ``stay`` (Escape)."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "answer('stay')", "stay")]
+    DEFAULT_CSS = ConfirmScreen.DEFAULT_CSS.replace("ConfirmScreen", "QuitScreen")
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static("The checkout choices made here are in no profile yet: save them before quitting?")
+            with Horizontal(id="answers"):
+                yield Button("Save as profile…", variant="primary", id="save")
+                yield Button("Quit without saving", variant="error", id="quit")
+                yield Button("Stay", id="stay")
+
+    @on(Button.Pressed)
+    def _pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id or "stay")
+
+    def action_answer(self, answer: str) -> None:
+        self.dismiss(answer)
+
+
 class ActionButton(Button):
     """Retry (``step_action`` none) or an action of the selected steps."""
 
@@ -111,7 +168,9 @@ class CsorchestratorTui(App[None]):
     DEFAULT_CSS = """
     #bar { height: auto; padding: 0 1; }
     #bar Select { width: 28; }
-    #step-mode { width: 26; }
+    #choices { height: auto; }
+    #choices Select { width: 30; }
+    #choices Input { width: 1fr; }
     #bar #shown { width: 52; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
@@ -136,6 +195,8 @@ class CsorchestratorTui(App[None]):
         self._variants: set[StepKey] = set()  # drawn under their step id
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
         self._runs_shown: tuple[str, ...] = ()
+        self._profiles_shown: tuple[str, ...] = ()
+        self._choices_for: Keys | None = None  # the selection the text fields were filled for
 
     # --- layout ---
 
@@ -146,6 +207,7 @@ class CsorchestratorTui(App[None]):
             yield Select(profiles, value=ALL.name, allow_blank=False, id="profile")
             yield Button("Run", variant="success", id="run")
             yield Button("Stop", variant="error", id="stop", disabled=True)
+            yield Button("Save…", id="save", tooltip="save the profile with the choices made here, as a new profile")
             yield Select(
                 [(label, value) for value, label, _ in presentation.CLEAN_CHOICES], prompt="Clean…", id="clean"
             )
@@ -156,7 +218,14 @@ class CsorchestratorTui(App[None]):
             with Vertical(id="side"):
                 yield Static("select a step", id="details")
                 yield Horizontal(id="actions")
-                yield Select(_mode_options(presentation.STEP_MODES), value=AS_SET, allow_blank=False, id="step-mode")
+                with Horizontal(id="choices"):  # the selected checkouts' choices: kept, shown for checkouts only
+                    yield Select(
+                        _mode_options(presentation.STEP_MODES), value=AS_SET, allow_blank=False, id="step-mode"
+                    )
+                    yield Select(_depth_options(), value=AS_SET, allow_blank=False, id="step-depth")
+                with Horizontal(id="choices-text"):
+                    yield Input(placeholder="ref: as set (a branch, tag or commit; Enter)", id="step-ref")
+                    yield Input(placeholder="your own checkout: its absolute path (Enter)", id="step-path")
                 yield RichLog(id="log", max_lines=LOG_LINES, wrap=False, markup=False, highlight=False)
         yield Footer()
 
@@ -265,7 +334,24 @@ class CsorchestratorTui(App[None]):
         self.query_one("#run", Button).disabled = not idle
         self.query_one("#clean", Select).disabled = not idle
         self.query_one("#profile", Select).disabled = not idle
+        self.query_one("#save", Button).disabled = not idle
+        self._draw_profiles()
         self.query_one("#stop", Button).disabled = not self.vm.running
+
+    def _draw_profiles(self) -> None:
+        """The profile picker: refreshed when a profile was saved, on the current one."""
+        state = self.vm.state()
+        names = tuple(a.profile.name for a in state.profiles)
+        if names == self._profiles_shown:
+            return
+        first = not self._profiles_shown
+        self._profiles_shown = names
+        if first:
+            return
+        picker = self.query_one("#profile", Select)
+        with picker.prevent(Select.Changed):
+            picker.set_options([(n, n) for n in names])
+            picker.value = state.profile if state.profile in names else ALL.name
 
     def _draw_runs(self) -> None:
         """The run picker: the live run, then the past ones; refreshed only when they change."""
@@ -307,14 +393,28 @@ class CsorchestratorTui(App[None]):
         self._draw_step_mode(rows, locked)
 
     def _draw_step_mode(self, rows: tuple[StepRow, ...], locked: bool) -> None:
-        """The mode of the selected checkouts: one picker, there for checkouts only (kept, not drawn anew: a picker
-        removed while it changes breaks)."""
-        picker = self.query_one("#step-mode", Select)
-        picker.display = presentation.all_checkouts(rows)
-        picker.disabled = locked
+        """The choices of the selected checkouts (mode, depth, ref; one's own path for a single one): there for
+        checkouts only (kept, not drawn anew: a widget removed while it changes breaks). The text fields are filled
+        when the selection changes, never while the user types."""
+        shown = presentation.all_checkouts(rows)
+        self.query_one("#choices", Horizontal).display = shown
+        self.query_one("#choices-text", Horizontal).display = shown
+        mode, depth = self.query_one("#step-mode", Select), self.query_one("#step-depth", Select)
+        ref, path = self.query_one("#step-ref", Input), self.query_one("#step-path", Input)
+        for widget in (mode, depth, ref, path):
+            widget.disabled = locked
+        path.display = len({r.key.id for r in rows}) == 1
+        chosen_depth = presentation.chosen_depth(rows)
+        with depth.prevent(Select.Changed):
+            depth.value = str(chosen_depth) if chosen_depth is not None else AS_SET
+        if self._choices_for != self.selected:
+            self._choices_for = self.selected
+            ref.value = presentation.chosen_ref(rows)
+            ref.suggester = SuggestFromList(presentation.known_refs(rows), case_sensitive=True)
+            path.value = presentation.chosen_path(rows)
         chosen = presentation.chosen_mode(rows)
-        with picker.prevent(Select.Changed):
-            picker.value = chosen.value if chosen is not None else AS_SET
+        with mode.prevent(Select.Changed):
+            mode.value = chosen.value if chosen is not None else AS_SET
 
     def _draw_log(self) -> None:
         self.query_one("#log", RichLog).clear()
@@ -354,6 +454,36 @@ class CsorchestratorTui(App[None]):
         rows = self._rows()
         if presentation.all_checkouts(rows) and _mode_of(event.value) != presentation.chosen_mode(rows):
             self._handle(self.vm.set_checkout_mode(_mode_of(event.value), *self.selected))
+
+    @on(Select.Changed, "#step-depth")
+    def _step_depth(self, event: Select.Changed) -> None:
+        rows = self._rows()
+        depth = int(event.value) if isinstance(event.value, str) and event.value != AS_SET else None
+        if presentation.all_checkouts(rows) and depth != presentation.chosen_depth(rows):
+            self._handle(self.vm.set_checkout_depth(depth, *self.selected))
+
+    @on(Input.Submitted, "#step-ref")
+    def _step_ref(self, event: Input.Submitted) -> None:
+        if presentation.all_checkouts(self._rows()):
+            self._handle(self.vm.set_checkout_ref(event.value, *self.selected))
+
+    @on(Input.Submitted, "#step-path")
+    def _step_path(self, event: Input.Submitted) -> None:
+        if presentation.all_checkouts(self._rows()):
+            path = Path(event.value.strip()).expanduser() if event.value.strip() else None
+            self._handle(self.vm.set_checkout_path(path, *self.selected))
+
+    @on(Button.Pressed, "#save")
+    def _save(self) -> None:
+        self.push_screen(NameScreen(), self._saved)
+
+    def _saved(self, name: str | None, *, then_quit: bool = False) -> None:
+        if name is None:
+            return
+        request = self.vm.save_profile(name)
+        self._handle(request)
+        if then_quit and isinstance(request, Done):
+            self._quit()
 
     @on(Select.Changed, "#shown")
     def _shown(self, event: Select.Changed) -> None:
@@ -408,7 +538,20 @@ class CsorchestratorTui(App[None]):
             self._handle(self.vm.extra(event.button.step_action, *self.selected))
 
     async def action_quit(self) -> None:
-        """A run going on is stopped first: no process is left behind."""
+        """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left
+        behind."""
+        if self.vm.state().unsaved:
+            self.push_screen(QuitScreen(), self._quit_answer)
+            return
+        self._quit()
+
+    def _quit_answer(self, answer: str | None) -> None:
+        if answer == "quit":
+            self._quit()
+        elif answer == "save":
+            self.push_screen(NameScreen(), lambda name: self._saved(name, then_quit=True))
+
+    def _quit(self) -> None:
         self.vm.stop()
         self.vm.wait(10)
         self.exit()

@@ -17,6 +17,7 @@ from csorchestrator.application.view_model import (
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.engine.clean import Area
+from csorchestrator.engine.profiles import LOCAL_FILE
 from tests.application.shells import ALPHA, BETA, CHECKOUTS, GAMMA, checkout_session
 from tests.smoke.remotes import git
 
@@ -132,3 +133,53 @@ def test_clean_the_checkouts(tmp_path: Path) -> None:
     assert vm.state().row(BETA).checkout.on_disk.startswith("branch dev @ ")  # type: ignore[union-attr]
     vm.view(vm.state().runs[0].run_id)
     assert isinstance(vm.clean_workspace(Area.ALL), Refused)
+
+
+def test_depth_ref_and_path_chosen_here(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert isinstance(vm.set_checkout_depth(1, *CHECKOUTS), Done)
+    assert {vm.state().row(k).checkout.depth for k in CHECKOUTS} == {1}  # type: ignore[union-attr]
+    assert vm.state().unsaved
+    vm.set_checkout_ref(" dev ", ALPHA)
+    alpha = vm.state().row(ALPHA).checkout
+    assert alpha is not None and (alpha.ref, alpha.chosen_ref) == ("dev", "dev")
+    assert "ref: dev (recipe: main)" in alpha.preview and "depth: the last commit (chosen here)" in alpha.preview
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    assert git(vm._session.workspace / "src" / "alpha", "rev-parse", "--abbrev-ref", "HEAD") == "dev"
+    assert "v0.0.1" in vm.state().row(GAMMA).checkout.known_refs  # type: ignore[union-attr]
+
+    refused = vm.set_checkout_path(Path("relative"), BETA)
+    assert isinstance(refused, Refused) and [d.code for d in refused.diagnostics] == [ViewCode.PATH_RELATIVE]
+    shared = vm.set_checkout_path(tmp_path, ALPHA, BETA)
+    assert isinstance(shared, Refused) and [d.code for d in shared.diagnostics] == [ViewCode.PATH_SHARED]
+    mine = tmp_path / "mine"
+    git(tmp_path, "clone", "--quiet", str(vm._session.workspace / "src" / "beta"), str(mine))
+    vm.set_checkout_path(mine, BETA)
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and beta.local_path == mine and f"your own checkout: {mine}" in beta.preview
+
+    for command in (
+        vm.set_checkout_ref(None, ALPHA),
+        vm.set_checkout_path(None, BETA),
+        vm.set_checkout_depth(None, *CHECKOUTS),
+    ):
+        assert isinstance(command, Done)
+    assert not vm.state().unsaved  # every choice taken back
+
+
+def test_save_the_choices_as_a_profile(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    vm.preview("all")
+    vm.set_checkout_mode(CheckoutMode.KEEP, BETA)
+    vm.set_checkout_depth(0, GAMMA)
+    done = vm.save_profile("mine")
+    assert isinstance(done, Done) and done.message.startswith("profile mine: ")
+    state = vm.state()
+    assert state.profile == "mine" and not state.unsaved and "mine" in {a.profile.name for a in state.profiles}
+    beta = state.row(BETA).checkout
+    assert beta is not None and (beta.mode, beta.chosen) == (CheckoutMode.KEEP, None)  # the profile's now
+    text = (vm._session.project / LOCAL_FILE).read_text(encoding="utf-8")
+    assert "from profile 'all'" in text and '[profiles.mine.repos.beta]\nmode = "keep"' in text
+    assert "[profiles.mine.repos.gamma]\ndepth = 0" in text
+    again = vm.save_profile("mine")
+    assert isinstance(again, Refused) and "already a profile 'mine'" in again.diagnostics[0].message

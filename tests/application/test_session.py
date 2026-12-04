@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.session import Session
-from csorchestrator.domain.checkout import Checkout, CheckoutCode, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutCode, CheckoutMode
 from csorchestrator.domain.profile import AllSteps, Profile, Selection
 from csorchestrator.engine.profiles import LOCAL_FILE, ProfilesCode
 
@@ -30,7 +30,9 @@ def _modes(session: Session, profile: str = "all", mode: CheckoutMode | None = N
 
 def test_the_run_mode_the_profile_then_the_developers_file(tmp_path: Path) -> None:
     profile = Profile(
-        name="dev", selections=EVERYTHING, checkout_modes=(("b", CheckoutMode.KEEP), ("c", CheckoutMode.KEEP))
+        name="dev",
+        selections=EVERYTHING,
+        checkouts=(("b", CheckoutChoice(mode=CheckoutMode.KEEP)), ("c", CheckoutChoice(mode=CheckoutMode.KEEP))),
     )
     session = _session(tmp_path, '[repos.c]\nmode = "reset"\n[repos.d]\nref = "dev"\n', (profile,))
     assert _modes(session) == {"a": "update", "b": "update", "c": "reset", "d": "update"}

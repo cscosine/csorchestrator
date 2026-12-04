@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from csorchestrator.domain.checkout import Checkout, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from csorchestrator.domain.step import Step
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.git import Git, GitFailed, RepoState, is_shallow
@@ -26,6 +26,8 @@ class CheckoutState:
     """On the step's ref as this clone knows it (its branch, or the commit its tag or commit id names)."""
     ref_is_branch: bool = False
     """The step's ref is a branch of the remote, as this clone last fetched it."""
+    known_refs: tuple[str, ...] = ()
+    """The remote's branches and the tags this clone knows (no network): what a ref field suggests."""
 
 
 def checkout_states(steps: Sequence[Step], workspace: Path) -> list[CheckoutState]:
@@ -48,6 +50,7 @@ def checkout_states(steps: Sequence[Step], workspace: Path) -> list[CheckoutStat
         requested = git.rev_parse(path, short)
         detached_at_ref = state.branch is None and state.commit is not None and requested == state.commit
         remote_branch = git.rev_parse(path, f"refs/remotes/origin/{short}")
+        known = git.known_refs(path)
         states.append(
             CheckoutState(
                 step=step,
@@ -57,6 +60,7 @@ def checkout_states(steps: Sequence[Step], workspace: Path) -> list[CheckoutStat
                 shallow=is_shallow(path),
                 at_ref=state.branch == short or detached_at_ref,
                 ref_is_branch=isinstance(remote_branch, str),
+                known_refs=known if isinstance(known, tuple) else (),
             )
         )
     return states
@@ -103,20 +107,24 @@ def next_run(checkout: CheckoutState) -> str:
             return _update(checkout, state)
 
 
-def preview_lines(checkout: CheckoutState, recipe: Checkout, *, chosen_here: bool = False) -> list[str]:
-    """A checkout as the next run does it: each value (with the recipe's, when a choice changed it), the state on
-    disk, what the next run does."""
+def preview_lines(checkout: CheckoutState, recipe: Checkout, *, chosen: CheckoutChoice | None = None) -> list[str]:
+    """A checkout as the next run does it: each value (with the recipe's, when a choice changed it; ``chosen``: made
+    in the UI), the state on disk, what the next run does."""
     step = checkout.step
+    here = chosen or CheckoutChoice()
 
     def recipe_said(value: object, recipes: object) -> str:
         return f" (recipe: {recipes})" if value != recipes else ""
 
-    mode = " (chosen here)" if chosen_here else recipe_said(step.mode.value, recipe.mode.value)
+    mode = " (chosen here)" if here.mode is not None else recipe_said(step.mode.value, recipe.mode.value)
+    depth = (
+        " (chosen here)" if here.depth is not None else recipe_said(depth_text(step.depth), depth_text(recipe.depth))
+    )
     folder = f"your own checkout: {step.local_path}" if step.local_path is not None else f"folder: {step.folder}"
     return [
         f"repository: {step.url}",
         f"ref: {step.ref}{recipe_said(step.ref, recipe.ref)}",
-        f"depth: {depth_text(step.depth)}{recipe_said(depth_text(step.depth), depth_text(recipe.depth))}",
+        f"depth: {depth_text(step.depth)}{depth}",
         f"mode: {step.mode.value}{mode}",
         folder,
         f"on disk: {describe_state(checkout)}",

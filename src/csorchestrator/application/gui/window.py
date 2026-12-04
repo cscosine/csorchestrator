@@ -12,6 +12,7 @@ GUI thread and redraws what changed.
 
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import assert_never
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -19,8 +20,12 @@ from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QTextChar
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QCompleter,
+    QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -114,6 +119,10 @@ class MainWindow(QMainWindow):
         self.profile.currentTextChanged.connect(self._profile_changed)
         bar.addWidget(QLabel(" profile "))
         bar.addWidget(self.profile)
+        self.save_button = QPushButton("Save…")
+        self.save_button.setToolTip("save the profile with the choices made here, as a new profile")
+        self.save_button.clicked.connect(self._save)
+        bar.addWidget(self.save_button)
         self.run_button = QPushButton("Run")
         self.stop_button = QPushButton("Stop")
         for button, slot in ((self.run_button, self._run), (self.stop_button, self.vm.stop)):
@@ -171,6 +180,7 @@ class MainWindow(QMainWindow):
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.action_row = QHBoxLayout()
+        self._build_choices()
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(LOG_LINES)
@@ -180,6 +190,7 @@ class MainWindow(QMainWindow):
         column = QVBoxLayout(side)
         column.addWidget(self.details)
         column.addLayout(self.action_row)
+        column.addWidget(self.choices)
         column.addWidget(self.log, stretch=1)
 
         splitter = QSplitter()
@@ -201,6 +212,38 @@ class MainWindow(QMainWindow):
         for key in node.keys:
             self._items[key] = self._item(variants, key)
             self._variants.add(key)
+
+    def _build_choices(self) -> None:
+        """The choices of the selected checkouts (mode, depth, ref; one's own checkout for a single one): built once,
+        shown for checkouts only; the text fields are filled when the selection changes, never while typed in."""
+        self.choices = QWidget()
+        row = QHBoxLayout(self.choices)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.step_mode = self._mode_box(presentation.STEP_MODES, None)
+        self.step_mode.setObjectName("step-mode")
+        self.step_mode.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
+        self.step_mode.currentIndexChanged.connect(lambda i: self._step_mode_changed(self.step_mode.itemData(i)))
+        self.step_depth = QComboBox()
+        self.step_depth.setObjectName("step-depth")
+        for label, depth in presentation.STEP_DEPTHS:
+            self.step_depth.addItem(label, depth)
+        self.step_depth.setToolTip("the commits fetched for the selected checkouts, over every other choice")
+        self.step_depth.currentIndexChanged.connect(lambda i: self._step_depth_changed(self.step_depth.itemData(i)))
+        self.step_ref = QLineEdit()
+        self.step_ref.setObjectName("step-ref")
+        self.step_ref.setPlaceholderText("ref: as set (a branch, tag or commit; Enter)")
+        self.step_ref.returnPressed.connect(self._step_ref_entered)
+        self.step_path = QLineEdit()
+        self.step_path.setObjectName("step-path")
+        self.step_path.setPlaceholderText("your own checkout: its folder (Enter)")
+        self.step_path.returnPressed.connect(self._step_path_entered)
+        self.step_path_button = QPushButton("Folder…")
+        self.step_path_button.setToolTip("choose the folder of your own checkout of it, used as it is")
+        self.step_path_button.clicked.connect(self._choose_path)
+        for widget in (self.step_mode, self.step_depth, self.step_ref, self.step_path, self.step_path_button):
+            row.addWidget(widget)
+        self.choices.hide()
+        self._choices_for: tuple[StepKey, ...] | None = None
 
     def _mode_box(
         self, choices: tuple[tuple[str, CheckoutMode | None], ...], current: CheckoutMode | None
@@ -293,7 +336,25 @@ class MainWindow(QMainWindow):
         self.run_button.setEnabled(idle)
         self.clean_button.setEnabled(idle)
         self.profile.setEnabled(idle)
+        self.save_button.setEnabled(idle)
         self.stop_button.setEnabled(self.vm.running)
+        self._draw_profiles()
+
+    def _draw_profiles(self) -> None:
+        """The profile picker: refreshed when a profile was saved, on the current one."""
+        state = self.vm.state()
+        names = [a.profile.name for a in state.profiles]
+        if names == [self.profile.itemText(i) for i in range(self.profile.count())]:
+            return
+        self.profile.blockSignals(True)
+        self.profile.clear()
+        for available in state.profiles:
+            self.profile.addItem(available.profile.name)
+            self.profile.setItemData(
+                self.profile.count() - 1, available.profile.description, Qt.ItemDataRole.ToolTipRole
+            )
+        self.profile.setCurrentText(state.profile or "all")
+        self.profile.blockSignals(False)
 
     def _draw_runs(self) -> None:
         """The run picker: the live run, then the past ones; refreshed only when they change."""
@@ -320,20 +381,37 @@ class MainWindow(QMainWindow):
         rows = self._rows()
         if not rows:
             self.details.setText("select a step")
+            self.choices.hide()
             return
         self.details.setText("\n".join(presentation.selection_details(rows)))
         what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
         self._add_action("Retry", f"run {what} again, the default action", self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
-        if presentation.all_checkouts(rows):
-            box = self._mode_box(presentation.STEP_MODES, presentation.chosen_mode(rows))
-            box.setObjectName("step-mode")
-            box.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
-            box.setEnabled(not self.vm.running and not self.vm.state().read_only)
-            box.currentIndexChanged.connect(lambda index: self._step_mode_changed(box.itemData(index)))
-            self.action_row.addWidget(box)
         self.action_row.addStretch(1)
+        self._draw_choices(rows)
+
+    def _draw_choices(self, rows: tuple[StepRow, ...]) -> None:
+        shown = presentation.all_checkouts(rows)
+        self.choices.setVisible(shown)
+        if not shown:
+            return
+        self.choices.setEnabled(not self.vm.running and not self.vm.state().read_only)
+        one = len({r.key.id for r in rows}) == 1
+        self.step_path.setVisible(one)
+        self.step_path_button.setVisible(one)
+        for box, value in (
+            (self.step_mode, presentation.chosen_mode(rows)),
+            (self.step_depth, presentation.chosen_depth(rows)),
+        ):
+            box.blockSignals(True)
+            box.setCurrentIndex(max(box.findData(value), 0))
+            box.blockSignals(False)
+        if self._choices_for != self.selected:
+            self._choices_for = self.selected
+            self.step_ref.setText(presentation.chosen_ref(rows))
+            self.step_ref.setCompleter(QCompleter(list(presentation.known_refs(rows)), self.step_ref))
+            self.step_path.setText(presentation.chosen_path(rows))
 
     def _rows(self) -> tuple[StepRow, ...]:
         state = self.vm.state()
@@ -391,8 +469,39 @@ class MainWindow(QMainWindow):
             self._show(self.vm.preview(name))
 
     def _step_mode_changed(self, mode: object) -> None:
-        if self.selected:  # redrawn on its change: the box is replaced
+        if self.selected:
             self._show(self.vm.set_checkout_mode(mode if isinstance(mode, CheckoutMode) else None, *self.selected))
+
+    def _step_depth_changed(self, depth: object) -> None:
+        if self.selected:
+            self._show(self.vm.set_checkout_depth(depth if isinstance(depth, int) else None, *self.selected))
+
+    def _step_ref_entered(self) -> None:
+        if self.selected:
+            self._show(self.vm.set_checkout_ref(self.step_ref.text(), *self.selected))
+
+    def _step_path_entered(self) -> None:
+        text = self.step_path.text().strip()
+        if self.selected:
+            self._show(self.vm.set_checkout_path(Path(text).expanduser() if text else None, *self.selected))
+
+    def _choose_path(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Your own checkout", self.step_path.text() or str(Path.home()))
+        if folder:
+            self.step_path.setText(folder)
+            self._step_path_entered()
+
+    def _save(self) -> None:
+        name = self.ask_profile_name()
+        if name:
+            self._show(self.vm.save_profile(name))
+
+    def ask_profile_name(self) -> str | None:
+        """The name of the profile to save; ``None``: cancelled. (A method: the tests answer it.)"""
+        name, ok = QInputDialog.getText(
+            self, "Save as profile", "Save the profile and the choices made here, as a new profile named:"
+        )
+        return name.strip() if ok and name.strip() else None
 
     def _shown_changed(self, index: int) -> None:
         run_id = self.shown.itemData(index)
@@ -440,7 +549,29 @@ class MainWindow(QMainWindow):
         self._show(self.vm.clean_workspace(area) if area is not None else self.vm.clean_history())
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
-        """A run going on is stopped first: no process is left behind."""
+        """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left
+        behind."""
+        if self.vm.state().unsaved:
+            answer = QMessageBox.question(
+                self,
+                "csorchestrator",
+                "The checkout choices made here are in no profile yet: save them as a profile before closing?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                defaultButton=QMessageBox.StandardButton.Save,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            if answer == QMessageBox.StandardButton.Save:
+                name = self.ask_profile_name()
+                saved = self.vm.save_profile(name) if name else None
+                if not isinstance(saved, Done):
+                    if saved is not None:
+                        self._show(saved)
+                    event.ignore()
+                    return
         self.vm.stop()
         self.vm.wait(10)
         event.accept()

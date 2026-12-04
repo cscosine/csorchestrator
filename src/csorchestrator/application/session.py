@@ -19,11 +19,14 @@ from csorchestrator.engine.executor import Executor, RunningExecution
 from csorchestrator.engine.history import KEEP, RunHistory
 from csorchestrator.engine.profiles import Available, find_profile, load_local, profiles_by_origin
 from csorchestrator.engine.run_record import RunRecordSink
+from csorchestrator.engine.save_profile import save_profile
 
 
 @dataclass(frozen=True, kw_only=True)
 class Session:
     recipe: Recipe
+    project: Path
+    """The project folder: the developer's ``cs-workspace.local.toml``."""
     workspace: Path
     available: tuple[Available, ...]
     backends: Mapping[BackendKind, Backend[Any]]
@@ -45,9 +48,22 @@ class Session:
         made = {kind: b.value for kind, b in backends.items() if b.value is not None}
         return Result.success(
             Session(
-                recipe=recipe, workspace=workspace, available=available.value, backends=made, repos=local.value.repos
+                recipe=recipe,
+                project=project,
+                workspace=workspace,
+                available=available.value,
+                backends=made,
+                repos=local.value.repos,
             )
         )
+
+    def save_profile(self, profile: Profile, comment: str) -> Result["Session"]:
+        """Append ``profile`` to the developer's file (a name in use is refused); the session with it available."""
+        taken = {a.profile.name for a in self.available}
+        saved = save_profile(self.project, profile, taken=taken, comment=comment)
+        if saved.value is None:
+            return Result.failure(saved.diagnostics)
+        return Session.open(self.recipe, self.project, self.workspace)
 
     @property
     def history(self) -> RunHistory:
@@ -80,7 +96,7 @@ class Session:
         """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, the
         developer's file, the session's ``choices``."""
         layers = [
-            {i: CheckoutChoice(mode=m) for i, m in (profile.checkout_modes if profile else ())},
+            dict(profile.checkouts if profile else ()),
             dict(self.repos),
             dict(choices or {}),
         ]

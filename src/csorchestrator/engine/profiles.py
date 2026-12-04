@@ -11,7 +11,7 @@ value is one identifier or a list of them, nothing is parsed out of a string::
       { all = true, variants = ["debug"] },                        # common steps are in every variant
     ]
 
-    [profiles.dev.repos.csCore]       # the mode of a checkout (by step id) in this profile
+    [profiles.dev.repos.csCore]       # a checkout's choices (by step id) in this profile: the keys of [repos]
     mode = "keep"
 
     [repos.csCore]                    # the developer's choices for a checkout (by step id), whatever the profile
@@ -57,7 +57,7 @@ BUILT_IN: tuple[Profile, ...] = (ALL,)
 _PROFILE_KEYS = {"description", "select", "repos"}
 _SELECT_KEYS = {"step", "tag", "group", "all", "actions", "variants"}
 _REPO_KEYS = {"path", "ref", "mode", "depth"}
-_PROFILE_REPO_KEYS = {"mode"}
+_PROFILE_REPO_KEYS = _REPO_KEYS  # a profile can say everything the developer's [repos] says
 _TABLES = {"profiles", "repos"}
 
 
@@ -224,15 +224,15 @@ def _local_profile(name: str, table: Any, path: Path) -> Result[Profile]:
         errors += [*selection.errors]
         if selection.value is not None:
             selections.append(selection.value)
-    modes: tuple[tuple[str, CheckoutMode], ...] = ()
+    checkouts: tuple[tuple[str, CheckoutChoice], ...] = ()
     if "repos" in table:
         repos = _repos(table["repos"], path.parent, _PROFILE_REPO_KEYS, f"{path.name}, [profiles.{name}.repos")
         errors += [*repos.errors]
         if repos.value is not None:
-            modes = tuple((i, c.mode) for i, c in repos.value.items() if c.mode is not None)
+            checkouts = tuple(repos.value.items())
     if errors:
         return Result.failure(errors)
-    profile = Profile(name=name, description=description, selections=tuple(selections), checkout_modes=modes)
+    profile = Profile(name=name, description=description, selections=tuple(selections), checkouts=checkouts)
     return Result.success(profile)
 
 
@@ -242,8 +242,17 @@ def load_local(project: Path) -> Result[LocalFile]:
     if not path.is_file():
         return Result.success(LocalFile(repos={}))
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return Result.failure([Diagnostic.error(ProfilesCode.FILE_INVALID, f"cannot read {path}: {e}")])
+    return parse_local(text, path)
+
+
+def parse_local(text: str, path: Path) -> Result[LocalFile]:
+    """The text of the developer's file at ``path`` (its folder: where ``path`` keys start)."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
         return Result.failure([Diagnostic.error(ProfilesCode.FILE_INVALID, f"cannot read {path}: {e}")])
     errors = [
         Diagnostic.error(

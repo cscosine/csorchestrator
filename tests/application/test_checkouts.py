@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from csorchestrator.application.checkouts import checkout_states, depth_text, next_run, preview_lines
-from csorchestrator.domain.checkout import Checkout, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 FOLDER = PurePosixPath("src/repo")
@@ -80,5 +80,5 @@ def test_the_preview_shows_the_recipes_values_a_choice_changed(tmp_path: Path, r
         f"on disk: detached @ {repo.tagged[:12]} (tag both, v0.0.1), shallow, no modified files",
         "next run: kept as it is, no network",
     ]
-    assert preview_lines(state, chosen, chosen_here=True)[3] == "mode: keep (chosen here)"
+    assert preview_lines(state, chosen, chosen=CheckoutChoice(mode=CheckoutMode.KEEP))[3] == "mode: keep (chosen here)"
     assert depth_text(3) == "the last 3 commits"

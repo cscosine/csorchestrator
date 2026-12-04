@@ -147,6 +147,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     commit, its tags, shallow, ahead / behind, modified files) and what the next run does by its mode, with the
     failures certain from the local state (`update` on a modified checkout, on another branch, with local commits).
     No network: what the remote has now is the run's to find.
+- S1g: every checkout choice in the UIs, and saved as a profile.
+  - In the details of the selected checkouts (a group: all of them), beside the mode: the depth (the full history,
+    the last commit), the ref (the branches and tags the clone knows suggested; Enter), and for one checkout its
+    folder of one's own (a folder picker in the GUI). Each shown in the preview as chosen here.
+  - A profile holds every choice of `[repos.<id>]`: `[profiles.<name>.repos.<id>]` takes `path`, `ref`, `mode`,
+    `depth`.
+  - Save… beside the profile picker, and a question when closing with choices in no profile: the profile previewed
+    or run (`all` before any) with the choices made here, saved as a new profile at the end of
+    `cs-workspace.local.toml` (the text there kept as it is; a name in use refused; the new text read back before it
+    is written), and it is the current profile then. Any profile can be written (steps, a step in one variant, tags,
+    groups, all; actions, variants): saving a selection of steps comes with it when the UIs can make one.
 
 ## v0.1.5 (2026-12-02)
 

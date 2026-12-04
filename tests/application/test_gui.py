@@ -16,10 +16,12 @@ from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
+from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
 from tests.application.shells import (  # noqa: E402
     ALPHA,
     CHECKOUTS,
     DEBUG,
+    GAMMA,
     LONG,
     RELEASE,
     SHELL,
@@ -54,13 +56,18 @@ def _button(window: MainWindow, text: str) -> QPushButton:
 class Answers:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.yes = True
+        self.on_close = QMessageBox.StandardButton.Discard  # the answer to the unsaved choices, on close
         self.questions: list[str] = []
         self.warnings: list[str] = []
         monkeypatch.setattr(QMessageBox, "question", self._question)
         monkeypatch.setattr(QMessageBox, "warning", self._warning)
 
-    def _question(self, parent: object, title: str, text: str, **kwargs: object) -> QMessageBox.StandardButton:
+    def _question(
+        self, parent: object, title: str, text: str, *args: object, **kwargs: object
+    ) -> QMessageBox.StandardButton:
         self.questions.append(text)
+        if args:  # buttons of its own: the question on close
+            return self.on_close
         return QMessageBox.StandardButton.Yes if self.yes else QMessageBox.StandardButton.No
 
     def _warning(self, parent: object, title: str, text: str) -> QMessageBox.StandardButton:
@@ -184,7 +191,10 @@ def test_run_gui(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert run_gui(smoke_session(tmp_path)) == 0
 
 
-def test_a_group_of_checkouts_and_their_modes(qt: QApplication, tmp_path: Path) -> None:
+def test_a_group_of_checkouts_and_their_modes(
+    qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = Answers(monkeypatch)
     session, _ = checkout_session(tmp_path)
     window = MainWindow(session)
     item, group = window._groups[ALPHA]
@@ -196,7 +206,7 @@ def test_a_group_of_checkouts_and_their_modes(qt: QApplication, tmp_path: Path) 
     assert item.text(0) == "checkout  3 steps  3 ✔"
     window.tree.setCurrentItem(window._items[StepKey("sleep")])
     qt.processEvents()
-    assert window.findChild(QComboBox, "step-mode") is None  # not a checkout
+    assert window.choices.isHidden()  # not a checkout
 
     window.tree.setCurrentItem(item)
     qt.processEvents()
@@ -214,4 +224,24 @@ def test_a_group_of_checkouts_and_their_modes(qt: QApplication, tmp_path: Path) 
     _button(window, "status").click()
     _until(qt, lambda: window.vm.state().run.profile == "extra" and not window.vm.running)
     assert any(line.startswith("[beta] ") for line in _log(window))
-    window.close()
+
+    window.step_depth.setCurrentIndex(window.step_depth.findData(1))  # the group: all three
+    _until(qt, lambda: "depth: the last commit (chosen here)" in window.details.text())
+    assert not window.choices.isHidden() and window.step_path.isHidden()  # one folder, one checkout: not a group
+    window.tree.setCurrentItem(window._items[GAMMA])
+    qt.processEvents()
+    assert not window.step_path.isHidden() and "v0.0.1" in window.step_ref.completer().model().stringList()  # type: ignore[attr-defined]
+    window.step_ref.setText("main")
+    window.step_ref.returnPressed.emit()
+    _until(qt, lambda: "ref: main (recipe: v0.0.1)" in window.details.text())
+
+    answers.on_close = QMessageBox.StandardButton.Cancel
+    assert not window.close()  # cancelled
+    assert answers.questions[-1].startswith("The checkout choices made here are in no profile")
+    monkeypatch.setattr(window, "ask_profile_name", lambda: "mine")
+    window.save_button.click()
+    _until(qt, lambda: window.profile.currentText() == "mine")
+    assert not window.vm.state().unsaved and "[profiles.mine]" in (session.project / LOCAL_FILE).read_text()
+    asked = len(answers.questions)
+    assert window.close()
+    assert len(answers.questions) == asked  # nothing unsaved: not asked

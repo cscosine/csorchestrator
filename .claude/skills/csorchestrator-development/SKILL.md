@@ -72,6 +72,8 @@ foundation    file system, git, hashing, processes
   git checkouts with local work kept). Both move a place aside first (`foundation.files.move_aside`), then delete:
   never half deleted. A checkout's `reset` drops local work without downloading again; nothing re-clones but a
   folder that is not the recipe's repository.
+- Every option a UI user needs is in the UIs, none only in a file (user): the developer's file is written by
+  `engine.save_profile` (appended, read back before writing), not by hand.
 - The shells' bar holds only what is the run's (profile, run, stop, the Clean menu); a step kind's options (a checkout's mode) are
   in the details, for the selection (a step, a group). The run-wide `--mode` is the CLI's only.
 - A Textual widget that changes while it is removed breaks: a picker the details need is mounted once and shown or

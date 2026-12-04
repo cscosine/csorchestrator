@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
 
-from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.checkout import CheckoutChoice
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.result import Result
@@ -177,8 +177,8 @@ class Profile:
     name: str
     description: str = ""
     selections: tuple[Selection, ...] = ()
-    checkout_modes: tuple[tuple[str, CheckoutMode], ...] = ()
-    """The mode of some checkouts (by step id) in this profile, over the run-wide one."""
+    checkouts: tuple[tuple[str, CheckoutChoice], ...] = ()
+    """The choices for some checkouts (by step id) in this profile, over the run-wide mode: a mode, a depth."""
 
     def resolve(self, steps: tuple[Step, ...]) -> Result[dict[StepKey, tuple[Action, ...]]]:
         """Every problem reported at once."""

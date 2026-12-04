@@ -285,6 +285,16 @@ class Git:
             ["for-each-ref", "--format=%(refname)", f"--contains={commit}", "refs/remotes", "refs/tags"], folder
         )
 
+    def known_refs(self, folder: Path) -> tuple[str, ...] | GitError:
+        """The remote's branches (``origin/`` dropped) and the tags this clone knows, by name; no network."""
+        listed = self._query(
+            ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/remotes/origin", "refs/tags"], folder
+        )
+        if isinstance(listed, GitFailed | Stopped):
+            return listed
+        names = (n.removeprefix("origin/") for n in listed if n and n != "origin/HEAD" and n != "HEAD")
+        return tuple(sorted(set(names)))
+
     def status(self, folder: Path) -> RepoState | GitError:
         """Branch, upstream, ahead / behind and changed paths, from the local state only."""
         listed = self._query(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"], folder)
