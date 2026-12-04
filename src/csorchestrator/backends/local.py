@@ -5,7 +5,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
-from csorchestrator.backends.backend import Backend, BackendRun, RunInfo, StepContext
+from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
@@ -63,9 +63,13 @@ class LocalContext(StepContext):
         return Result.failure([Diagnostic.error(code, message, step=self.step.key)])
 
 
+BUILTIN: Handlers[LocalContext] = Handlers()
+"""csorchestrator's local handlers of its own step kinds."""
+
+
 class LocalBackend(Backend[LocalContext]):
-    def __init__(self, name: str = "local") -> None:
-        super().__init__(name)
+    def __init__(self, name: str = "local", handlers: Handlers[LocalContext] | None = None) -> None:
+        super().__init__(name, handlers)
 
     def begin(self, info: RunInfo) -> LocalRun:
         return LocalRun(info)

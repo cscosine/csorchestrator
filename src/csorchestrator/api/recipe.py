@@ -1,9 +1,9 @@
-"""The recipe: what a project script gives csorchestrator. In S0 its steps and the backend with their handlers; the
-project API (S6) builds it from repositories, providers and builders."""
+"""The recipe: what a project script gives csorchestrator. Its steps, its profiles, and the extensions handling its
+own step kinds; the project API (S6) builds it from repositories, providers and builders."""
 
 from dataclasses import dataclass
 
-from csorchestrator.backends.local import LocalBackend
+from csorchestrator.api.extension import Extension
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.step import Step
@@ -13,7 +13,8 @@ from csorchestrator.domain.step import Step
 class Recipe:
     name: str
     steps: tuple[Step, ...]
-    backend: LocalBackend
+    extensions: tuple[Extension, ...] = ()
+    """The handlers of the project's own step kinds, per backend (csorchestrator's own kinds need none)."""
     profiles: tuple[Profile, ...] = ()
     """The project's own profiles (committed), beside csorchestrator's and the developer's."""
     rules: tuple[PlanRule, ...] = ()

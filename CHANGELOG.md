@@ -85,6 +85,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     until the user selects a step; Run (or `f` / Follow) follows again.
   - A past run can be shown, read only: its steps, diagnostics and logs from its run folder (`view(run_id)`, a run
     picker in both shells); every command is refused and greyed meanwhile, the live run goes on behind it.
+- S1b: the backends are csorchestrator's, `local` and `github`; the command picks one (`run`, the TUI and the GUI:
+  local). A project's own step kinds come with their handlers per backend as extensions: `Recipe(extensions=...)`
+  replaces `Recipe(backend=...)`, an `Extension(name)` registers with `@ext.local.handles(MyStep)` /
+  `@ext.github.handles(MyStep)`. A step kind with two handlers in one backend fails when the recipe opens
+  (`backend.handler.duplicate`); a selected step without a handler in the chosen backend fails its preflight. The
+  GitHub backend's handlers add workflow steps (`GitHubContext.add`) to the run's fragments, assembled in S7.
 
 ## v0.1.5 (2026-12-02)
 

@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
+from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
-from csorchestrator.backends.local import LocalBackend, LocalContext
+from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.claims import Claim, File
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
@@ -64,10 +65,11 @@ class Raise(Step):
     """A bug in a handler: a bug report, never a crash."""
 
 
-backend = LocalBackend()
+smoke = Extension("smoke")
+"""The fake steps run locally only: the GitHub backend has no handler for them."""
 
 
-@backend.handles(Sleep)
+@smoke.local.handles(Sleep)
 def _sleep(step: Sleep, context: LocalContext) -> Result[None]:
     seconds = 0.2 if context.action == NAP else step.seconds
     ticks = max(1, int(seconds / 0.1))
@@ -78,7 +80,7 @@ def _sleep(step: Sleep, context: LocalContext) -> Result[None]:
     return Result.success(None)
 
 
-@backend.handles(Shell)
+@smoke.local.handles(Shell)
 def _shell(step: Shell, context: LocalContext) -> Result[None]:
     path = context.info.workspace / OUTPUT
     if context.action == CLEAN:
@@ -89,19 +91,19 @@ def _shell(step: Shell, context: LocalContext) -> Result[None]:
     return context.run([sys.executable, "-c", script])
 
 
-@backend.handles(LongOutput)
+@smoke.local.handles(LongOutput)
 def _long_output(step: LongOutput, context: LocalContext) -> Result[None]:
     return context.run([sys.executable, "-c", f"for i in range({step.lines}): print(f'line {{i}}')"])
 
 
-@backend.handles(Fail)
+@smoke.local.handles(Fail)
 def _fail(step: Fail, context: LocalContext) -> Result[None]:
     return Result.failure(
         [Diagnostic.error(SmokeCode.FAIL, "failed on purpose", step=step.key, hint="the smoke step Fail")]
     )
 
 
-@backend.handles(Raise)
+@smoke.local.handles(Raise)
 def _raise(step: Raise, context: LocalContext) -> Result[None]:
     raise RuntimeError("a bug on purpose (the smoke step Raise)")
 
@@ -121,7 +123,7 @@ def create_recipe() -> Recipe:
             Fail(id="fault/fail", tags=frozenset({"faults"})),
             Raise(id="fault/raise", tags=frozenset({"faults"})),
         ),
-        backend=backend,
+        extensions=(smoke,),
         profiles=(
             Profile(
                 name="happy", description="every step that succeeds", selections=(Selection(target=TagTarget("happy")),)

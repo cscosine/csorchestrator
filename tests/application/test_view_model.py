@@ -150,7 +150,7 @@ def test_reused_steps(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
     recipe = smoke_recipe.create_recipe()
     twice = smoke_recipe.Shell(id="shell", text="smoke", scope=key.scope)
     session = Session.open(
-        recipe.__class__(name="twice", steps=(*recipe.steps[:2], twice), backend=recipe.backend),
+        recipe.__class__(name="twice", steps=(*recipe.steps[:2], twice), extensions=recipe.extensions),
         ui.workspace.parent / "project",
         ui.workspace,
     ).value

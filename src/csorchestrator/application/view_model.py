@@ -22,10 +22,9 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
-from typing import assert_never
+from typing import Any, assert_never
 
 from csorchestrator.application.session import Session, destructive_actions
-from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -267,7 +266,7 @@ class RunViewModel:
         self._run = RunView()
         self._history: tuple[Diagnostic, ...] = ()
         self._pending = _Pending()
-        self._running: RunningExecution[LocalContext] | None = None
+        self._running: RunningExecution[Any] | None = None
         self._stop_asked = False
         self._runs: tuple[RecordedRun, ...] = ()
         self._viewed: _Viewed | None = None

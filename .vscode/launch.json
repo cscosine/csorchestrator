@@ -22,6 +22,16 @@
       "justMyCode": false
     },
     {
+      "name": "\ud83d\udcc1 tests/api tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api"
+      ],
+      "justMyCode": false
+    },
+    {
       "name": "\ud83d\udcc1 tests/application tests",
       "type": "debugpy",
       "request": "launch",
@@ -68,6 +78,76 @@
       "module": "pytest",
       "args": [
         "tests/foundation"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_a_backend_has_the_handlers_of_every_extension",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_a_backend_has_the_handlers_of_every_extension"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_a_session_with_a_step_kind_handled_twice_does_not_open",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_a_session_with_a_step_kind_handled_twice_does_not_open"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_a_step_kind_handled_twice_is_an_error[github]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_a_step_kind_handled_twice_is_an_error[github]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_a_step_kind_handled_twice_is_an_error[local]",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_a_step_kind_handled_twice_is_an_error[local]"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_an_extension_cannot_take_a_builtin_kind",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_an_extension_cannot_take_a_builtin_kind"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_every_builtin_step_kind_has_a_handler_in_each_backend",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_every_builtin_step_kind_has_a_handler_in_each_backend"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/api/test_extension \u2192 test_the_smoke_steps_run_locally_only",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/api/test_extension.py::test_the_smoke_steps_run_locally_only"
       ],
       "justMyCode": false
     },
@@ -738,6 +818,26 @@
       "module": "pytest",
       "args": [
         "tests/backends/test_backend.py::test_preflight_needs_a_handler_for_every_selected_step"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/backends/test_github \u2192 test_a_fault_in_a_github_handler_is_a_report_not_a_crash",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/backends/test_github.py::test_a_fault_in_a_github_handler_is_a_report_not_a_crash"
+      ],
+      "justMyCode": false
+    },
+    {
+      "name": "\ud83e\uddea tests/backends/test_github \u2192 test_each_action_adds_its_fragment_in_the_order_of_the_plan",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": [
+        "tests/backends/test_github.py::test_each_action_adds_its_fragment_in_the_order_of_the_plan"
       ],
       "justMyCode": false
     },

@@ -1,7 +1,9 @@
 """A backend: the handlers of the step types it supports, the context it gives them, its state across a run (B1).
 
-The executor is the same for every backend: the local one runs the steps, the GitHub one (S7) writes them into a
-workflow. What every handler gets is ``StepContext``; each backend adds its own (``LocalContext``: run a command).
+The backends are csorchestrator's (``local``, ``github``). The executor is the same for every backend: the local one
+runs the steps, the GitHub one writes them as workflow fragments (assembled into a workflow in S7). What every handler
+gets is ``StepContext``; each backend adds its own (``LocalContext``: run a command; ``GitHubContext``: add a workflow
+step). The handlers of a backend are csorchestrator's own for its step kinds, plus those of the project's extensions.
 """
 
 from abc import ABC, abstractmethod
@@ -23,6 +25,7 @@ from csorchestrator.foundation.cancel import CancellationToken
 
 class BackendCode(StrEnum):
     HANDLER_MISSING = "backend.handler.missing"
+    HANDLER_DUPLICATE = "backend.handler.duplicate"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -81,26 +84,68 @@ class BackendRun(ABC, Generic[C]):
         return Result.success(None)
 
 
-class Backend(ABC, Generic[C]):
-    """``@backend.handles(MyStep)`` registers the handler of a step type; a subclass uses its parent's handler."""
+Handler = Callable[[S, C], Result[None]]
 
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self._handlers: dict[type[Step], Callable[[Step, C], Result[None]]] = {}
 
-    def handles(self, step_type: type[S]) -> Callable[[Callable[[S, C], Result[None]]], Callable[[S, C], Result[None]]]:
-        def register(handler: Callable[[S, C], Result[None]]) -> Callable[[S, C], Result[None]]:
-            self._handlers[step_type] = handler  # type: ignore[assignment]
+class Handlers(Generic[C]):
+    """The handlers of one owner (csorchestrator, an extension) for one backend: ``@handlers.handles(MyStep)``
+    registers the handler of a step type; a subclass uses its parent's handler."""
+
+    def __init__(self) -> None:
+        self._table: dict[type[Step], Callable[[Step, C], Result[None]]] = {}
+
+    def handles(self, step_type: type[S]) -> Callable[[Handler[S, C]], Handler[S, C]]:
+        def register(handler: Handler[S, C]) -> Handler[S, C]:
+            self._table[step_type] = handler  # type: ignore[assignment]
             return handler
 
         return register
 
     def handler_for(self, step: Step) -> Callable[[Step, C], Result[None]] | None:
         for kind in type(step).__mro__:
-            handler = self._handlers.get(kind)
+            handler = self._table.get(kind)
             if handler is not None:
                 return handler
         return None
+
+    @property
+    def step_types(self) -> frozenset[type[Step]]:
+        return frozenset(self._table)
+
+    @staticmethod
+    def combine(backend: str, owners: Sequence[tuple[str, "Handlers[C]"]]) -> "Result[Handlers[C]]":
+        """One table from the tables of several owners; a step type handled by two of them is an error."""
+        combined: Handlers[C] = Handlers()
+        owner_of: dict[type[Step], str] = {}
+        problems: list[Diagnostic] = []
+        for owner, handlers in owners:
+            for step_type, handler in handlers._table.items():
+                first = owner_of.setdefault(step_type, owner)
+                if first != owner:
+                    problems.append(
+                        Diagnostic.error(
+                            BackendCode.HANDLER_DUPLICATE,
+                            f"{step_type.__name__} steps have two handlers in backend {backend!r}: "
+                            f"from {first!r} and from {owner!r}",
+                        )
+                    )
+                    continue
+                combined._table[step_type] = handler
+        return Result.failure(problems) if problems else Result.success(combined)
+
+
+class Backend(ABC, Generic[C]):
+    """A backend and its handlers (``handles`` registers one more)."""
+
+    def __init__(self, name: str, handlers: Handlers[C] | None = None) -> None:
+        self.name = name
+        self.handlers: Handlers[C] = handlers if handlers is not None else Handlers()
+
+    def handles(self, step_type: type[S]) -> Callable[[Handler[S, C]], Handler[S, C]]:
+        return self.handlers.handles(step_type)
+
+    def handler_for(self, step: Step) -> Callable[[Step, C], Result[None]] | None:
+        return self.handlers.handler_for(step)
 
     def preflight(self, plan: Plan) -> tuple[Diagnostic, ...]:
         """Before anything runs: a handler for every selected step, then what only this backend can check."""
