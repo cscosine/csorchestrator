@@ -9,15 +9,22 @@ The modes, each with one meaning:
 - ``clean``: wipe and clone fresh. Destructive: confirmed first.
 
 The extras: ``status`` and ``diff`` (read only), ``clean`` (the ``clean`` mode for one run).
+
+The developer chooses without touching the recipe (``CheckoutChoice``, ``choose_checkouts``): a mode for the whole
+run, and per checkout a mode, a ref, or a folder of their own (``local_path``: used as it is, never cloned or
+changed).
 """
 
+import dataclasses
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from csorchestrator.domain.claims import Claim, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
+from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.foundation.git import normalise_url
 
@@ -33,6 +40,8 @@ class CheckoutCode(StrEnum):
     REF = "checkout.ref"
     FOLDER = "checkout.folder"
     DEPTH = "checkout.depth"
+    LOCAL_PATH = "checkout.local-path"
+    CHOICE_UNKNOWN = "checkout.choice.unknown"
 
 
 CHECKOUT = Action(
@@ -57,7 +66,8 @@ class Checkout(Step):
     """``url``: SSH, HTTPS, ``file://`` or a local path. ``ref``: a branch, a tag (``refs/heads/…`` / ``refs/tags/…``
     when a name is both) or a full commit id. ``folder``: where, relative to the workspace. ``depth``: a shallow
     clone of that many commits. ``secret``: the name of the token for a private repository over HTTPS (on GitHub
-    the secret, locally the environment variable of that name; never in the URL)."""
+    the secret, locally the environment variable of that name; never in the URL). ``local_path``: a checkout of the
+    developer's (absolute), used instead of ``folder`` as it is: mode ``keep``, never cloned or cleaned."""
 
     url: str
     ref: str
@@ -65,12 +75,16 @@ class Checkout(Step):
     mode: CheckoutMode = CheckoutMode.UPDATE
     depth: int | None = None
     secret: str | None = None
+    local_path: Path | None = None
     default: Action = CHECKOUT
     extras: tuple[Action, ...] = (STATUS, DIFF, CLEAN)
 
+    concurrent = True  # checkouts do not depend on each other
+
     def __post_init__(self) -> None:
-        if self.mode is CheckoutMode.CLEAN and self.default == CHECKOUT:  # wipes at every run: confirmed first
-            object.__setattr__(self, "default", CHECKOUT_CLEAN_MODE)
+        if self.default in (CHECKOUT, CHECKOUT_CLEAN_MODE):  # clean wipes at every run: confirmed first
+            default = CHECKOUT_CLEAN_MODE if self.mode is CheckoutMode.CLEAN else CHECKOUT
+            object.__setattr__(self, "default", default)
 
     def validate(self) -> tuple[Diagnostic, ...]:
         problems = []
@@ -91,13 +105,76 @@ class Checkout(Step):
                     hint="a relative path without '..', e.g. src/csCore",
                 )
             )
+        if self.local_path is not None and (not self.local_path.is_absolute() or self.mode is not CheckoutMode.KEEP):
+            problems.append(
+                Diagnostic.error(
+                    CheckoutCode.LOCAL_PATH,
+                    f"local path {self.local_path}: an absolute path, used as it is (mode keep)",
+                    step=self.key,
+                )
+            )
         if self.depth is not None and self.depth < 1:
             problems.append(Diagnostic.error(CheckoutCode.DEPTH, f"depth {self.depth}: at least 1", step=self.key))
         return tuple(problems)
 
     def claims(self) -> tuple[Claim, ...]:
         """The same repository, ref, mode and depth in one folder is the same work (done once); anything else there
-        is a conflict."""
+        is a conflict. A checkout of the developer's writes nothing in the workspace."""
+        if self.local_path is not None:
+            return ()
         depth = "full" if self.depth is None else f"depth {self.depth}"
         what = f"git {normalise_url(self.url).describe()}@{self.ref} ({self.mode.value}, {depth})"
         return (Claim(Folder(self.folder), what),)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CheckoutChoice:
+    """What the developer chooses for one checkout, over the recipe; ``None``: as the recipe says."""
+
+    local_path: Path | None = None
+    ref: str | None = None
+    mode: CheckoutMode | None = None
+
+    def over(self, other: "CheckoutChoice") -> "CheckoutChoice":
+        """This choice, and ``other``'s where this one says nothing."""
+        return CheckoutChoice(
+            local_path=self.local_path if self.local_path is not None else other.local_path,
+            ref=self.ref if self.ref is not None else other.ref,
+            mode=self.mode if self.mode is not None else other.mode,
+        )
+
+
+def choose_checkouts(
+    steps: Sequence[Step], *, run_mode: CheckoutMode | None, choices: Mapping[str, CheckoutChoice]
+) -> Result[tuple[Step, ...]]:
+    """The steps with the developer's choices applied: ``run_mode`` for every checkout, then ``choices`` per step id
+    (a ``local_path`` makes the mode ``keep``). A choice for a step that is not a checkout is an error."""
+    checkouts = {s.id for s in steps if isinstance(s, Checkout)}
+    unknown = sorted(set(choices) - checkouts)
+    if unknown:
+        return Result.failure(
+            Diagnostic.error(
+                CheckoutCode.CHOICE_UNKNOWN,
+                f"a choice for {step_id!r}, which is not a checkout of the recipe",
+                hint="the checkouts: " + (", ".join(sorted(checkouts)) or "none"),
+            )
+            for step_id in unknown
+        )
+    chosen: list[Step] = []
+    for step in steps:
+        if not isinstance(step, Checkout):
+            chosen.append(step)
+            continue
+        choice = choices.get(step.id, CheckoutChoice())
+        mode = choice.mode or run_mode or step.mode
+        if choice.local_path is not None:
+            mode = choice.mode or CheckoutMode.KEEP  # another mode is reported by validate
+        chosen.append(
+            dataclasses.replace(
+                step,
+                ref=choice.ref if choice.ref is not None else step.ref,
+                mode=mode,
+                local_path=choice.local_path if choice.local_path is not None else step.local_path,
+            )
+        )
+    return Result.success(tuple(chosen))

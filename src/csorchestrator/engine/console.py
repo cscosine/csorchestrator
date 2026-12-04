@@ -1,5 +1,5 @@
-"""The plain console sink: one line per event, the steps' output indented under them, problems of the run itself
-on stderr as they happen."""
+"""The plain console sink: one line per event, the steps' output indented under them (with its step when several
+run at once), problems of the run itself on stderr as they happen."""
 
 import sys
 from typing import TextIO, assert_never
@@ -17,6 +17,7 @@ from csorchestrator.domain.events import (
     StepStarted,
     Stream,
 )
+from csorchestrator.domain.key import StepKey
 
 
 def diagnostic_lines(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
@@ -32,6 +33,7 @@ class ConsoleSink:
     def __init__(self, out: TextIO | None = None, err: TextIO | None = None) -> None:
         self.out = out or sys.stdout
         self.err = err or sys.stderr
+        self._running: set[StepKey] = set()  # the bus calls a sink one event at a time
 
     def __call__(self, event: RunEvent) -> None:
         target, lines = self.out, self._lines(event)
@@ -44,10 +46,12 @@ class ConsoleSink:
             case RunStarted(run_id=run_id, plan=plan):
                 return [f"run {run_id}: profile {plan.profile.name}, {len(plan.selected)} step(s)"]
             case StepStarted(step=step, action=action):
+                self._running.add(step)
                 return [f"> {step.describe()} ({action})"]
-            case StepOutput(line=line):
-                return [f"  | {line}"]
+            case StepOutput(step=step, line=line):
+                return [f"  | {step.describe()}: {line}" if len(self._running) > 1 else f"  | {line}"]
             case StepFinished():
+                self._running.discard(event.step)
                 name = event.step.describe()
                 head = f"< {name} ({event.action}) {event.status.value} ({event.duration_s:.1f}s)"
                 return [head, *diagnostic_lines(event.diagnostics)]

@@ -105,6 +105,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     conflict found before the run.
   - GitHub: an `actions/checkout@v6` step (`repository`, `ref`, `path`, `fetch-depth`, `token` from the secret).
   - The smoke project: profiles `checkout` and `checkout-faults`, over bare repositories made in `_csw/remotes`.
+- S1d: the developer's choices, and checkouts at the same time.
+  - `run --mode update|keep|clean` (also `describe`): the mode of every checkout in the run. Per checkout, by step
+    id, over it: `[profiles.<name>.repos.<id>] mode` in a profile, then `[repos.<id>]` in `cs-workspace.local.toml`
+    (`mode`; `ref`, another branch, tag or commit; `path`, a checkout of your own, relative to the file, used as it
+    is: mode `keep`, never cloned or cleaned, refused in a workflow). A choice for a step that is not a checkout is
+    an error; `describe` shows the checkouts as the run does them (`run (default, destructive)` under `clean`).
+  - `csorchestrator status`: every checkout as it is on disk (branch or detached, commit, ahead / behind, modified
+    files), no network.
+  - Consecutive steps of a concurrent kind (`Step.concurrent`: checkouts), with no `needs` between them, run at the
+    same time, at most 6; after a failure the ones not started are skipped. The console names the step of each
+    output line while several run.
 
 ## v0.1.5 (2026-12-02)
 

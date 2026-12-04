@@ -1,6 +1,7 @@
 """Fake steps and their handlers for the engine's tests (the smoke project's own come in S0d)."""
 
 import sys
+import threading
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -94,4 +95,26 @@ def _checkout(step: Checkout, context: LocalContext) -> Result[None]:
 @backend.handles(Unpack)
 def _unpack(step: Unpack, context: LocalContext) -> Result[None]:
     context.claim(Claim(Folder(PurePosixPath(step.folder)), step.content))  # the result ignored: still a failure
+    return Result.success(None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Meet(Step):
+    """A concurrent kind: waits at ``barrier`` (by name in ``BARRIERS``) for the others of its group."""
+
+    barrier: str
+    fail: bool = False
+
+    concurrent = True
+
+
+BARRIERS: dict[str, threading.Barrier] = {}
+
+
+@backend.handles(Meet)
+def _meet(step: Meet, context: LocalContext) -> Result[None]:
+    BARRIERS[step.barrier].wait(timeout=10)  # a timeout: they did not run at the same time
+    context.output(f"{step.id} met the others")
+    if step.fail:
+        return Result.failure([Diagnostic.error(FakeCode.FAIL, "failed on purpose", step=step.key)])
     return Result.success(None)

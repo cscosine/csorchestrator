@@ -3,7 +3,7 @@ from pathlib import Path, PurePosixPath
 from csorchestrator.backends.backend import RunInfo
 from csorchestrator.backends.github import GitHubBackend
 from csorchestrator.backends.github_checkout import GitHubCheckoutCode, checkout_fragment
-from csorchestrator.domain.checkout import STATUS, Checkout
+from csorchestrator.domain.checkout import STATUS, Checkout, CheckoutMode
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.plan import Plan
 from csorchestrator.domain.profile import ALL
@@ -66,3 +66,15 @@ def test_a_repository_off_github_and_the_extras_fail() -> None:
     core = Checkout(id="core", url="https://github.com/cscosine/csCore", ref="main", folder=PurePosixPath("src/csCore"))
     result, steps = _fragment(core, STATUS)
     assert [d.code for d in result.errors] == [GitHubCheckoutCode.LOCAL_ONLY] and steps == []
+
+
+def test_your_own_checkout_cannot_be_in_a_workflow() -> None:
+    mine = Checkout(
+        id="core",
+        url="https://github.com/cscosine/csCore",
+        ref="main",
+        folder=PurePosixPath("src/csCore"),
+        local_path=Path("/home/me/csCore"),
+        mode=CheckoutMode.KEEP,
+    )
+    assert [d.code for d in _fragment(mine)[0].errors] == [GitHubCheckoutCode.LOCAL_PATH]

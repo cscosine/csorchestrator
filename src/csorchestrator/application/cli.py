@@ -1,5 +1,5 @@
-"""The command line: ``csorchestrator --recipe <script> run -p <profile>``, ``describe``, ``runs``, ``tui``,
-``gui``.
+"""The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|clean]``,
+``describe``, ``status``, ``runs``, ``tui``, ``gui``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -21,12 +21,15 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.application.checkouts import checkout_states, describe_state
 from csorchestrator.application.recipe_file import load_recipe
 from csorchestrator.application.session import Session, destructive_actions
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
 from csorchestrator.domain.plan import Reused, Selected, Skipped
 from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.step import Action
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
@@ -61,7 +64,7 @@ def _ask(question: str) -> bool:
 
 
 def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitCode:
-    planned = console.session.plan(args.profile)
+    planned = console.session.plan(args.profile, _mode(args))
     console.report(planned.diagnostics)
     plan = planned.value
     if plan is None:
@@ -86,14 +89,27 @@ def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitC
 _MARKS = {Selected: "+", Skipped: "-", Reused: "="}
 
 
+def _destructive(action: Action) -> str:
+    return ", destructive" if action.destructive else ""
+
+
+def _mode(args: argparse.Namespace) -> CheckoutMode | None:
+    return CheckoutMode(args.mode) if args.mode is not None else None
+
+
 def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
     session = console.session
-    planned = session.plan(args.profile) if args.profile else None
+    planned = session.plan(args.profile, _mode(args)) if args.profile else None
     if planned is not None:
         console.report(planned.diagnostics)
         if planned.value is None:
             return ExitCode.INVALID
     plan = planned.value if planned is not None else None
+    chosen = session.steps(mode=_mode(args))
+    console.report(chosen.diagnostics)
+    if chosen.value is None:
+        return ExitCode.INVALID
+    steps = tuple(e.step for e in plan.entries) if plan is not None else chosen.value
     recipe = session.recipe
     lines = [f"recipe {recipe.name}: {len(recipe.steps)} step(s), workspace {session.workspace}"]
     if plan is None:
@@ -104,14 +120,14 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
             f"profile {plan.profile.name} ({origin.value}): runs {len(plan.selected)} of {len(recipe.steps)} step(s)"
         )
     lines.append("")
-    for step in recipe.steps:
+    for step in steps:
         entry = plan.entry(step.key) if plan is not None else None
         mark = _MARKS[type(entry.decision)] if entry is not None else " "
         lines.append(f"{mark} {step.key.describe():<24} {step.title}".rstrip())
         extras = [a.name + (" (destructive)" if a.destructive else "") for a in step.extras]
         details = [
             *([entry.decision.describe()] if entry is not None else []),
-            "actions: " + ", ".join([f"{step.default.name} (default)", *extras]),
+            "actions: " + ", ".join([f"{step.default.name} (default{_destructive(step.default)})", *extras]),
             *(["tags: " + ", ".join(sorted(step.tags))] if step.tags else []),
             *(["needs: " + ", ".join(step.needs)] if step.needs else []),
             *(f"writes {c.resource.describe()}: {c.content}" for c in step.claims()),
@@ -126,6 +142,23 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         "in every variant or the ones named (common steps are in every variant).",
     ]
     print("\n".join(lines), file=console.out, flush=True)
+    return ExitCode.OK
+
+
+def _status(console: _Console) -> ExitCode:
+    """Every checkout as it is on disk: instant, no network."""
+    chosen = console.session.steps()
+    console.report(chosen.diagnostics)
+    if chosen.value is None:
+        return ExitCode.INVALID
+    states = checkout_states(chosen.value, console.session.workspace)
+    if not states:
+        print("no checkouts in the recipe", file=console.out)
+        return ExitCode.OK
+    width = max(len(s.step.id) for s in states)
+    for state in states:
+        own = " (your own)" if state.step.local_path is not None else ""
+        print(f"{state.step.id:<{width}}  {describe_state(state)}  {state.path}{own}", file=console.out)
     return ExitCode.OK
 
 
@@ -233,8 +266,13 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run the steps a profile selects")
     run.add_argument("-p", "--profile", default=ALL.name, help=f"the profile (default: {ALL.name})")
     run.add_argument("--yes", action="store_true", help="confirm destructive actions without asking")
+    modes = [m.value for m in CheckoutMode]
+    mode_help = "the mode of every checkout in this run (a checkout's own choice is over it)"
+    run.add_argument("--mode", choices=modes, help=mode_help)
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
+    describe.add_argument("--mode", choices=modes, help=mode_help)
+    commands.add_parser("status", help="every checkout as it is on disk (no network)")
     commands.add_parser("tui", help="the terminal UI (the [tui] extra)")
     commands.add_parser("gui", help="the desktop UI (the [gui] extra)")
     runs = commands.add_parser("runs", help=f"the runs of the workspace (the last {KEEP} are kept)")
@@ -297,6 +335,8 @@ def main(
         console = _Console(session=opened.value, out=out, err=err)
         if args.command == "run":
             return _run(console, args, confirm)
+        if args.command == "status":
+            return _status(console)
         return _describe(console, args)
     except Exception as e:  # the guard of a command (B19)
         where = f"the command {args.command!r}"

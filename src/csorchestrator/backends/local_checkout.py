@@ -45,6 +45,7 @@ class CheckoutRunCode(StrEnum):
     NOT_FAST_FORWARD = "checkout.not-fast-forward"
     KEPT = "checkout.kept"
     MISSING = "checkout.missing"
+    LOCAL_PATH = "checkout.local-path"
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ class _Checkout:
     def __init__(self, step: Checkout, context: LocalContext) -> None:
         self.step = step
         self.context = context
-        self.path = context.info.workspace / step.folder
+        self.path = step.local_path if step.local_path is not None else context.info.workspace / step.folder
         self.git = Git(context.info.token, on_line=context.output, auth=self._auth())
 
     def _auth(self) -> HttpToken | None:
@@ -96,7 +97,7 @@ class _Checkout:
         if action == DIFF:
             return self.diff()
         mode = CheckoutMode.CLEAN if action == CLEAN else self.step.mode
-        outcome = self.checkout(mode)
+        outcome = self.local(mode) if self.step.local_path is not None else self.checkout(mode)
         if isinstance(outcome, _Failed):
             return Result.failure(outcome.diagnostics)
         return Result.success(None, outcome)
@@ -122,6 +123,22 @@ class _Checkout:
         if other_remote is not None:
             return _Failed((other_remote,))
         return self.update(state)
+
+    def local(self, mode: CheckoutMode) -> tuple[Diagnostic, ...] | _Failed:
+        """A checkout of the developer's: as it is; never cloned, never cleaned."""
+        if mode is CheckoutMode.CLEAN:
+            return self._error(
+                CheckoutRunCode.LOCAL_PATH,
+                f"{self.path} is your own checkout (local path): csorchestrator never cleans it",
+            )
+        if not (self.path / ".git").exists():
+            return self._error(
+                CheckoutRunCode.LOCAL_PATH,
+                f"{self.path} is not a git checkout (local path of {self.step.id!r})",
+                hint="clone it there, or change the path in cs-workspace.local.toml",
+            )
+        self.context.output(f"your own checkout: {self.path}")
+        return self.checkout(CheckoutMode.KEEP)
 
     def resolve(self) -> RemoteRef | _Failed:
         found = self.git.ls_remote(self.step.url, self.step.ref)

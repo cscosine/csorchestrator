@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
 from csorchestrator.domain.profile import (
     ALL,
     AllSteps,
@@ -15,10 +16,12 @@ from csorchestrator.domain.profile import (
 from csorchestrator.domain.scope import Variant
 from csorchestrator.engine.profiles import (
     LOCAL_FILE,
+    LocalFile,
     Origin,
     ProfilesCode,
     available_profiles,
     find_profile,
+    load_local,
     load_local_profiles,
 )
 
@@ -74,7 +77,13 @@ def test_the_long_form_is_the_same(tmp_path: Path) -> None:
         ("[other]\n", [ProfilesCode.KEY_UNKNOWN]),
         ("profiles = 1\n", [ProfilesCode.VALUE_INVALID]),
         ("[profiles]\ndev = 1\n", [ProfilesCode.VALUE_INVALID]),
-        ('[profiles.dev]\nrepos = "keep"\n', [ProfilesCode.KEY_UNKNOWN]),
+        ('[profiles.dev]\nrepos = "keep"\n', [ProfilesCode.VALUE_INVALID]),
+        ('[profiles.dev.repos.core]\nref = "dev"\n', [ProfilesCode.KEY_UNKNOWN]),
+        ('[profiles.dev.repos.core]\nmode = "fast"\n', [ProfilesCode.VALUE_INVALID]),
+        ("repos = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ("[repos]\ncore = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ("[repos.core]\nwhat = 1\n", [ProfilesCode.KEY_UNKNOWN]),
+        ('[repos.core]\npath = ""\nref = 2\nmode = "fast"\n', [ProfilesCode.VALUE_INVALID] * 3),
         ("[profiles.dev]\ndescription = 2\nselect = 3\n", [ProfilesCode.VALUE_INVALID] * 2),
         ('[profiles.dev]\nvariants = ["debug"]\n', [ProfilesCode.KEY_UNKNOWN]),
         ('[profiles.dev]\nselect = [{ step = "a", variants = "debug" }]\n', [ProfilesCode.VALUE_INVALID]),
@@ -128,3 +137,20 @@ def test_an_invalid_local_file_makes_no_profiles(tmp_path: Path) -> None:
     _write(tmp_path, "[other]\n")
     assert available_profiles((), tmp_path).value is None
     assert ALL.name == "all"
+
+
+def test_the_choices_per_checkout(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        '[profiles.dev]\nselect = [{ all = true }]\n[profiles.dev.repos.core]\nmode = "keep"\n'
+        '[repos.core]\npath = "../csCore"\n'
+        '[repos.lie]\nref = "feature/x"\nmode = "clean"\n',
+    )
+    local = load_local(tmp_path).value
+    assert local is not None
+    assert local.profiles[0].checkout_modes == (("core", CheckoutMode.KEEP),)
+    assert local.repos == {
+        "core": CheckoutChoice(local_path=(tmp_path / ".." / "csCore").resolve()),
+        "lie": CheckoutChoice(ref="feature/x", mode=CheckoutMode.CLEAN),
+    }
+    assert load_local(tmp_path / "nowhere").value == LocalFile(repos={})  # no file: no choices

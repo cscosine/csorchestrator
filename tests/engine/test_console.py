@@ -57,3 +57,27 @@ def test_console_lines() -> None:
         "run r: failed (2.0s)",
     ]
     assert err.getvalue() == "  | oops\n! error: the output 'gui' failed [internal.error]\n"
+
+
+def test_with_several_steps_running_each_line_names_its_step() -> None:
+    out = io.StringIO()
+    sink = ConsoleSink(out, io.StringIO())
+    a, b = StepKey("a"), StepKey("b")
+    events: list[RunEvent] = [
+        StepStarted(run_id="r", step=a, action="run"),
+        StepOutput(run_id="r", step=a, line="alone"),
+        StepStarted(run_id="r", step=b, action="run"),
+        StepOutput(run_id="r", step=b, line="together"),
+        StepFinished(run_id="r", step=b, action="run", status=Status.SUCCESS, duration_s=0.0),
+        StepOutput(run_id="r", step=a, line="alone again"),
+    ]
+    for event in events:
+        sink(event)
+    assert out.getvalue().splitlines() == [
+        "> a (run)",
+        "  | alone",
+        "> b (run)",
+        "  | b: together",
+        "< b (run) success (0.0s)",
+        "  | alone again",
+    ]

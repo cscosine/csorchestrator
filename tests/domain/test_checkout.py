@@ -1,12 +1,21 @@
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
 
-from csorchestrator.domain.checkout import CHECKOUT, CHECKOUT_CLEAN_MODE, Checkout, CheckoutCode, CheckoutMode
+from csorchestrator.domain.checkout import (
+    CHECKOUT,
+    CHECKOUT_CLEAN_MODE,
+    Checkout,
+    CheckoutChoice,
+    CheckoutCode,
+    CheckoutMode,
+    choose_checkouts,
+)
 from csorchestrator.domain.claims import ClaimCode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Reused, make_plan
 from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.step import Step
 
 SSH = "git@github.com:cscosine/csCore.git"
 HTTPS = "https://github.com/cscosine/csCore"
@@ -48,3 +57,44 @@ def test_the_clean_mode_is_destructive_at_every_run() -> None:
     assert _checkout().default == CHECKOUT and not CHECKOUT.destructive
     assert _checkout(mode=CheckoutMode.CLEAN).default == CHECKOUT_CLEAN_MODE and CHECKOUT_CLEAN_MODE.destructive
     assert [a.name for a in _checkout().extras] == ["status", "diff", "clean"]
+
+
+def test_the_run_mode_then_each_checkouts_own_choice() -> None:
+    steps = [_checkout("a"), _checkout("b", folder=PurePosixPath("src/b")), Step(id="other")]
+    chosen = choose_checkouts(
+        steps, run_mode=CheckoutMode.KEEP, choices={"b": CheckoutChoice(mode=CheckoutMode.CLEAN, ref="dev")}
+    ).value
+    assert chosen is not None
+    a, b, other = chosen
+    assert isinstance(a, Checkout) and isinstance(b, Checkout) and other == steps[2]
+    assert (a.mode, a.ref, b.mode, b.ref) == (CheckoutMode.KEEP, "main", CheckoutMode.CLEAN, "dev")
+    assert b.default == CHECKOUT_CLEAN_MODE  # clean: destructive at every run
+    back = choose_checkouts([b], run_mode=CheckoutMode.UPDATE, choices={}).value
+    assert back is not None and back[0].default == CHECKOUT
+
+
+def test_a_folder_of_ones_own_is_kept_as_it_is() -> None:
+    (chosen,) = (
+        choose_checkouts(
+            [_checkout()], run_mode=CheckoutMode.CLEAN, choices={"core": CheckoutChoice(local_path=Path("/w/csCore"))}
+        ).value
+        or ()
+    )
+    assert isinstance(chosen, Checkout) and chosen.local_path == Path("/w/csCore")
+    assert chosen.mode is CheckoutMode.KEEP and chosen.claims() == () and chosen.validate() == ()
+    assert [d.code for d in _checkout(local_path=Path("/w/csCore")).validate()] == [CheckoutCode.LOCAL_PATH]  # update
+    relative = _checkout(local_path=Path("csCore"), mode=CheckoutMode.KEEP)
+    assert [d.code for d in relative.validate()] == [CheckoutCode.LOCAL_PATH]
+
+
+def test_a_choice_for_a_step_that_is_not_a_checkout_is_an_error() -> None:
+    result = choose_checkouts([_checkout(), Step(id="other")], run_mode=None, choices={"other": CheckoutChoice()})
+    (error,) = result.errors
+    assert error.code is CheckoutCode.CHOICE_UNKNOWN and error.hint == "the checkouts: core"
+
+
+def test_a_choice_over_another() -> None:
+    mine = CheckoutChoice(ref="dev")
+    assert mine.over(CheckoutChoice(ref="main", mode=CheckoutMode.KEEP)) == CheckoutChoice(
+        ref="dev", mode=CheckoutMode.KEEP
+    )

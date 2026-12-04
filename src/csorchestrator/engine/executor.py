@@ -1,16 +1,18 @@
-"""The executor: runs a plan, one action at a time, on the caller's thread or a worker thread (B18).
+"""The executor: runs a plan on the caller's thread or a worker thread (B18).
 
 The same for every backend. Before anything runs, the backend's preflight (a handler for every selected step, what
-only the backend can check). Each call into the backend is guarded (B19). After a failure or a stop the remaining
-steps are skipped with the reason. Every outcome is an event. An output (sink) that fails is dropped, never stops
-the run, and is told at once to the other outputs (``RunNotice``) and again at the end.
-"""
+only the backend can check). Consecutive steps of kinds declared concurrent (``Step.concurrent``), with no ``needs``
+between them, run at the same time in a bounded pool; the others one action at a time. Each call into the backend
+is guarded (B19). After a failure or a stop the remaining steps are skipped with the reason. Every outcome is an
+event. An output (sink) that fails is dropped, never stops the run, and is told at once to the other outputs
+(``RunNotice``) and again at the end."""
 
 import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +42,28 @@ from csorchestrator.foundation.cancel import CancellationToken
 
 C = TypeVar("C", bound=StepContext)
 T = TypeVar("T")
+
+CONCURRENT_STEPS = 6
+"""At most this many concurrent steps at once (checkouts: network and disk bound)."""
+
+
+def concurrent_groups(entries: Sequence[PlanEntry]) -> list[tuple[PlanEntry, ...]]:
+    """The entries in groups run at the same time: consecutive concurrent kinds, none needing another of the group;
+    every other entry alone."""
+    groups: list[tuple[PlanEntry, ...]] = []
+    for entry in entries:
+        last = groups[-1] if groups else ()
+        joins = (
+            type(entry.step).concurrent
+            and last
+            and type(last[0].step).concurrent
+            and not set(entry.step.needs) & {e.step.id for e in last}
+        )
+        if joins:
+            groups[-1] = (*last, entry)
+        else:
+            groups.append((entry,))
+    return groups
 
 
 def new_run_id() -> str:
@@ -106,8 +130,11 @@ class Executor(Generic[C]):
             return self._finish(Status.FAILED, started, (*problems, backend_run.diagnostic))
 
         status = Status.SUCCESS
-        for entry in self.plan.entries:
-            status = self._entry(entry, backend_run, status)
+        for group in concurrent_groups(self.plan.entries):
+            if len(group) == 1:
+                status = self._entry(group[0], backend_run, status)
+            else:
+                status = self._group(group, backend_run, status)
         if self.token.cancelled:
             status = Status.INTERRUPTED
 
@@ -116,6 +143,26 @@ class Executor(Generic[C]):
         if _has_errors(ending) and status is Status.SUCCESS:
             status = Status.FAILED
         return self._finish(status, started, (*problems, *ending))
+
+    def _group(self, group: tuple[PlanEntry, ...], backend_run: BackendRun[C], status: Status) -> Status:
+        """Run the entries of a group at the same time; after a failure, those not started yet are skipped."""
+        lock = threading.Lock()
+        current = [status]
+
+        def one(entry: PlanEntry) -> None:
+            with lock:
+                before = current[0]
+            after = self._entry(entry, backend_run, before)
+            with lock:
+                if current[0] is Status.SUCCESS:
+                    current[0] = after
+
+        with ThreadPoolExecutor(
+            max_workers=min(CONCURRENT_STEPS, len(group)), thread_name_prefix=f"csorchestrator-{self.run_id}"
+        ) as pool:
+            for future in [pool.submit(one, entry) for entry in group]:
+                future.result()  # a bug in the executor itself: raised here, as from a step run alone
+        return current[0]
 
     def _entry(self, entry: PlanEntry, backend_run: BackendRun[C], status: Status) -> Status:
         """Run or skip one entry; the run's status after it."""

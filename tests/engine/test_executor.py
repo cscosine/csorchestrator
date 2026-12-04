@@ -2,6 +2,8 @@ import json
 import threading
 from pathlib import Path
 
+import pytest
+
 from csorchestrator.backends.backend import BackendCode, BackendRun, RunInfo
 from csorchestrator.backends.local import LocalBackend, LocalCode, LocalContext, LocalRun
 from csorchestrator.domain.claims import ClaimCode, ClaimTable
@@ -24,12 +26,13 @@ from csorchestrator.domain.profile import ALL, NamedActions, Profile, Selection,
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
+from csorchestrator.engine import executor as executor_module
 from csorchestrator.engine.bus import EventBus
-from csorchestrator.engine.executor import Executor
+from csorchestrator.engine.executor import Executor, concurrent_groups
 from csorchestrator.engine.guard import EngineCode
 from csorchestrator.engine.run_record import RunRecordSink
 from csorchestrator.foundation.cancel import CancellationToken
-from tests.engine.fakes import Checkout, Echo, Fail, FakeCode, Raise, Shell, Unhandled, Unpack, backend
+from tests.engine.fakes import BARRIERS, Checkout, Echo, Fail, FakeCode, Meet, Raise, Shell, Unhandled, Unpack, backend
 
 
 def _plan(steps: list[Step], profile: Profile = ALL) -> Plan:
@@ -290,3 +293,38 @@ def test_a_backend_run_is_typed_by_its_context(tmp_path: Path) -> None:
     )
     run: BackendRun[LocalContext] = backend.begin(info)
     assert isinstance(run.context(Step(id="s"), Action(name="run")), LocalContext)
+
+
+def test_consecutive_concurrent_steps_without_needs_between_them_are_one_group() -> None:
+    steps: list[Step] = [
+        Meet(id="a", barrier="x"),
+        Meet(id="b", barrier="x"),
+        Meet(id="c", barrier="x", needs=("a",)),  # needs one of the group: a new one
+        Meet(id="d", barrier="x"),
+        Echo(id="e"),
+        Meet(id="f", barrier="x"),
+    ]
+    groups = concurrent_groups(_plan(steps).entries)
+    assert [[e.step.id for e in g] for g in groups] == [["a", "b"], ["c", "d"], ["e"], ["f"]]
+
+
+def test_a_group_runs_at_the_same_time(tmp_path: Path) -> None:
+    BARRIERS["three"] = threading.Barrier(3)
+    events, _ = _run(tmp_path, [Meet(id=f"m{i}", barrier="three") for i in range(3)])
+    assert _finished(events).status is Status.SUCCESS
+    started = [e.step.id for e in events if isinstance(e, StepStarted)]
+    assert sorted(started) == ["m0", "m1", "m2"]
+    first_end = next(i for i, e in enumerate(events) if isinstance(e, StepFinished))
+    assert sum(isinstance(e, StepStarted) for e in events[:first_end]) == 3  # all started before one ended
+
+
+def test_after_a_failure_in_a_group_the_steps_not_started_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor_module, "CONCURRENT_STEPS", 1)  # one at a time: the order is known
+    BARRIERS["one"] = threading.Barrier(1)
+    steps: list[Step] = [Meet(id="a", barrier="one", fail=True), Meet(id="b", barrier="one"), Echo(id="c")]
+    events, _ = _run(tmp_path, steps)
+    skipped = [(e.step.id, e.reason) for e in events if isinstance(e, StepSkipped)]
+    assert skipped == [("b", SkipReason.EARLIER_FAILURE), ("c", SkipReason.EARLIER_FAILURE)]
+    assert _finished(events).status is Status.FAILED

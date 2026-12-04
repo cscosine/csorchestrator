@@ -16,6 +16,7 @@ GITHUB_HOST = "github.com"
 class GitHubCheckoutCode(StrEnum):
     NOT_ON_GITHUB = "checkout.github.host"
     LOCAL_ONLY = "checkout.github.local-only"
+    LOCAL_PATH = "checkout.github.local-path"
 
 
 def checkout_fragment(step: Checkout, context: GitHubContext) -> Result[None]:
@@ -25,6 +26,16 @@ def checkout_fragment(step: Checkout, context: GitHubContext) -> Result[None]:
                 Diagnostic.error(
                     GitHubCheckoutCode.LOCAL_ONLY,
                     f"the {context.action.name!r} extra of a checkout is for a local checkout, not a workflow",
+                    step=step.key,
+                )
+            ]
+        )
+    if step.local_path is not None:
+        return Result.failure(
+            [
+                Diagnostic.error(
+                    GitHubCheckoutCode.LOCAL_PATH,
+                    f"{step.local_path} is a folder of this machine: a workflow checks out {step.url}",
                     step=step.key,
                 )
             ]

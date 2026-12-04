@@ -1,6 +1,7 @@
 """Steps: data only (B1). A kind of step subclasses ``Step`` with its own fields; backends hold the handlers."""
 
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from csorchestrator.domain.claims import Claim
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -41,6 +42,10 @@ class Step:
     default: Action = DEFAULT_ACTION
     extras: tuple[Action, ...] = field(default=())
     scope: Scope = COMMON
+
+    concurrent: ClassVar[bool] = False
+    """A kind whose steps may run at the same time as each other (e.g. checkouts): the executor runs consecutive
+    steps of such kinds, with no ``needs`` between them, in a bounded pool."""
 
     @property
     def key(self) -> StepKey:

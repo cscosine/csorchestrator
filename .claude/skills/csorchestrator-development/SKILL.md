@@ -60,6 +60,11 @@ foundation    file system, git, hashing, processes
   one). Its own step kinds have their handlers in `backends/builtin.py`, in every backend (a test
   checks each kind of `domain`); a project's own kinds come as `Recipe.extensions` (the smoke project's fake steps:
   local only).
+- The developer's choices change steps before the plan, never the recipe: `Session.steps(profile, mode)` applies
+  the run-wide mode, then per checkout the profile's mode, then `[repos.<id>]` of `cs-workspace.local.toml`
+  (`domain.checkout.choose_checkouts`); validation, claims, `describe` and the destructive confirmation see the
+  chosen steps. A kind whose steps do not depend on each other sets `concurrent = True`: the executor groups
+  consecutive ones without `needs` between them (`engine.executor.concurrent_groups`).
 - Commands get no stdin: a command that asks a question fails instead of hanging.
 
 ## Commands

@@ -300,3 +300,19 @@ def test_the_token_comes_from_the_environment_for_https_only(tmp_path: Path, mon
     assert _auth(tmp_path, https, None) is None
     monkeypatch.delenv("CS_TEST_TOKEN")
     assert _auth(tmp_path, https, "CS_TEST_TOKEN") is None
+
+
+# --- a checkout of the developer's ---
+
+
+def test_your_own_checkout_is_used_as_it_is_never_cloned_or_cleaned(tmp_path: Path, repo: TestRepo) -> None:
+    mine = tmp_path / "mine"
+    step = _step(repo, local_path=mine, mode=CheckoutMode.KEEP)
+    missing = Run(tmp_path, step)
+    assert missing.codes == [CheckoutRunCode.LOCAL_PATH] and not mine.exists()
+    git(tmp_path, "clone", "--quiet", str(repo.origin), str(mine))
+    (mine / "STATUS.txt").write_text("mine", encoding="utf-8")
+    run = Run(tmp_path, step)
+    assert run.result.ok and run.codes == [CheckoutRunCode.KEPT] and f"your own checkout: {mine}" in run.log
+    assert Run(tmp_path, step, action=CLEAN).codes == [CheckoutRunCode.LOCAL_PATH]
+    assert (mine / "STATUS.txt").read_text(encoding="utf-8") == "mine" and not (tmp_path / FOLDER).exists()

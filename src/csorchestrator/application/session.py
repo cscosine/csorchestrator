@@ -9,13 +9,15 @@ from typing import Any
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.backend import Backend
+from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode, choose_checkouts
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import EventBus, Sink
 from csorchestrator.engine.executor import Executor, RunningExecution
 from csorchestrator.engine.history import KEEP, RunHistory
-from csorchestrator.engine.profiles import Available, available_profiles, find_profile
+from csorchestrator.engine.profiles import Available, find_profile, load_local, profiles_by_origin
 from csorchestrator.engine.run_record import RunRecordSink
 
 
@@ -25,31 +27,55 @@ class Session:
     workspace: Path
     available: tuple[Available, ...]
     backends: Mapping[BackendKind, Backend[Any]]
+    repos: Mapping[str, CheckoutChoice]
+    """The developer's choices per checkout (``[repos.<id>]`` of ``cs-workspace.local.toml``)."""
 
     @staticmethod
     def open(recipe: Recipe, project: Path, workspace: Path) -> Result["Session"]:
-        """The profiles of ``project`` (its ``cs-workspace.local.toml``) and every backend with the recipe's
-        extensions (a step kind handled twice fails here); the workspace is the caller's to create."""
-        available = available_profiles(recipe.profiles, project)
+        """The profiles and choices of ``project`` (its ``cs-workspace.local.toml``) and every backend with the
+        recipe's extensions (a step kind handled twice fails here); the workspace is the caller's to create."""
+        local = load_local(project)
+        if local.value is None:
+            return Result.failure(local.diagnostics)
+        available = profiles_by_origin(recipe.profiles, local.value.profiles)
         backends = {kind: make_backend(kind, recipe.extensions) for kind in BackendKind}
         problems = (*available.diagnostics, *(d for b in backends.values() for d in b.diagnostics))
         if available.value is None or any(b.value is None for b in backends.values()):
             return Result.failure(problems)
         made = {kind: b.value for kind, b in backends.items() if b.value is not None}
-        return Result.success(Session(recipe=recipe, workspace=workspace, available=available.value, backends=made))
+        return Result.success(
+            Session(
+                recipe=recipe, workspace=workspace, available=available.value, backends=made, repos=local.value.repos
+            )
+        )
 
     @property
     def history(self) -> RunHistory:
         return RunHistory(self.workspace)
 
-    def plan(self, profile_name: str) -> Result[Plan]:
+    def plan(self, profile_name: str, mode: CheckoutMode | None = None) -> Result[Plan]:
         profile = find_profile(self.available, profile_name)
         if profile.value is None:
             return Result.failure(profile.diagnostics)
-        return self.plan_for(profile.value)
+        return self.plan_for(profile.value, mode)
 
-    def plan_for(self, profile: Profile) -> Result[Plan]:
-        return make_plan(self.recipe.steps, profile, self.recipe.rules)
+    def plan_for(self, profile: Profile, mode: CheckoutMode | None = None) -> Result[Plan]:
+        """``mode``: of every checkout in this run (the per-checkout choices of the profile and of the developer's
+        file are over it)."""
+        steps = self.steps(profile, mode)
+        if steps.value is None:
+            return Result.failure(steps.diagnostics)
+        return make_plan(steps.value, profile, self.recipe.rules)
+
+    def steps(self, profile: Profile | None = None, mode: CheckoutMode | None = None) -> Result[tuple[Step, ...]]:
+        """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, then
+        the developer's choices."""
+        from_profile = {i: CheckoutChoice(mode=m) for i, m in (profile.checkout_modes if profile else ())}
+        choices = {
+            i: self.repos.get(i, CheckoutChoice()).over(from_profile.get(i, CheckoutChoice()))
+            for i in {*from_profile, *self.repos}
+        }
+        return choose_checkouts(self.recipe.steps, run_mode=mode, choices=choices)
 
     def start(
         self, plan: Plan, sinks: Sequence[Sink], backend: BackendKind = BackendKind.LOCAL
