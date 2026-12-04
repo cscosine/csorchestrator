@@ -19,6 +19,7 @@ from csorchestrator.domain.step import Step
 
 SSH = "git@github.com:cscosine/csCore.git"
 HTTPS = "https://github.com/cscosine/csCore"
+OWN = Path(Path.cwd().anchor, "w", "csCore")  # absolute on every platform (with a drive on Windows)
 
 
 def _checkout(step_id: str = "core", **fields: object) -> Checkout:
@@ -76,13 +77,13 @@ def test_the_run_mode_then_each_checkouts_own_choice() -> None:
 def test_a_folder_of_ones_own_is_kept_as_it_is() -> None:
     (chosen,) = (
         choose_checkouts(
-            [_checkout()], run_mode=CheckoutMode.CLEAN, choices={"core": CheckoutChoice(local_path=Path("/w/csCore"))}
+            [_checkout()], run_mode=CheckoutMode.CLEAN, choices={"core": CheckoutChoice(local_path=OWN)}
         ).value
         or ()
     )
-    assert isinstance(chosen, Checkout) and chosen.local_path == Path("/w/csCore")
+    assert isinstance(chosen, Checkout) and chosen.local_path == OWN
     assert chosen.mode is CheckoutMode.KEEP and chosen.claims() == () and chosen.validate() == ()
-    assert [d.code for d in _checkout(local_path=Path("/w/csCore")).validate()] == [CheckoutCode.LOCAL_PATH]  # update
+    assert [d.code for d in _checkout(local_path=OWN).validate()] == [CheckoutCode.LOCAL_PATH]  # update
     relative = _checkout(local_path=Path("csCore"), mode=CheckoutMode.KEEP)
     assert [d.code for d in relative.validate()] == [CheckoutCode.LOCAL_PATH]
 
