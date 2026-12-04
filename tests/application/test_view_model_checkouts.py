@@ -203,10 +203,48 @@ def test_save_the_choices_as_a_profile(tmp_path: Path) -> None:
     beta = state.row(BETA).checkout
     assert beta is not None and (beta.mode, beta.chosen) == (CheckoutMode.KEEP, None)  # the profile's now
     text = (vm._session.project / LOCAL_FILE).read_text(encoding="utf-8")
-    assert "from profile 'all'" in text and '[profiles.mine.repos.beta]\nmode = "keep"' in text
-    assert "[profiles.mine.repos.gamma]\ndepth = 0" in text
+    assert "from profile" not in text and '[profiles.mine.repos.beta]\nmode = "keep"' in text  # it stands alone
+    assert "[profiles.mine.repos.gamma]\ndepth = 0" in text and state.own
     again = vm.save_profile("mine")
     assert isinstance(again, Refused) and "already a profile 'mine'" in again.diagnostics[0].message
+
+    vm.set_checkout_ref("v0.0.1", ALPHA)  # Save: over the profile
+    assert vm.state().unsaved and isinstance(vm.overwrite_profile(), Done) and not vm.state().unsaved
+    assert '[profiles.mine.repos.alpha]\nref = "v0.0.1"' in (vm._session.project / LOCAL_FILE).read_text()
+
+    assert isinstance(vm.duplicate_profile("copy"), Done) and vm.state().profile == "mine"
+    assert isinstance(vm.rename_profile("renamed"), Done) and vm.state().profile == "renamed"
+    names = {a.profile.name for a in vm.state().profiles}
+    assert {"copy", "renamed"} <= names and "mine" not in names
+
+    vm.set_checkout_mode(CheckoutMode.RESET, BETA)
+    assert isinstance(vm.discard_choices(), Done) and not vm.state().unsaved
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and beta.mode is CheckoutMode.KEEP  # the profile's, as saved
+
+    asked = vm.delete_profile()
+    assert isinstance(asked, Confirm) and asked.question.startswith("delete profile renamed")
+    assert isinstance(asked.go(), Done) and vm.state().profile == "all"
+    assert "renamed" not in {a.profile.name for a in vm.state().profiles}
+    refused = vm.delete_profile()  # all: not the developer's
+    assert isinstance(refused, Refused) and refused.diagnostics[0].code is ViewCode.NOT_OWN
+
+
+def test_a_run_records_the_values_it_used(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    vm.set_checkout_ref("v0.0.1", ALPHA)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    alpha = vm.state().row(ALPHA)
+    used = {s.name: (s.value, s.origin) for s in alpha.ran_with}
+    assert used["ref"] == ("v0.0.1", "chosen here") and used["mode"] == ("update", "recipe")
+    assert used["folder"] == ("src/alpha", "recipe") and used["depth"] == ("full", "recipe")
+    assert "ref: v0.0.1 (chosen here)" in presentation.step_details(alpha)
+    record = vm.state().runs[0]
+    assert {s.name: s.origin for s in record.settings["alpha"]}["ref"] == "chosen here"
+    vm.set_checkout_ref(None, ALPHA)
+    vm.view(record.run_id)  # a past run: what it used, from its record
+    past = vm.state().row(ALPHA)
+    assert {s.name: s.value for s in past.ran_with}["ref"] == "v0.0.1"
 
 
 def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:

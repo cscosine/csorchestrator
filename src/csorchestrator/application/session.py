@@ -19,8 +19,9 @@ from csorchestrator.engine.bus import EventBus, Sink
 from csorchestrator.engine.executor import Executor, RunningExecution
 from csorchestrator.engine.history import KEEP, RunHistory
 from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile, load_local, profiles_by_origin
+from csorchestrator.engine.profiles import Origin as ProfileOrigin
 from csorchestrator.engine.run_record import RunRecordSink
-from csorchestrator.engine.save_profile import save_profile
+from csorchestrator.engine.save_profile import edit_profile, save_profile
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,6 +66,19 @@ class Session:
         if saved.value is None:
             return Result.failure(saved.diagnostics)
         return Session.open(self.recipe, self.project, self.workspace)
+
+    def edit_profile(self, name: str, profile: Profile | None, comment: str) -> Result["Session"]:
+        """Overwrite (``profile`` named ``name``), rename (named otherwise) or delete (``None``) one of the
+        developer's profiles in their file; the session with the profiles as they are then."""
+        taken = {a.profile.name for a in self.available} - {name}
+        edited = edit_profile(self.project, name, profile, taken=taken, comment=comment)
+        if edited.value is None:
+            return Result.failure(edited.diagnostics)
+        return Session.open(self.recipe, self.project, self.workspace)
+
+    def own(self, name: str) -> bool:
+        """A profile of the developer's file: it can be overwritten, renamed and deleted."""
+        return any(a.profile.name == name and a.origin is ProfileOrigin.LOCAL for a in self.available)
 
     @property
     def history(self) -> RunHistory:
@@ -141,13 +155,20 @@ class Session:
         return found
 
     def start(
-        self, plan: Plan, sinks: Sequence[Sink], backend: BackendKind = BackendKind.LOCAL
+        self,
+        plan: Plan,
+        sinks: Sequence[Sink],
+        backend: BackendKind = BackendKind.LOCAL,
+        origins: Mapping[str, Mapping[str, Origin]] | None = None,
     ) -> RunningExecution[Any]:
         """Prune the history, then run ``plan`` on ``backend`` on a worker thread: ``sinks`` and the run record see
-        its events."""
+        its events; ``origins`` (``origins()``): where each checkout value comes from, in the record."""
         self.history.prune(keep=KEEP - 1)  # with this run: KEEP
         bus = EventBus()
-        bus.subscribe(RunRecordSink(self.workspace))  # first: at the end of the run, the others can read its record
+        named = {i: {k: o.where for k, o in values.items()} for i, values in (origins or {}).items()}
+        bus.subscribe(
+            RunRecordSink(self.workspace, named)
+        )  # first: at the end of the run, the others can read its record
         for sink in sinks:
             bus.subscribe(sink)
         return Executor(plan=plan, backend=self.backends[backend], bus=bus, workspace=self.workspace).start()

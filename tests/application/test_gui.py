@@ -59,18 +59,21 @@ def _button(window: MainWindow, text: str) -> QPushButton:
 class Answers:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.yes = True
-        self.on_close = QMessageBox.StandardButton.Discard  # the answer to the unsaved choices, on close
+        self.leave: str | None = "discard"  # the answer to the choices not saved, on leaving a profile or closing
         self.questions: list[str] = []
         self.warnings: list[str] = []
         monkeypatch.setattr(QMessageBox, "question", self._question)
         monkeypatch.setattr(QMessageBox, "warning", self._warning)
+        monkeypatch.setattr(MainWindow, "ask_leave", self._leave)
+
+    def _leave(self, question: str, *, own: bool) -> str | None:  # set on the class, called unbound: no window
+        self.questions.append(question)
+        return self.leave
 
     def _question(
         self, parent: object, title: str, text: str, *args: object, **kwargs: object
     ) -> QMessageBox.StandardButton:
         self.questions.append(text)
-        if args:  # buttons of its own: the question on close
-            return self.on_close
         return QMessageBox.StandardButton.Yes if self.yes else QMessageBox.StandardButton.No
 
     def _warning(self, parent: object, title: str, text: str) -> QMessageBox.StandardButton:
@@ -235,7 +238,7 @@ def test_a_group_of_checkouts_and_their_modes(
     qt.processEvents()
     assert not window.step_path.isHidden() and "v0.0.1" in window.step_ref.completer().model().stringList()  # type: ignore[attr-defined]
     window.step_ref.setText("main")
-    window.step_ref.returnPressed.emit()
+    window.step_ref.editingFinished.emit()
     _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
     assert window.step_mode.itemText(0) == "mode: default (update, recipe)"
     assert window.step_mode.itemText(1) == "mode: update [recipe]"
@@ -243,15 +246,17 @@ def test_a_group_of_checkouts_and_their_modes(
     _until(qt, lambda: "ref: v0.0.1\n" in window.details_text())
     assert window.step_ref.text() == ""  # filled again
     window.step_ref.setText("main")
-    window.step_ref.returnPressed.emit()
+    window.step_ref.editingFinished.emit()
     _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
 
-    answers.on_close = QMessageBox.StandardButton.Cancel
-    assert not window.close()  # cancelled
-    assert answers.questions[-1].startswith("The checkout choices made here are in no profile")
-    monkeypatch.setattr(window, "ask_profile_name", lambda: "mine")
-    window.save_button.click()
+    answers.leave = None
+    assert not window.close()  # stayed
+    assert answers.questions[-1].startswith("The choices made here are not saved in profile all. all is not")
+    window.profile.setCurrentText("happy" if window.profile.findText("happy") >= 0 else "all")
+    monkeypatch.setattr(window, "ask_profile_name", lambda prompt: "mine")
+    window.profile_actions["save-as"].trigger()
     _until(qt, lambda: window.profile.currentText() == "mine")
+    assert not window.profile_actions["discard"].isEnabled() and window.profile_actions["rename"].isEnabled()
     assert not window.vm.state().unsaved and "[profiles.mine]" in (session.project / LOCAL_FILE).read_text()
     asked = len(answers.questions)
     assert window.close()

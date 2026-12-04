@@ -10,6 +10,7 @@ Informational only: nothing reads it to decide what runs (B17). ``RunHistory`` r
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from csorchestrator.domain.events import (
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan
+from csorchestrator.domain.step import Step
 from csorchestrator.foundation.files import write_text_atomic
 
 RUNS = Path(".csorchestrator") / "runs"
@@ -70,8 +72,11 @@ def _diagnostic(d: Diagnostic) -> dict[str, Any]:
 class RunRecordSink:
     """A sink: writes the run folder of each run it sees."""
 
-    def __init__(self, workspace: Path) -> None:
+    def __init__(self, workspace: Path, origins: Mapping[str, Mapping[str, str]] | None = None) -> None:
+        """``origins``: per step id, where each of its settings comes from (``profile mine``); absent: the
+        recipe."""
         self.workspace = workspace
+        self.origins = origins or {}
         self.folder: Path | None = None
         self._record: dict[str, Any] = {}
         self._numbers: dict[StepKey, int] = {}
@@ -80,6 +85,14 @@ class RunRecordSink:
         self._logs: dict[tuple[StepKey, str], IO[str]] = {}
         self._log_paths: dict[tuple[StepKey, str], str] = {}
         self._current: dict[StepKey, str] = {}
+
+    def _settings(self, step: Step) -> dict[str, Any]:
+        values = [{"name": n, "value": v, "from": self._origin(step.id, n)} for n, v in step.settings()]
+        return {"step": _step(step.key), "values": values}
+
+    def _origin(self, step_id: str, name: str) -> str:
+        origins = self.origins.get(step_id, {})
+        return origins.get("path" if name == "folder" else name, "recipe")
 
     @property
     def path(self) -> Path | None:
@@ -102,6 +115,17 @@ class RunRecordSink:
                     "state": RUNNING,
                     "steps": [],
                     "notices": [],
+                    "settings": [
+                        {
+                            "step": _step(e.step.key),
+                            "values": [
+                                {"name": n, "value": v, "from": self._origin(e.step.id, n)}
+                                for n, v in e.step.settings()
+                            ],
+                        }
+                        for e in plan.entries
+                        if e.step.settings()
+                    ],
                 }
                 self._write()
             case StepStarted(step=step, action=action):

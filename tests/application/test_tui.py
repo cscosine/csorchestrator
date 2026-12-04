@@ -9,7 +9,7 @@ from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tree
 
 from csorchestrator.application.tui import CsorchestratorTui
-from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, NameScreen, QuitScreen
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, LeaveScreen, NameScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
@@ -250,10 +250,10 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
 
             await pilot.press("q")  # choices in no profile: asked first
             await pilot.pause()
-            assert isinstance(app.screen, QuitScreen)
+            assert isinstance(app.screen, LeaveScreen) and not app.screen.own  # all: Save as only
             await pilot.click("#stay")
             await pilot.pause()
-            await pilot.click("#save")
+            app.query_one("#profile-menu", Select).value = "save-as"
             await pilot.pause()
             assert isinstance(app.screen, NameScreen)
             name = app.screen.query_one("#name", Input)
@@ -261,6 +261,19 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             await name.action_submit()
             await _until(pilot, lambda: app.query_one("#profile", Select).value == "mine")
             assert not app.vm.state().unsaved and "[profiles.mine]" in (app.session.project / LOCAL_FILE).read_text()
+
+            ref.focus()
+            ref.value = "dev"  # typed, not applied: marked; leaving the field applies it
+            await pilot.pause()
+            assert ref.has_class("pending")
+            tree.focus()
+            await _until(pilot, lambda: app.vm.state().unsaved)
+            assert not ref.has_class("pending")
+            app.query_one("#profile", Select).value = "all"  # leaving mine: asked first
+            await pilot.pause()
+            assert isinstance(app.screen, LeaveScreen) and app.screen.own
+            await pilot.click("#discard")
+            await _until(pilot, lambda: app.vm.state().profile == "all" and not app.vm.state().unsaved)
             await pilot.press("q")  # nothing unsaved: quits
 
     asyncio.run(scenario())

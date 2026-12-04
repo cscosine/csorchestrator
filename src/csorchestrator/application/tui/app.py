@@ -9,7 +9,7 @@ The view-model wakes the app from the run's worker by posting a message (thread-
 its own thread and redraws what changed.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import ClassVar, assert_never
 
@@ -145,7 +145,7 @@ class ConfirmScreen(ModalScreen[bool]):
 
 
 class NameScreen(ModalScreen[str | None]):
-    """A name for the profile to save; ``None``: cancelled (Escape)."""
+    """A profile name; ``None``: cancelled (Escape)."""
 
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "cancel")]
     DEFAULT_CSS = """
@@ -155,12 +155,16 @@ class NameScreen(ModalScreen[str | None]):
     #answers Button { margin-right: 2; }
     """
 
+    def __init__(self, prompt: str) -> None:
+        super().__init__()
+        self.prompt = prompt
+
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static("Save the profile and the choices made here, as a new profile (cs-workspace.local.toml):")
+            yield Static(Text(self.prompt))
             yield Input(placeholder="its name: letters, digits, - and _", id="name")
             with Horizontal(id="answers"):
-                yield Button("Save", variant="primary", id="save")
+                yield Button("OK", variant="primary", id="save")
                 yield Button("Cancel", id="cancel")
 
     @on(Input.Submitted, "#name")
@@ -173,26 +177,37 @@ class NameScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class QuitScreen(ModalScreen[str]):
-    """Choices made here and in no profile: ``save``, ``quit`` or ``stay`` (Escape)."""
+class LeaveScreen(ModalScreen[str | None]):
+    """Choices not saved in the current profile, before leaving it: ``save`` (one's own profile only), ``save-as``,
+    ``discard``; ``None``: stay (Escape)."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "answer('stay')", "stay")]
-    DEFAULT_CSS = ConfirmScreen.DEFAULT_CSS.replace("ConfirmScreen", "QuitScreen")
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "stay", "stay")]
+    DEFAULT_CSS = ConfirmScreen.DEFAULT_CSS.replace("ConfirmScreen", "LeaveScreen")
+
+    def __init__(self, question: str, *, own: bool) -> None:
+        super().__init__()
+        self.question = question
+        self.own = own
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static("The checkout choices made here are in no profile yet: save them before quitting?")
+            yield Static(Text(self.question))
             with Horizontal(id="answers"):
-                yield Button("Save as profile…", variant="primary", id="save")
-                yield Button("Quit without saving", variant="error", id="quit")
+                if self.own:
+                    yield Button("Save", variant="primary", id="save")
+                yield Button("Save as…", variant="default" if self.own else "primary", id="save-as")
+                yield Button("Discard", variant="error", id="discard")
                 yield Button("Stay", id="stay")
+
+    def on_mount(self) -> None:
+        self.query_one("#save" if self.own else "#save-as", Button).focus()
 
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id or "stay")
+        self.dismiss(None if event.button.id == "stay" else event.button.id)
 
-    def action_answer(self, answer: str) -> None:
-        self.dismiss(answer)
+    def action_stay(self) -> None:
+        self.dismiss(None)
 
 
 class ActionButton(Button):
@@ -223,6 +238,7 @@ class CsorchestratorTui(App[None]):
     #choices-reset { height: auto; }
     #choices-reset Button { margin-right: 1; }
     #choices Input { width: 1fr; }
+    Input.pending { border: tall $warning; }
     #bar #shown { width: 52; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
@@ -254,6 +270,7 @@ class CsorchestratorTui(App[None]):
         self._profiles_shown: tuple[str, ...] = ()
         self._choices_for: Keys | None = None  # the selection the text fields were filled for
         self._details_lines: list[str] = []
+        self._profile_menu: tuple[tuple[str, str], ...] = ()
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
         self._options_shown: dict[str | None, list[tuple[str, presentation.Option]]] = {}
 
@@ -266,7 +283,7 @@ class CsorchestratorTui(App[None]):
             yield Select(profiles, value=ALL.name, allow_blank=False, id="profile")
             yield Button("Run", variant="success", id="run")
             yield Button("Stop", variant="error", id="stop", disabled=True)
-            yield Button("Save…", id="save", tooltip="save the profile with the choices made here, as a new profile")
+            yield Select([], prompt="Profile…", id="profile-menu")
             yield Select(
                 [(label, value) for value, label, _ in presentation.CLEAN_CHOICES], prompt="Clean…", id="clean"
             )
@@ -458,7 +475,13 @@ class CsorchestratorTui(App[None]):
         self.query_one("#clean", Select).disabled = not idle
         self.query_one("#every-choice", Select).disabled = not idle
         self.query_one("#profile", Select).disabled = not idle
-        self.query_one("#save", Button).disabled = not idle
+        menu = self.query_one("#profile-menu", Select)
+        menu.disabled = not idle
+        entries = tuple((label, value) for value, label, _ in presentation.profile_actions(state))
+        if entries != self._profile_menu:
+            self._profile_menu = entries
+            with menu.prevent(Select.Changed):
+                menu.set_options(entries)
         self._draw_profiles()
         self.query_one("#stop", Button).disabled = not self.vm.running
 
@@ -588,8 +611,19 @@ class CsorchestratorTui(App[None]):
 
     @on(Select.Changed, "#profile")
     def _profile(self, event: Select.Changed) -> None:
-        if not self.vm.running and not self.vm.state().read_only:
-            self._handle(self.vm.preview(str(event.value)))
+        if self.vm.running or self.vm.state().read_only:
+            return
+        name, current = str(event.value), self.vm.state().profile or ALL.name
+        if name == current:
+            self._handle(self.vm.preview(name))
+            return
+
+        def stay() -> None:
+            picker = self.query_one("#profile", Select)
+            with picker.prevent(Select.Changed):
+                picker.value = current
+
+        self._leave_then(f"switching to profile {name}", lambda: self._handle(self.vm.preview(name)), stay)
 
     @on(Select.Changed, "#problem-filter")
     def _problem_filter(self) -> None:
@@ -649,27 +683,91 @@ class CsorchestratorTui(App[None]):
         self._draw_step_mode(self._rows(), locked=self.vm.running or self.vm.state().read_only)
 
     @on(Input.Submitted, "#step-ref")
-    def _step_ref(self, event: Input.Submitted) -> None:
-        if presentation.all_checkouts(self._rows()):
-            self._handle(self.vm.set_checkout_ref(event.value, *self.selected))
+    @on(Input.Blurred, "#step-ref")
+    def _step_ref(self) -> None:
+        """Enter, or the field left: the ref applied (when it changed)."""
+        rows = self._rows()
+        value = self.query_one("#step-ref", Input).value
+        if presentation.all_checkouts(rows) and value.strip() != presentation.chosen_ref(rows):
+            self._handle(self.vm.set_checkout_ref(value, *self.selected))
+        self._mark_pending()
 
     @on(Input.Submitted, "#step-path")
-    def _step_path(self, event: Input.Submitted) -> None:
-        if presentation.all_checkouts(self._rows()):
-            path = Path(event.value.strip()).expanduser() if event.value.strip() else None
-            self._handle(self.vm.set_checkout_path(path, *self.selected))
+    @on(Input.Blurred, "#step-path")
+    def _step_path(self) -> None:
+        rows = self._rows()
+        value = self.query_one("#step-path", Input).value.strip()
+        if presentation.all_checkouts(rows) and value != presentation.chosen_path(rows):
+            self._handle(self.vm.set_checkout_path(Path(value).expanduser() if value else None, *self.selected))
+        self._mark_pending()
 
-    @on(Button.Pressed, "#save")
-    def _save(self) -> None:
-        self.push_screen(NameScreen(), self._saved)
+    @on(Input.Changed, "#step-ref, #step-path")
+    def _mark_pending(self) -> None:
+        """A value typed and not applied yet: marked, until Enter or the field is left."""
+        rows = self._rows()
+        for field, chosen in (
+            ("#step-ref", presentation.chosen_ref(rows)),
+            ("#step-path", presentation.chosen_path(rows)),
+        ):
+            widget = self.query_one(field, Input)
+            widget.set_class(widget.value.strip() != chosen, "pending")
 
-    def _saved(self, name: str | None, *, then_quit: bool = False) -> None:
-        if name is None:
+    @on(Select.Changed, "#profile-menu")
+    def _profile_menu_chosen(self, event: Select.Changed) -> None:
+        """A menu: what was chosen is done, then the prompt comes back."""
+        if event.value is Select.NULL:
             return
-        request = self.vm.save_profile(name)
-        self._handle(request)
-        if then_quit and isinstance(request, Done):
-            self._quit()
+        event.select.clear()
+        save_as = "Save the profile and the choices made here, as a new profile named:"
+        match str(event.value):
+            case "save":
+                self._handle(self.vm.overwrite_profile())
+            case "save-as":
+                self._ask_name(save_as, self.vm.save_profile)
+            case "duplicate":
+                self._ask_name("A copy of the profile, as it is saved, named:", self.vm.duplicate_profile)
+            case "rename":
+                self._ask_name("The new name of the profile:", self.vm.rename_profile)
+            case "delete":
+                self._handle(self.vm.delete_profile())
+            case "discard":
+                self._handle(self.vm.discard_choices())
+        self._choices_for = None
+
+    def _ask_name(self, prompt: str, then: Callable[[str], Request], after: Callable[[], None] | None = None) -> None:
+        def named(name: str | None) -> None:
+            if name is None:
+                return
+            request = then(name)
+            self._handle(request)
+            if after is not None and isinstance(request, Done):
+                after()
+
+        self.push_screen(NameScreen(prompt), named)
+
+    def _leave_then(self, leaving: str, after: Callable[[], None], stay: Callable[[], None]) -> None:
+        """Choices not saved in the current profile: asked what to do with them, then ``after`` (or ``stay``)."""
+        state = self.vm.state()
+        if not state.unsaved:
+            after()
+            return
+
+        def answered(answer: str | None) -> None:
+            match answer:
+                case "discard":
+                    self._handle(self.vm.discard_choices())
+                    after()
+                case "save":
+                    done = self.vm.overwrite_profile()
+                    self._handle(done)
+                    (after if isinstance(done, Done) else stay)()
+                case "save-as":
+                    prompt = "Save the profile and the choices made here, as a new profile named:"
+                    self.call_later(self._ask_name, prompt, self.vm.save_profile, after)
+                case _:
+                    stay()
+
+        self.push_screen(LeaveScreen(presentation.leave_question(state, leaving), own=state.own), answered)
 
     @on(Select.Changed, "#shown")
     def _shown(self, event: Select.Changed) -> None:
@@ -731,18 +829,9 @@ class CsorchestratorTui(App[None]):
             self._handle(self.vm.extra(event.button.step_action, *self.selected))
 
     async def action_quit(self) -> None:
-        """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left
+        """Choices not saved: asked what to do with them first. A run going on is stopped first: no process is left
         behind."""
-        if self.vm.state().unsaved:
-            self.push_screen(QuitScreen(), self._quit_answer)
-            return
-        self._quit()
-
-    def _quit_answer(self, answer: str | None) -> None:
-        if answer == "quit":
-            self._quit()
-        elif answer == "save":
-            self.push_screen(NameScreen(), lambda name: self._saved(name, then_quit=True))
+        self._leave_then("quitting", self._quit, lambda: None)
 
     def _quit(self) -> None:
         self.vm.stop()

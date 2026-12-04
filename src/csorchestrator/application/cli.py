@@ -74,7 +74,8 @@ def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitC
     if destructive and not args.yes and not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
         print("nothing done: destructive actions not confirmed (--yes to confirm)", file=console.err)
         return ExitCode.INVALID
-    running = console.session.start(plan, [ConsoleSink(console.out, console.err)])
+    origins = console.session.origins(plan.profile, _mode(args))
+    running = console.session.start(plan, [ConsoleSink(console.out, console.err)], origins=origins)
     try:
         while not running.wait(0.2):
             pass

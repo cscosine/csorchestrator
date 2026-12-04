@@ -1,5 +1,5 @@
 """Saving a profile into the developer's ``cs-workspace.local.toml`` (decision 7 of S1): appended, the text already
-there kept as it is (comments, order, layout).
+there kept as it is (comments, order, layout); and a profile of that file overwritten, renamed or deleted in place.
 
 Any profile can be saved: its selections (a step, a step in one variant, a tag, a group, every step; with their
 actions and variants) and its choices per checkout (path, ref, mode, depth). The new text is read back with the
@@ -40,6 +40,8 @@ class SaveCode(StrEnum):
     TAKEN = "profile.save.taken"
     NOT_SAVABLE = "profile.save.not-savable"
     FILE = "profile.save.file"
+    NOT_FOUND = "profile.save.not-found"
+    WRITTEN_OTHERWISE = "profile.save.written-otherwise"
 
 
 def save_profile(project: Path, profile: Profile, *, taken: Collection[str], comment: str) -> Result[Path]:
@@ -69,6 +71,91 @@ def save_profile(project: Path, profile: Profile, *, taken: Collection[str], com
     except OSError as e:
         return _failure(SaveCode.FILE, f"cannot write {path}: {e}")
     return Result.success(path)
+
+
+def edit_profile(
+    project: Path, name: str, profile: Profile | None, *, taken: Collection[str], comment: str
+) -> Result[Path]:
+    """Replace the developer's profile ``name`` by ``profile`` in place (``profile.name``: the same to overwrite,
+    another to rename; ``None``: delete it), its tables found by their headers (``[profiles.<name>]``,
+    ``[profiles.<name>.…]``) and the comment lines just above them; the rest of the file kept as it is. ``taken``:
+    the names in use besides ``name``. A profile written in another form is refused: edited in the file by hand."""
+    if profile is not None:
+        if not _NAME.fullmatch(profile.name):
+            return _failure(
+                SaveCode.NAME, f"profile name {profile.name!r}: letters, digits, '-' and '_' only", hint="e.g. my-debug"
+            )
+        if profile.name != name and profile.name in taken:
+            return _failure(SaveCode.TAKEN, f"there is already a profile {profile.name!r}", hint="choose another name")
+    path = project / LOCAL_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
+    except (OSError, UnicodeDecodeError) as e:
+        return _failure(SaveCode.FILE, f"cannot read {path}: {e}")
+    blocks = _blocks(lines, name)
+    if not blocks:
+        return _failure(
+            SaveCode.NOT_FOUND, f"no profile {name!r} in {path}", hint="only the profiles of that file can be changed"
+        )
+    new: list[str] = []
+    if profile is not None:
+        text = profile_text(profile)
+        if text.value is None:
+            return Result.failure(text.diagnostics)
+        new = [f"# {comment}\n", *text.value.splitlines(keepends=True), "\n"]
+    first, _ = blocks[0]
+    kept = [line for i, line in enumerate(lines) if not any(start <= i < end for start, end in blocks)]
+    after_lines = kept[:first] + new + kept[first:]
+    after = "".join(after_lines).rstrip("\n") + "\n" if any(line.strip() for line in after_lines) else ""
+    parsed = parse_local(after, path)
+    if parsed.value is None:
+        return Result.failure(parsed.diagnostics)
+    if (profile is None or profile.name != name) and any(p.name == name for p in parsed.value.profiles):
+        return _failure(
+            SaveCode.WRITTEN_OTHERWISE,
+            f"profile {name!r} is also written in another form in {path}",
+            hint="change it in the file",
+        )
+    try:
+        write_text_atomic(path, after)
+    except OSError as e:
+        return _failure(SaveCode.FILE, f"cannot write {path}: {e}")
+    return Result.success(path)
+
+
+_HEADER = re.compile(r'^\s*\[\s*profiles\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\s*[.\]]')
+_ANY_HEADER = re.compile(r"^\s*\[")
+
+
+def _blocks(lines: list[str], name: str) -> list[tuple[int, int]]:
+    """The line ranges ``[start, end)`` of profile ``name``'s tables: each from the comment lines just above its
+    header to the comment lines just above the next table not of it (blank lines in between go with it)."""
+    owners: list[tuple[int, bool]] = []  # each header: its line, of the profile or not
+    for i, line in enumerate(lines):
+        if not _ANY_HEADER.match(line):
+            continue
+        found = _HEADER.match(line)
+        owner = None
+        if found is not None:
+            owner = json.loads(f'"{found.group(1)}"') if found.group(1) is not None else found.group(2)
+        owners.append((i, owner == name))
+
+    def above(i: int) -> int:
+        while i > 0 and lines[i - 1].lstrip().startswith("#"):
+            i -= 1
+        return i
+
+    blocks: list[tuple[int, int]] = []
+    for n, (at, mine) in enumerate(owners):
+        if not mine:
+            continue
+        end = above(owners[n + 1][0]) if n + 1 < len(owners) else len(lines)
+        start = above(at)
+        if blocks and blocks[-1][1] >= start:  # the next table of the same profile: one block
+            blocks[-1] = (blocks[-1][0], end)
+        else:
+            blocks.append((start, end))
+    return blocks
 
 
 def profile_text(profile: Profile) -> Result[str]:

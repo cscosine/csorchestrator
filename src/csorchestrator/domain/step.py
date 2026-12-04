@@ -77,6 +77,11 @@ class Step:
         """What this step writes (B17); none by default."""
         return ()
 
+    def settings(self) -> tuple[tuple[str, str], ...]:
+        """The values a run of it uses, by name, as the run record keeps them (what a run used is read, not guessed);
+        none by default."""
+        return ()
+
     @property
     def label(self) -> str:
         return self.title or self.id

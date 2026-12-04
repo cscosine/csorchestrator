@@ -3,7 +3,8 @@ to decide what runs)."""
 
 import json
 import shutil
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,15 @@ class RecordedDiagnostic:
     hint: str | None
 
 
+@dataclass(frozen=True)
+class RecordedSetting:
+    """A value a run used: its name, its value, where it came from (``recipe``, ``profile mine``, …)."""
+
+    name: str
+    value: str
+    origin: str
+
+
 @dataclass(frozen=True, kw_only=True)
 class RecordedStep:
     number: int  # the step's position in the plan
@@ -72,6 +82,17 @@ class RecordedRun:
     steps: tuple[RecordedStep, ...]
     notices: tuple[RecordedDiagnostic, ...]
     diagnostics: tuple[RecordedDiagnostic, ...]
+    settings: Mapping[str, tuple[RecordedSetting, ...]] = field(default_factory=dict)
+    """Per step label: the values the run used (``Step.settings``) and where each came from."""
+
+
+def _settings(items: list[dict[str, Any]]) -> dict[str, tuple[RecordedSetting, ...]]:
+    return {
+        item["step"]["label"]: tuple(
+            RecordedSetting(v["name"], v["value"], v.get("from", "recipe")) for v in item["values"]
+        )
+        for item in items
+    }
 
 
 def _diagnostics(items: list[dict[str, Any]]) -> tuple[RecordedDiagnostic, ...]:
@@ -107,6 +128,7 @@ def _run(folder: Path, data: dict[str, Any]) -> RecordedRun:
         steps=steps,
         notices=_diagnostics(data.get("notices", [])),
         diagnostics=_diagnostics(data.get("diagnostics", [])),
+        settings=_settings(data.get("settings", [])),
     )
 
 

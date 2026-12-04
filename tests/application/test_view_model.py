@@ -193,8 +193,8 @@ def test_stop_a_run(ui: Ui) -> None:
 def test_a_stop_while_the_run_starts(ui: Ui, monkeypatch: pytest.MonkeyPatch) -> None:
     start = Session.start
 
-    def start_then_stop(self: Session, plan: Plan, sinks: list[Sink]) -> RunningExecution:  # type: ignore[type-arg]
-        running = start(self, plan, sinks)
+    def start_then_stop(self: Session, plan: Plan, sinks: list[Sink], **named: object) -> RunningExecution:  # type: ignore[type-arg]
+        running = start(self, plan, sinks, **named)  # type: ignore[arg-type]
         ui.vm.stop()  # the view-model has no handle on the run yet
         return running
 

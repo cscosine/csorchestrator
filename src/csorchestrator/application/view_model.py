@@ -34,6 +34,7 @@ from typing import Any, assert_never
 from csorchestrator.application.checkouts import (
     CheckoutState,
     CheckoutView,
+    Origin,
     checkout_states,
     checkout_view,
     depth_text,
@@ -59,12 +60,19 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason
 from csorchestrator.domain.profile import ALL, KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import Action
+from csorchestrator.domain.step import Action, Step
 from csorchestrator.engine.clean import Area, CleanPlan, Kept, apply_clean, plan_clean
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
-from csorchestrator.engine.history import RecordedDiagnostic, RecordedRun, RecordedStep, RunState, StepOutcome
-from csorchestrator.engine.profiles import Available
+from csorchestrator.engine.history import (
+    RecordedDiagnostic,
+    RecordedRun,
+    RecordedSetting,
+    RecordedStep,
+    RunState,
+    StepOutcome,
+)
+from csorchestrator.engine.profiles import LOCAL_FILE, Available
 
 LOG_LINES = 10_000
 """The lines of a step's log kept in memory; the whole log is in the run folder."""
@@ -93,6 +101,7 @@ class ViewCode(StrEnum):
     NOT_A_CHECKOUT = "view.not-a-checkout"
     PATH_RELATIVE = "view.path.relative"
     PATH_SHARED = "view.path.shared"
+    NOT_OWN = "view.profile.not-own"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -183,6 +192,7 @@ class StepRow:
     log_dropped: int = 0  # the earliest lines no longer in memory (still in the run folder)
     last: LastOutcome | None = None
     checkout: CheckoutRow | None = None  # none: not a checkout
+    ran_with: tuple[RecordedSetting, ...] = ()  # the values the run shown used (Step.settings), and from where
 
     @property
     def label(self) -> str:
@@ -256,6 +266,7 @@ class ViewState:
     profile: str | None = None  # the profile previewed or run last
     unsaved: bool = False  # choices made here, in no profile yet (save_profile)
     planned: tuple[Diagnostic, ...] = ()  # the warnings of the plan previewed or run last
+    own: bool = False  # the current profile is one of the developer's: it can be saved over, renamed, deleted
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
@@ -397,6 +408,7 @@ class RunViewModel:
                 profile=self._profile.name if self._profile is not None else None,
                 unsaved=bool(self._chosen),
                 planned=self._planned if viewed is None else (),
+                own=self._session.own((self._profile or ALL).name),
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -535,11 +547,84 @@ class RunViewModel:
             read()
 
     def save_profile(self, name: str) -> Request:
-        """The profile previewed or run (``all`` before any), with the choices made here, saved as ``name`` in the
-        developer's file; it is the current profile then, and the choices are its own."""
+        """Save as: the current profile (``all`` before any) with the choices made here, a new profile ``name`` in the
+        developer's file; it is the current profile then, the choices its own. It stands alone: nothing in it names
+        the profile it came from."""
         refused = self._refused()
         if refused is not None:
             return refused
+        profile = dataclasses.replace(self._with_choices(), name=name)
+        return self._saved(self._session.save_profile(profile, _saved_on()), current=name)
+
+    def overwrite_profile(self) -> Request:
+        """Save: the current profile, one of the developer's, overwritten with the choices made here."""
+        refused = self._refused() or self._not_own()
+        if refused is not None:
+            return refused
+        profile = self._with_choices()
+        return self._saved(self._session.edit_profile(profile.name, profile, _saved_on()), current=profile.name)
+
+    def duplicate_profile(self, name: str) -> Request:
+        """A copy of the current profile as it is saved (not the choices made here), named ``name``; the current
+        profile stays."""
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        with self._lock:
+            base = self._profile or ALL
+        saved = self._session.save_profile(dataclasses.replace(base, name=name), _saved_on())
+        if saved.value is None:
+            return Refused(saved.diagnostics)
+        with self._lock:
+            self._session = saved.value
+            self._pending.everything = True
+        self._notify()
+        return Done(f"profile {base.name} copied as {name}")
+
+    def rename_profile(self, name: str) -> Request:
+        """The current profile, one of the developer's, named ``name``; the choices made here stay, unsaved."""
+        refused = self._refused() or self._not_own()
+        if refused is not None:
+            return refused
+        with self._lock:
+            base = self._profile or ALL
+        renamed = dataclasses.replace(base, name=name)
+        edited = self._session.edit_profile(base.name, renamed, _saved_on())
+        if edited.value is None:
+            return Refused(edited.diagnostics)
+        with self._lock:
+            self._session = edited.value
+            self._pending.everything = True
+        return self.preview(name)
+
+    def delete_profile(self) -> Request:
+        """The current profile, one of the developer's, deleted from their file (asked first); then ``all``, the
+        choices made here dropped."""
+        refused = self._refused() or self._not_own()
+        if refused is not None:
+            return refused
+        with self._lock:
+            name = (self._profile or ALL).name
+
+        def go() -> Request:
+            deleted = self._session.edit_profile(name, None, "")
+            if deleted.value is None:
+                return Refused(deleted.diagnostics)
+            return self._saved(deleted, current=ALL.name)
+
+        return Confirm(f"delete profile {name} from {LOCAL_FILE}? It cannot be undone.", go)
+
+    def discard_choices(self) -> Request:
+        """The choices made here dropped: the current profile as it is saved."""
+        with self._lock:
+            self._chosen.clear()
+        self._refresh_checkouts(disk=False)
+        self._notify()
+        return Done("the choices made here dropped")
+
+    def _with_choices(self) -> Profile:
+        """The current profile with the choices made here over its own (the recipe's folder: no path saved, only the
+        recipe is below a profile)."""
         with self._lock:
             base = self._profile or ALL
             chosen = dict(self._chosen)
@@ -547,23 +632,36 @@ class RunViewModel:
         merged = {
             i: chosen.get(i, CheckoutChoice()).over(own.get(i, CheckoutChoice())) for i in own.keys() | chosen.keys()
         }
-        checkouts = tuple(  # the recipe's folder: no path in the profile (only the recipe is below it)
+        checkouts = tuple(
             (i, dataclasses.replace(c, recipe_folder=False))
             for i, c in sorted(merged.items())
             if c != CheckoutChoice(recipe_folder=True)
         )
-        profile = dataclasses.replace(
-            base, name=name, description=f"{base.name}, with the checkout choices of a session", checkouts=checkouts
-        )
-        when = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-        saved = self._session.save_profile(profile, f"saved by csorchestrator on {when}, from profile {base.name!r}")
+        return dataclasses.replace(base, checkouts=checkouts)
+
+    def _saved(self, saved: Result[Session], *, current: str) -> Request:
         if saved.value is None:
             return Refused(saved.diagnostics)
         with self._lock:
             self._session = saved.value
             self._chosen.clear()
             self._pending.everything = True
-        return self.preview(name)
+        return self.preview(current)
+
+    def _not_own(self) -> Refused | None:
+        with self._lock:
+            name = (self._profile or ALL).name
+        if self._session.own(name):
+            return None
+        return Refused(
+            (
+                Diagnostic.error(
+                    ViewCode.NOT_OWN,
+                    f"profile {name} is not in {LOCAL_FILE}: it cannot be changed here",
+                    hint="Save as… or Duplicate… makes one of yours",
+                ),
+            )
+        )
 
     def _choose(
         self, keys: tuple[StepKey, ...], change: Callable[[CheckoutChoice, Checkout], CheckoutChoice], said: str
@@ -774,17 +872,22 @@ class RunViewModel:
         return self._start(plan, planned.diagnostics)
 
     def _start(self, plan: Plan, warnings: tuple[Diagnostic, ...]) -> Request:
+        origins = self._session.origins(plan.profile, None, self._choices())
         with self._lock:
             refused = self._refused()  # asked again: a confirmation may be answered after another command
             if refused is not None:
                 return refused
             self._apply_plan(plan, status=True)
+            for entry in plan.entries:
+                row = self._rows[entry.step.key]
+                used = _ran_with(entry.step, origins.get(entry.step.id, {}))
+                self._rows[entry.step.key] = dataclasses.replace(row, ran_with=used)
             self._planned = warnings
             self._run = RunView(phase=RunPhase.RUNNING, profile=plan.profile.name, diagnostics=warnings)
             self._running, self._stop_asked = None, False
         self._notify()
         try:
-            running = self._session.start(plan, [self._on_event])
+            running = self._session.start(plan, [self._on_event], origins=origins)
         except Exception as e:  # the guard of a UI command (B19)
             diagnostic = self._report("the start of a run", e)
             with self._lock:
@@ -981,7 +1084,13 @@ class _Viewed:
         rows: dict[StepKey, StepRow] = {}
         for key, row in live.items():
             base = StepRow(
-                key=key, title=row.title, tags=row.tags, extras=row.extras, last=row.last, checkout=row.checkout
+                key=key,
+                title=row.title,
+                tags=row.tags,
+                extras=row.extras,
+                last=row.last,
+                checkout=row.checkout,
+                ran_with=record.settings.get(key.describe(), ()),
             )
             steps = entries.get(key)
             if not steps:
@@ -1038,3 +1147,15 @@ def _stale(state: CheckoutState | None, step: Checkout) -> bool:
 def _since(before: str | None, now: str, when: str) -> str | None:
     """``since the last run: was branch main @ …, clean``; ``None``: unchanged, or not read before."""
     return f"since {when}: was {before}" if before is not None and before != now else None
+
+
+def _ran_with(step: Step, origins: Mapping[str, Origin]) -> tuple[RecordedSetting, ...]:
+    """What a run of ``step`` uses, as its record keeps it."""
+    return tuple(
+        RecordedSetting(n, v, origins[key].where if (key := "path" if n == "folder" else n) in origins else "recipe")
+        for n, v in step.settings()
+    )
+
+
+def _saved_on() -> str:
+    return "saved by csorchestrator on " + datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")

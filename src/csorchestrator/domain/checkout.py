@@ -120,6 +120,13 @@ class Checkout(Step):
             problems.append(Diagnostic.error(CheckoutCode.DEPTH, f"depth {self.depth}: at least 1", step=self.key))
         return tuple(problems)
 
+    def settings(self) -> tuple[tuple[str, str], ...]:
+        """``repository``, ``ref``, ``depth`` (``full`` or a number), ``mode``, then ``folder`` or ``path`` (one's
+        own checkout)."""
+        where = ("path", str(self.local_path)) if self.local_path is not None else ("folder", str(self.folder))
+        depth = "full" if self.depth is None else str(self.depth)
+        return (("repository", self.url), ("ref", self.ref), ("depth", depth), ("mode", self.mode.value), where)
+
     def claims(self) -> tuple[Claim, ...]:
         """The same repository, ref, mode and depth in one folder is the same work (done once); anything else there
         is a conflict. A checkout of the developer's writes nothing in the workspace."""

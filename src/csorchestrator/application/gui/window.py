@@ -129,10 +129,20 @@ class MainWindow(QMainWindow):
         self.profile.currentTextChanged.connect(self._profile_changed)
         bar.addWidget(QLabel(" profile "))
         bar.addWidget(self.profile)
-        self.save_button = QPushButton("Save…")
-        self.save_button.setToolTip("save the profile with the choices made here, as a new profile")
-        self.save_button.clicked.connect(self._save)
-        bar.addWidget(self.save_button)
+        self.profile_button = QToolButton()
+        self.profile_button.setText("Profile")
+        self.profile_button.setToolTip("save, copy, rename or delete the current profile")
+        self.profile_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        profile_menu = QMenu(self.profile_button)
+        self.profile_actions: dict[str, QAction] = {}
+        for value, label, tooltip in presentation.PROFILE_ACTIONS:
+            action = profile_menu.addAction(label)
+            action.setToolTip(tooltip)
+            action.triggered.connect(lambda _=False, value=value: self._profile_action(value))
+            self.profile_actions[value] = action
+        profile_menu.setToolTipsVisible(True)
+        self.profile_button.setMenu(profile_menu)
+        bar.addWidget(self.profile_button)
         self.run_button = QPushButton("Run")
         self.stop_button = QPushButton("Stop")
         for button, slot in ((self.run_button, self._run), (self.stop_button, self.vm.stop)):
@@ -299,11 +309,13 @@ class MainWindow(QMainWindow):
         self.step_ref = QLineEdit()
         self.step_ref.setObjectName("step-ref")
         self.step_ref.setPlaceholderText("ref: as set (a branch, tag or commit; Enter)")
-        self.step_ref.returnPressed.connect(self._step_ref_entered)
+        self.step_ref.editingFinished.connect(self._step_ref_entered)  # Enter, or the field left
+        self.step_ref.textChanged.connect(self._mark_pending)
         self.step_path = QLineEdit()
         self.step_path.setObjectName("step-path")
         self.step_path.setPlaceholderText("your own checkout: its folder (Enter)")
-        self.step_path.returnPressed.connect(self._step_path_entered)
+        self.step_path.editingFinished.connect(self._step_path_entered)
+        self.step_path.textChanged.connect(self._mark_pending)
         self.step_path_button = QPushButton("Folder…")
         self.step_path_button.setToolTip("choose the folder of your own checkout of it, used as it is")
         self.step_path_button.clicked.connect(self._choose_path)
@@ -411,7 +423,10 @@ class MainWindow(QMainWindow):
         self.clean_button.setEnabled(idle)
         self.choices_button.setEnabled(idle)
         self.profile.setEnabled(idle)
-        self.save_button.setEnabled(idle)
+        self.profile_button.setEnabled(idle)
+        usable = {value for value, _, _ in presentation.profile_actions(state)}
+        for value, action in self.profile_actions.items():
+            action.setEnabled(value in usable)
         self.stop_button.setEnabled(self.vm.running)
         self._draw_profiles()
 
@@ -420,6 +435,10 @@ class MainWindow(QMainWindow):
         state = self.vm.state()
         names = [a.profile.name for a in state.profiles]
         if names == [self.profile.itemText(i) for i in range(self.profile.count())]:
+            if self.profile.currentText() != (state.profile or "all"):
+                self.profile.blockSignals(True)
+                self.profile.setCurrentText(state.profile or "all")
+                self.profile.blockSignals(False)
             return
         self.profile.blockSignals(True)
         self.profile.clear()
@@ -632,8 +651,15 @@ class MainWindow(QMainWindow):
     # --- the user ---
 
     def _profile_changed(self, name: str) -> None:
-        if name and not self.vm.running and not self.vm.state().read_only:
-            self._show(self.vm.preview(name))
+        if not name or self.vm.running or self.vm.state().read_only:
+            return
+        current = self.vm.state().profile or "all"
+        if name != current and not self._leave(f"switching to profile {name}"):
+            self.profile.blockSignals(True)  # stay: the picker back on the current profile
+            self.profile.setCurrentText(current)
+            self.profile.blockSignals(False)
+            return
+        self._show(self.vm.preview(name))
 
     def _step_mode_changed(self, mode: object) -> None:
         if not self.selected:
@@ -660,13 +686,28 @@ class MainWindow(QMainWindow):
         self._choices_for = None  # the text fields filled again
 
     def _step_ref_entered(self) -> None:
-        if self.selected:
+        rows = self._rows()
+        if presentation.all_checkouts(rows) and self.step_ref.text().strip() != presentation.chosen_ref(rows):
             self._show(self.vm.set_checkout_ref(self.step_ref.text(), *self.selected))
+        self._mark_pending()
 
     def _step_path_entered(self) -> None:
+        rows = self._rows()
         text = self.step_path.text().strip()
-        if self.selected:
+        if presentation.all_checkouts(rows) and text != presentation.chosen_path(rows):
             self._show(self.vm.set_checkout_path(Path(text).expanduser() if text else None, *self.selected))
+        self._mark_pending()
+
+    def _mark_pending(self) -> None:
+        """A value typed and not applied yet: marked, until Enter or the field is left."""
+        rows = self._rows()
+        for field, chosen in (
+            (self.step_ref, presentation.chosen_ref(rows)),
+            (self.step_path, presentation.chosen_path(rows)),
+        ):
+            pending = field.text().strip() != chosen
+            field.setStyleSheet("border: 2px solid #d68910;" if pending else "")
+            field.setToolTip("typed, not applied yet: Enter, or leave the field" if pending else "")
 
     def _choose_path(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Your own checkout", self.step_path.text() or str(Path.home()))
@@ -674,10 +715,68 @@ class MainWindow(QMainWindow):
             self.step_path.setText(folder)
             self._step_path_entered()
 
-    def _save(self) -> None:
-        name = self.ask_profile_name()
-        if name:
-            self._show(self.vm.save_profile(name))
+    def _profile_action(self, value: str) -> None:
+        match value:
+            case "save":
+                self._show(self.vm.overwrite_profile())
+            case "save-as":
+                name = self.ask_profile_name("Save the profile and the choices made here, as a new profile named:")
+                if name:
+                    self._show(self.vm.save_profile(name))
+            case "duplicate":
+                name = self.ask_profile_name("A copy of the profile, as it is saved, named:")
+                if name:
+                    self._show(self.vm.duplicate_profile(name))
+            case "rename":
+                name = self.ask_profile_name("The new name of the profile:")
+                if name:
+                    self._show(self.vm.rename_profile(name))
+            case "delete":
+                self._show(self.vm.delete_profile())
+            case "discard":
+                self._show(self.vm.discard_choices())
+        self._choices_for = None  # the text fields filled again
+        self._draw_all()
+
+    def _leave(self, leaving: str) -> bool:
+        """Choices not saved in the current profile: asked what to do with them first; False: stay."""
+        state = self.vm.state()
+        if not state.unsaved:
+            return True
+        answer = self.ask_leave(presentation.leave_question(state, leaving), own=state.own)
+        if answer is None:
+            return False
+        if answer == "discard":
+            self._show(self.vm.discard_choices())
+            return True
+        if answer == "save":
+            done = self.vm.overwrite_profile()
+        else:
+            name = self.ask_profile_name("Save the profile and the choices made here, as a new profile named:")
+            if not name:
+                return False
+            done = self.vm.save_profile(name)
+        self._show(done)
+        return isinstance(done, Done)
+
+    def ask_leave(self, question: str, *, own: bool) -> str | None:
+        """``save`` (one's own profile only), ``save-as``, ``discard``; ``None``: stay. (A method: the tests answer
+        it.)"""
+        box = QMessageBox(QMessageBox.Icon.Question, "csorchestrator", question, parent=self)
+        buttons = {}
+        if own:
+            buttons["save"] = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
+        buttons["save-as"] = box.addButton("Save as…", QMessageBox.ButtonRole.AcceptRole)
+        buttons["discard"] = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(buttons.get("save", buttons["save-as"]))
+        box.exec()
+        clicked = box.clickedButton()
+        return (
+            next((name for name, button in buttons.items() if button is clicked), None)
+            if clicked is not cancel
+            else None
+        )
 
     def ask_discard(self, workspace: Path, kept: tuple[Kept, ...]) -> tuple[Path, ...] | None:
         """The checkouts with local work to delete too (none: all kept); ``None``: the clean cancelled. (A method:
@@ -685,11 +784,9 @@ class MainWindow(QMainWindow):
         dialog = DiscardDialog(workspace, kept, self)
         return dialog.ticked() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
-    def ask_profile_name(self) -> str | None:
-        """The name of the profile to save; ``None``: cancelled. (A method: the tests answer it.)"""
-        name, ok = QInputDialog.getText(
-            self, "Save as profile", "Save the profile and the choices made here, as a new profile named:"
-        )
+    def ask_profile_name(self, prompt: str) -> str | None:
+        """A profile name; ``None``: cancelled. (A method: the tests answer it.)"""
+        name, ok = QInputDialog.getText(self, "Profile", prompt)
         return name.strip() if ok and name.strip() else None
 
     def _shown_changed(self, index: int) -> None:
@@ -746,27 +843,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
         """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left
         behind."""
-        if self.vm.state().unsaved:
-            answer = QMessageBox.question(
-                self,
-                "csorchestrator",
-                "The checkout choices made here are in no profile yet: save them as a profile before closing?",
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel,
-                defaultButton=QMessageBox.StandardButton.Save,
-            )
-            if answer == QMessageBox.StandardButton.Cancel:
-                event.ignore()
-                return
-            if answer == QMessageBox.StandardButton.Save:
-                name = self.ask_profile_name()
-                saved = self.vm.save_profile(name) if name else None
-                if not isinstance(saved, Done):
-                    if saved is not None:
-                        self._show(saved)
-                    event.ignore()
-                    return
+        if not self._leave("closing"):
+            event.ignore()
+            return
         self.vm.stop()
         self.vm.wait(10)
         event.accept()

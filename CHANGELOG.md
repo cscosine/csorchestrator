@@ -183,6 +183,18 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     depends on the ref).
   - Fixed (TUI): a choice in the Clean menu no longer asks to delete the run history too (the menu's return to its
     prompt was taken for a choice).
+- S1i: choices belong to a profile.
+  - Leaving a profile with choices not saved (another one picked, the window closed, the TUI quit) asks: Save (one's
+    own profiles only), Save as…, Discard (back to the profile as saved), Cancel.
+  - A Profile menu beside the picker: Save, Save as…, Duplicate…, Rename…, Delete (confirmed), Discard choices. Save,
+    Rename and Delete only for a profile of `cs-workspace.local.toml`; a recipe's profile can be duplicated.
+  - Overwrite, rename and delete edit `cs-workspace.local.toml` by its tables (`[profiles.<name>]`,
+    `[profiles.<name>.…]`, the comment lines above), the rest kept as it is, the new text read back before it is
+    written; a profile written another way (`[profiles]` with inline tables) is refused. A saved profile stands
+    alone: nothing names the profile it came from.
+  - The ref and path fields apply when left, not only on Enter; a value typed and not applied yet is marked.
+  - Each run records the checkout values it used and where each comes from (`settings` in `record.json`); a past
+    run shows them ("the run used", a value not the recipe's marked).
 
 ## v0.1.5 (2026-12-02)
 

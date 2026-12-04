@@ -143,6 +143,41 @@ def _recipe_label(rows: Sequence[StepRow], name: str) -> str:
     return f"{name}: {found.pop()} [recipe]" if len(found) == 1 else f"{name}: [recipe] each its own"
 
 
+PROFILE_ACTIONS: tuple[tuple[str, str, str], ...] = (
+    ("save", "Save", "the choices made here saved in the current profile (one of yours)"),
+    ("save-as", "Save as…", "the current profile with the choices made here, as a new profile"),
+    ("duplicate", "Duplicate…", "a copy of the current profile as it is saved, under another name"),
+    ("rename", "Rename…", "another name for the current profile (one of yours)"),
+    ("delete", "Delete…", "the current profile deleted from cs-workspace.local.toml (one of yours)"),
+    ("discard", "Discard the choices", "the choices made here dropped: the profile as it is saved"),
+)
+"""The Profile menu: a value, a label, a tooltip."""
+
+
+def profile_actions(state: ViewState) -> tuple[tuple[str, str, str], ...]:
+    """The Profile menu's entries that apply now: Save, Rename and Delete for one's own profile, Save and Discard
+    when there are choices to save."""
+    usable = {
+        "save": state.own and state.unsaved,
+        "save-as": True,
+        "duplicate": True,
+        "rename": state.own,
+        "delete": state.own,
+        "discard": state.unsaved,
+    }
+    return tuple(a for a in PROFILE_ACTIONS if usable[a[0]])
+
+
+def leave_question(state: ViewState, leaving: str) -> str:
+    """Before leaving a profile (``leaving``: ``switching to profile x``, ``quitting``) with choices not saved."""
+    name = state.profile or "all"
+    where = "Save keeps them in it, " if state.own else f"{name} is not one of yours: "
+    return (
+        f"The choices made here are not saved in profile {name}. {where}Save as… makes a new profile of them, "
+        f"Discard drops them; then {leaving}."
+    )
+
+
 UNDO_HERE = ("undo", "Undo here", "take back the choices made here: as the profile and the developer's file say")
 TO_RECIPE = ("recipe", "Recipe values", "the recipe's ref, depth, mode and folder, over every other choice")
 RESETS = (UNDO_HERE, TO_RECIPE)
@@ -256,6 +291,17 @@ def step_sections(row: StepRow) -> list[Section]:
         )
         fields.append(Field("next run", view.next_run.text, VERDICT_TONES[view.next_run.verdict]))
         sections.append(Section("checkout", tuple(fields)))
+    if row.ran_with:
+        used = tuple(
+            Field(
+                s.name,
+                s.value,
+                Tone.CHANGED if s.origin != "recipe" else Tone.NEUTRAL,
+                "" if s.origin == "recipe" else s.origin,
+            )
+            for s in row.ran_with
+        )
+        sections.append(Section("the run used", used))
     if row.log_dropped:
         sections.append(
             Section(

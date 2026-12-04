@@ -84,14 +84,14 @@ can be run in CI, to prove they work on a machine without the build. A step the 
 
 ```python
 StepRunDeployment(
-    deployment="app",                       # the folder from the matrix values (variant, config): cs-deployments.json
-    command={                               # per OS; {folder} = the folder of the deployment
+    deployment="app",  # the folder from the matrix values (variant, config): cs-deployments.json
+    command={  # per OS; {folder} = the folder of the deployment
         "linux": ["xvfb-run", "-a", "{folder}/bin/csImgTracker", "--smoke"],
         "windows": ["{folder}/bin/csImgTracker.exe", "--smoke"],
         "macos": ["{folder}/bin/csImgTracker", "--smoke"],
     },
-    environment="clean",                    # env -i (Linux, macOS), PATH = System32 only (Windows)
-    expect_exit_code=0,                     # anything else (1, a crash) fails the job
+    environment="clean",  # env -i (Linux, macOS), PATH = System32 only (Windows)
+    expect_exit_code=0,  # anything else (1, a crash) fails the job
     timeout_seconds=120,
 )
 ```
