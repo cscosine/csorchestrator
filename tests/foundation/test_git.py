@@ -199,6 +199,8 @@ def test_normalise_url(url: str) -> None:
 def test_normalise_a_local_url(tmp_path: Path) -> None:
     local = RepoUrl("", str(tmp_path.resolve()))
     assert normalise_url(str(tmp_path)) == local and normalise_url(f"file://{tmp_path}") == local
+    assert normalise_url(tmp_path.as_uri()) == local  # file:///C:/... on Windows
+    assert normalise_url(f"file://localhost{tmp_path.as_uri().removeprefix('file://')}") == local
     assert local.describe() == str(tmp_path.resolve())
 
 

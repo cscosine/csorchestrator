@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.process import Exited, OnLine, Stopped, run_process
@@ -118,8 +119,9 @@ def normalise_url(url: str) -> RepoUrl:
     text = url.strip()
     if "://" in text:
         parts = urlsplit(text)
-        if parts.scheme == "file":
-            return RepoUrl("", str(Path(parts.path).resolve()))
+        if parts.scheme == "file":  # file:///C:/x (as_uri), file://localhost/x; file://C:\x puts the drive in netloc
+            local = url2pathname(parts.path) if parts.netloc in ("", "localhost") else parts.netloc + parts.path
+            return RepoUrl("", str(Path(local).resolve()))
         host, path = (parts.hostname or "").lower(), parts.path
     elif (scp := _SCP.match(text)) and not Path(text).exists():
         host, path = scp.group(1).lower(), scp.group(2)
