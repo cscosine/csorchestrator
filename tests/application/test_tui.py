@@ -5,19 +5,15 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import pytest
+from textual.pilot import Pilot
+from textual.widgets import Button, RichLog, Select, Static, Tree
 
-pytest.importorskip("textual")
-
-from textual.pilot import Pilot  # noqa: E402
-from textual.widgets import Button, RichLog, Select, Static, Tree  # noqa: E402
-
-from csorchestrator.application.tui import CsorchestratorTui  # noqa: E402
-from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen  # noqa: E402
-from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
-from csorchestrator.domain.key import StepKey  # noqa: E402
-from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session  # noqa: E402
-from tests.smoke import smoke_recipe  # noqa: E402
+from csorchestrator.application.tui import CsorchestratorTui
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen
+from csorchestrator.application.view_model import RunPhase, StepStatus
+from csorchestrator.domain.key import StepKey
+from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session
+from tests.smoke import smoke_recipe
 
 
 async def _until(pilot: Pilot[None], condition: Callable[[], bool]) -> None:
