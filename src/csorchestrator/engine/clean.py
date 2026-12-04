@@ -1,0 +1,195 @@
+"""Cleaning an area of the workspace (B7): ``src`` (the checkouts), ``all`` (everything written).
+
+First a plan, shown before anything is deleted: each place with its size, and the git checkouts kept because they
+hold work found nowhere else (modified or untracked files, commits on no remote branch or tag), unless the developer
+names them. Then each place is moved aside (instant: the workspace can be used again at once; a place in use is left
+whole and reported), then deleted. The run history (``.csorchestrator``) stays unless asked; a workspace that is a
+link stays a link, only what is in it goes.
+
+The areas of csCMake's layout (``build``, ``install``, ``libs``, ``deploy``) come with their steps (S2, S3).
+"""
+
+import os
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from enum import Enum, StrEnum
+from pathlib import Path
+
+from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.result import Result
+from csorchestrator.foundation.cancel import CancellationToken
+from csorchestrator.foundation.files import delete_path, describe_size, move_aside, size_of
+from csorchestrator.foundation.git import Git, GitFailed
+from csorchestrator.foundation.process import Stopped
+
+STATE = Path(".csorchestrator")
+"""csorchestrator's own folder in the workspace: the run history, the bug reports."""
+
+
+class Area(Enum):
+    SRC = "src"
+    ALL = "all"
+
+    def describe(self) -> str:
+        return "the checkouts (src)" if self is Area.SRC else "the whole workspace"
+
+
+class CleanCode(StrEnum):
+    KEPT = "clean.kept"
+    UNKNOWN_DISCARD = "clean.discard.unknown"
+    FAILED = "clean.failed"
+
+
+@dataclass(frozen=True)
+class Doomed:
+    """A place to delete, relative to the workspace."""
+
+    path: Path
+    size: int
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A git checkout left in place: its work is found nowhere else."""
+
+    path: Path
+    why: str
+
+
+@dataclass(frozen=True)
+class CleanPlan:
+    workspace: Path
+    area: Area
+    doomed: tuple[Doomed, ...]
+    kept: tuple[Kept, ...]
+
+    @property
+    def size(self) -> int:
+        return sum(d.size for d in self.doomed)
+
+    def lines(self) -> list[str]:
+        """What the plan deletes and keeps, for the question before it."""
+        if not self.doomed:
+            lines = [f"nothing to delete in {self.area.describe()} of {self.workspace}"]
+        else:
+            lines = [f"delete {self.area.describe()} of {self.workspace}, {describe_size(self.size)}:"]
+            lines += [f"  {d.path.as_posix()}  {describe_size(d.size)}" for d in self.doomed]
+        if self.kept:
+            lines.append("kept, with work found nowhere else (name them with discard to delete them too):")
+            lines += [f"  {k.path.as_posix()}: {k.why}" for k in self.kept]
+        return lines
+
+
+def plan_clean(
+    workspace: Path,
+    area: Area,
+    *,
+    history: bool = False,
+    discard: Collection[Path] = (),
+    token: CancellationToken | None = None,
+) -> Result[CleanPlan]:
+    """What cleaning ``area`` deletes. ``history``: the run history too (``all`` only). ``discard``: kept checkouts
+    (relative to the workspace) deleted anyway."""
+    root = workspace / "src" if area is Area.SRC else workspace
+    discarded = {Path(p) for p in discard}
+    skip = {workspace / STATE} if area is Area.ALL and not history else set()
+    repositories = _repositories(root, skip)
+    unknown = sorted(discarded - {repo.relative_to(workspace) for repo in repositories})
+    if unknown:
+        return Result.failure(
+            Diagnostic.error(
+                CleanCode.UNKNOWN_DISCARD,
+                f"discard {p.as_posix()}: not a git checkout in {area.describe()}",
+                hint="the kept checkouts are listed by the plan",
+            )
+            for p in unknown
+        )
+    git = Git(token or CancellationToken())
+    protected: dict[Path, str] = {}
+    for repo in repositories:
+        why = None if repo.relative_to(workspace) in discarded else _local_work(git, repo)
+        if why is not None:
+            protected[repo] = why
+    doomed = [Doomed(p.relative_to(workspace), size_of(p)) for p in _places(root, skip, set(protected))]
+    kept = [Kept(p.relative_to(workspace), why) for p, why in sorted(protected.items())]
+    return Result.success(CleanPlan(workspace, area, tuple(doomed), tuple(kept)))
+
+
+def apply_clean(plan: CleanPlan) -> Result[int]:
+    """Delete what ``plan`` lists: each place moved aside, then deleted. The number of places deleted; a place that
+    cannot be moved or deleted is an error, the others are deleted all the same."""
+    errors: list[Diagnostic] = []
+    deleted = 0
+    for doomed in plan.doomed:
+        path = plan.workspace / doomed.path
+        try:
+            aside = move_aside(path)
+        except FileNotFoundError:
+            continue  # gone since the plan
+        except OSError as e:
+            errors.append(
+                Diagnostic.error(
+                    CleanCode.FAILED,
+                    f"cannot delete {path}: {e}",
+                    hint="a file in it may be in use: close what uses it, then clean again",
+                )
+            )
+            continue
+        try:
+            delete_path(aside)
+        except OSError as e:
+            errors.append(Diagnostic.error(CleanCode.FAILED, f"{path} moved to {aside}, not deleted: {e}"))
+            continue
+        deleted += 1
+    warnings = [
+        Diagnostic.warning(CleanCode.KEPT, f"kept {(plan.workspace / k.path).as_posix()}: {k.why}") for k in plan.kept
+    ]
+    return Result.failure([*errors, *warnings]) if errors else Result.success(deleted, warnings)
+
+
+def _repositories(root: Path, skip: set[Path]) -> list[Path]:
+    """The git checkouts under ``root``, not looking inside one (nor into a link)."""
+    if not root.is_dir():
+        return []
+    found = []
+    for folder, folders, _ in os.walk(root):
+        here = Path(folder)
+        if (here / ".git").exists() and here != root:
+            found.append(here)
+            folders.clear()
+            continue
+        folders[:] = sorted(f for f in folders if here / f not in skip and f != ".git")
+    return found
+
+
+def _local_work(git: Git, repo: Path) -> str | None:
+    """Why ``repo`` holds work found nowhere else, or ``None``."""
+    state = git.status(repo)
+    if isinstance(state, GitFailed | Stopped):
+        return "git cannot read it" + (f" ({state.describe()})" if isinstance(state, GitFailed) else "")
+    if state.dirty:
+        count = len(state.changes)
+        return f"{count} modified or untracked file{'s' if count > 1 else ''}"
+    if state.commit is None:
+        return None
+    holders = git.refs_containing(repo, state.commit)
+    if isinstance(holders, GitFailed | Stopped):
+        return "git cannot read it"
+    if not holders:
+        return f"commit {state.commit[:12]} is on no branch or tag of its remote"
+    return None
+
+
+def _places(folder: Path, skip: set[Path], protected: set[Path]) -> Sequence[Path]:
+    """The children of ``folder`` to delete whole; into those holding a protected checkout, the places around it."""
+    if not folder.is_dir():
+        return []
+    places: list[Path] = []
+    for child in sorted(folder.iterdir()):
+        if child in skip or child in protected:
+            continue
+        if not child.is_symlink() and any(child in p.parents for p in protected):
+            places += _places(child, skip, protected)
+        else:
+            places.append(child)
+    return places

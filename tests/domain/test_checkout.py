@@ -4,7 +4,7 @@ import pytest
 
 from csorchestrator.domain.checkout import (
     CHECKOUT,
-    CHECKOUT_CLEAN_MODE,
+    CHECKOUT_RESET_MODE,
     Checkout,
     CheckoutChoice,
     CheckoutCode,
@@ -56,20 +56,20 @@ def test_another_ref_in_the_same_folder_is_a_conflict() -> None:
 
 def test_the_clean_mode_is_destructive_at_every_run() -> None:
     assert _checkout().default == CHECKOUT and not CHECKOUT.destructive
-    assert _checkout(mode=CheckoutMode.CLEAN).default == CHECKOUT_CLEAN_MODE and CHECKOUT_CLEAN_MODE.destructive
-    assert [a.name for a in _checkout().extras] == ["status", "diff", "clean"]
+    assert _checkout(mode=CheckoutMode.RESET).default == CHECKOUT_RESET_MODE and CHECKOUT_RESET_MODE.destructive
+    assert [a.name for a in _checkout().extras] == ["status", "diff", "reset", "delete"]
 
 
 def test_the_run_mode_then_each_checkouts_own_choice() -> None:
     steps = [_checkout("a"), _checkout("b", folder=PurePosixPath("src/b")), Step(id="other")]
     chosen = choose_checkouts(
-        steps, run_mode=CheckoutMode.KEEP, choices={"b": CheckoutChoice(mode=CheckoutMode.CLEAN, ref="dev")}
+        steps, run_mode=CheckoutMode.KEEP, choices={"b": CheckoutChoice(mode=CheckoutMode.RESET, ref="dev")}
     ).value
     assert chosen is not None
     a, b, other = chosen
     assert isinstance(a, Checkout) and isinstance(b, Checkout) and other == steps[2]
-    assert (a.mode, a.ref, b.mode, b.ref) == (CheckoutMode.KEEP, "main", CheckoutMode.CLEAN, "dev")
-    assert b.default == CHECKOUT_CLEAN_MODE  # clean: destructive at every run
+    assert (a.mode, a.ref, b.mode, b.ref) == (CheckoutMode.KEEP, "main", CheckoutMode.RESET, "dev")
+    assert b.default == CHECKOUT_RESET_MODE  # reset: destructive at every run
     back = choose_checkouts([b], run_mode=CheckoutMode.UPDATE, choices={}).value
     assert back is not None and back[0].default == CHECKOUT
 
@@ -77,7 +77,7 @@ def test_the_run_mode_then_each_checkouts_own_choice() -> None:
 def test_a_folder_of_ones_own_is_kept_as_it_is() -> None:
     (chosen,) = (
         choose_checkouts(
-            [_checkout()], run_mode=CheckoutMode.CLEAN, choices={"core": CheckoutChoice(local_path=OWN)}
+            [_checkout()], run_mode=CheckoutMode.RESET, choices={"core": CheckoutChoice(local_path=OWN)}
         ).value
         or ()
     )
@@ -86,6 +86,18 @@ def test_a_folder_of_ones_own_is_kept_as_it_is() -> None:
     assert [d.code for d in _checkout(local_path=OWN).validate()] == [CheckoutCode.LOCAL_PATH]  # update
     relative = _checkout(local_path=Path("csCore"), mode=CheckoutMode.KEEP)
     assert [d.code for d in relative.validate()] == [CheckoutCode.LOCAL_PATH]
+
+
+def test_a_depth_of_the_developers_over_the_recipes() -> None:
+    def depth(recipe: int | None, chosen: int | None) -> int | None:
+        steps = choose_checkouts(
+            [_checkout(depth=recipe)], run_mode=None, choices={"core": CheckoutChoice(depth=chosen)}
+        ).value
+        assert steps is not None and isinstance(steps[0], Checkout)
+        return steps[0].depth
+
+    assert (depth(1, None), depth(1, 0), depth(None, 1), depth(1, 5)) == (1, None, 1, 5)  # 0: the full history
+    assert CheckoutChoice(depth=0).over(CheckoutChoice(depth=1)).depth == 0
 
 
 def test_a_choice_for_a_step_that_is_not_a_checkout_is_an_error() -> None:

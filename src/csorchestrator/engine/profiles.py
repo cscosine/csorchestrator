@@ -18,7 +18,8 @@ value is one identifier or a list of them, nothing is parsed out of a string::
     path = "../csCore"                # their own checkout (relative to this file), used as it is: mode keep
     [repos.csLie]
     ref = "feature/lie-update"        # another branch, tag or commit than the recipe's
-    mode = "keep"                     # update, keep or clean
+    mode = "keep"                     # update, keep or reset
+    depth = 0                         # the commits fetched: 0 the full history, 1 the last one
 
 Each later slice adds its keys (``downloads``, ``compilers``, ``configurations``); an unknown key is an error, never
 ignored.
@@ -55,7 +56,7 @@ LOCAL_FILE = "cs-workspace.local.toml"
 BUILT_IN: tuple[Profile, ...] = (ALL,)
 _PROFILE_KEYS = {"description", "select", "repos"}
 _SELECT_KEYS = {"step", "tag", "group", "all", "actions", "variants"}
-_REPO_KEYS = {"path", "ref", "mode"}
+_REPO_KEYS = {"path", "ref", "mode", "depth"}
 _PROFILE_REPO_KEYS = {"mode"}
 _TABLES = {"profiles", "repos"}
 
@@ -113,7 +114,7 @@ def _choice(step_id: str, table: Any, folder: Path, known: set[str], where: str)
     if not isinstance(table, dict):
         return Result.failure([_invalid(where, "not a table")])
     errors = _unknown_keys(table, known, where)
-    local_path = ref = mode = None
+    local_path = ref = mode = depth = None
     if "path" in table:
         if isinstance(table["path"], str) and table["path"]:
             local_path = (folder / table["path"]).resolve()
@@ -128,9 +129,14 @@ def _choice(step_id: str, table: Any, folder: Path, known: set[str], where: str)
         chosen = _mode(table["mode"], where)
         errors += chosen.errors
         mode = chosen.value
+    if "depth" in table:
+        if isinstance(table["depth"], int) and not isinstance(table["depth"], bool) and table["depth"] >= 0:
+            depth = table["depth"]
+        else:
+            errors.append(_invalid(where, "depth is not a number of commits (0: the full history)"))
     if errors:
         return Result.failure(errors)
-    return Result.success(CheckoutChoice(local_path=local_path, ref=ref, mode=mode))
+    return Result.success(CheckoutChoice(local_path=local_path, ref=ref, mode=mode, depth=depth))
 
 
 def _repos(tables: Any, folder: Path, known: set[str], where: str) -> Result[dict[str, CheckoutChoice]]:

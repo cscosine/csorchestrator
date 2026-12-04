@@ -126,6 +126,27 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     details, for what is selected; the bar holds only what is the run's (profile, run, stop).
   - A checkout's details: its ref and mode as the next run does them, your own folder if any, and how it is on disk
     (read again after each run). The log of several steps shown together names the step of each line.
+- S1f: reset instead of a new clone, delete, clean by area, depth as a choice.
+  - The checkout mode and extra `reset` replace `clean`: the files of a fresh clone at the ref (`checkout --force`,
+    `reset --hard`, `clean -xdff`: local changes, untracked and ignored files, local commits dropped), fetching only
+    what is not there: seconds instead of a new download. A folder that is not a checkout of the recipe's repository
+    is cloned anew. Destructive, confirmed. `--mode clean` and `mode = "clean"` are gone: `reset`.
+  - The extra `delete`, for every kind of step, done by the local backend from the step's claims: what the step wrote
+    in the workspace, moved aside then deleted (a file in use leaves it whole, reported); the next run makes it again.
+    A checkout of one's own (`path`) owns nothing in the workspace: never deleted.
+  - `csorchestrator clean src|all [--dry-run] [--yes] [--history] [--discard PATH]`, and the shells' Clean menu (the
+    run history, the checkouts, the workspace): the plan first (each place and its size), then asked. The git
+    checkouts with work found nowhere else (modified or untracked files, commits on no remote branch or tag) are kept
+    unless named with `--discard`; `all` keeps the run history unless `--history`; a link is deleted, not what it
+    points to. Does not load the recipe. The areas of csCMake's layout (`build`, `install`, `libs`) come with S2 / S3.
+  - `[repos.<id>] depth` in `cs-workspace.local.toml`: the commits fetched (`0`: the full history), over the
+    recipe's; a shallow checkout asked for its full history fetches it (`--unshallow`).
+  - The shells' "Clean history" button is the Clean menu.
+  - A checkout's preview, the same in the step details and in `describe`: repository, ref, depth, mode (with the
+    recipe's value when a choice changed it), folder or one's own checkout, the state on disk (branch or detached,
+    commit, its tags, shallow, ahead / behind, modified files) and what the next run does by its mode, with the
+    failures certain from the local state (`update` on a modified checkout, on another branch, with local commits).
+    No network: what the remote has now is the run's to find.
 
 ## v0.1.5 (2026-12-02)
 

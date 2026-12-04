@@ -6,13 +6,15 @@ The modes, each with one meaning:
   commits, or cannot fast-forward. Nothing is built that was not asked for without saying so.
 - ``keep``: the checkout as it is, never a failure; a warning when it is not what the recipe asks (branch or
   detached, commit, modified files). For iterating on a library. A missing checkout is cloned.
-- ``clean``: wipe and clone fresh. Destructive: confirmed first.
+- ``reset``: the files of a fresh clone at the ref, without downloading again what is there (local changes,
+  untracked and ignored files, local commits: gone). Destructive: confirmed first.
 
-The extras: ``status`` and ``diff`` (read only), ``clean`` (the ``clean`` mode for one run).
+The extras: ``status`` and ``diff`` (read only), ``reset`` (the ``reset`` mode for one run), ``delete`` (the folder
+removed: the next run clones it).
 
 The developer chooses without touching the recipe (``CheckoutChoice``, ``choose_checkouts``): a mode for the whole
-run, and per checkout a mode, a ref, or a folder of their own (``local_path``: used as it is, never cloned or
-changed).
+run, and per checkout a mode, a ref, a depth, or a folder of their own (``local_path``: used as it is, never cloned
+or changed).
 """
 
 import dataclasses
@@ -25,14 +27,14 @@ from csorchestrator.domain.claims import Claim, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.step import DELETE, Action, Step
 from csorchestrator.foundation.git import normalise_url
 
 
 class CheckoutMode(Enum):
     UPDATE = "update"
     KEEP = "keep"
-    CLEAN = "clean"
+    RESET = "reset"
 
 
 class CheckoutCode(StrEnum):
@@ -47,16 +49,16 @@ class CheckoutCode(StrEnum):
 CHECKOUT = Action(
     name="run", description="clone, or bring the checkout to the ref by its mode", effects=frozenset({Effect.NETWORK})
 )
-CHECKOUT_CLEAN_MODE = Action(
+CHECKOUT_RESET_MODE = Action(
     name="run",
-    description="wipe the checkout and clone it fresh (mode clean)",
+    description="the files of a fresh clone at the ref, local work dropped (mode reset)",
     effects=frozenset({Effect.NETWORK, Effect.DESTRUCTIVE}),
 )
 STATUS = Action(name="status", description="branch, commit, ahead / behind, modified files (read only)")
 DIFF = Action(name="diff", description="the local changes: status, stat, then the diff (read only)")
-CLEAN = Action(
-    name="clean",
-    description="wipe the checkout and clone it fresh",
+RESET = Action(
+    name="reset",
+    description="the files of a fresh clone at the ref: local changes, untracked files and local commits dropped",
     effects=frozenset({Effect.NETWORK, Effect.DESTRUCTIVE}),
 )
 
@@ -67,7 +69,7 @@ class Checkout(Step):
     when a name is both) or a full commit id. ``folder``: where, relative to the workspace. ``depth``: a shallow
     clone of that many commits. ``secret``: the name of the token for a private repository over HTTPS (on GitHub
     the secret, locally the environment variable of that name; never in the URL). ``local_path``: a checkout of the
-    developer's (absolute), used instead of ``folder`` as it is: mode ``keep``, never cloned or cleaned."""
+    developer's (absolute), used instead of ``folder`` as it is: mode ``keep``, never cloned, reset or deleted."""
 
     url: str
     ref: str
@@ -78,13 +80,13 @@ class Checkout(Step):
     local_path: Path | None = None
     group: str | None = "checkout"
     default: Action = CHECKOUT
-    extras: tuple[Action, ...] = (STATUS, DIFF, CLEAN)
+    extras: tuple[Action, ...] = (STATUS, DIFF, RESET, DELETE)
 
     concurrent = True  # checkouts do not depend on each other
 
     def __post_init__(self) -> None:
-        if self.default in (CHECKOUT, CHECKOUT_CLEAN_MODE):  # clean wipes at every run: confirmed first
-            default = CHECKOUT_CLEAN_MODE if self.mode is CheckoutMode.CLEAN else CHECKOUT
+        if self.default in (CHECKOUT, CHECKOUT_RESET_MODE):  # reset drops local work at every run: confirmed first
+            default = CHECKOUT_RESET_MODE if self.mode is CheckoutMode.RESET else CHECKOUT
             object.__setattr__(self, "default", default)
 
     def validate(self) -> tuple[Diagnostic, ...]:
@@ -130,11 +132,13 @@ class Checkout(Step):
 
 @dataclass(frozen=True, kw_only=True)
 class CheckoutChoice:
-    """What the developer chooses for one checkout, over the recipe; ``None``: as the recipe says."""
+    """What the developer chooses for one checkout, over the recipe; ``None``: as the recipe says. ``depth``: ``0``
+    for the full history."""
 
     local_path: Path | None = None
     ref: str | None = None
     mode: CheckoutMode | None = None
+    depth: int | None = None
 
     def over(self, other: "CheckoutChoice") -> "CheckoutChoice":
         """This choice, and ``other``'s where this one says nothing."""
@@ -142,6 +146,7 @@ class CheckoutChoice:
             local_path=self.local_path if self.local_path is not None else other.local_path,
             ref=self.ref if self.ref is not None else other.ref,
             mode=self.mode if self.mode is not None else other.mode,
+            depth=self.depth if self.depth is not None else other.depth,
         )
 
 
@@ -149,7 +154,8 @@ def choose_checkouts(
     steps: Sequence[Step], *, run_mode: CheckoutMode | None, choices: Mapping[str, CheckoutChoice]
 ) -> Result[tuple[Step, ...]]:
     """The steps with the developer's choices applied: ``run_mode`` for every checkout, then ``choices`` per step id
-    (a ``local_path`` makes the mode ``keep``). A choice for a step that is not a checkout is an error."""
+    (a ``local_path`` makes the mode ``keep``; a ``depth`` of ``0``, the full history). A choice for a step that is not
+    a checkout is an error."""
     checkouts = {s.id for s in steps if isinstance(s, Checkout)}
     unknown = sorted(set(choices) - checkouts)
     if unknown:
@@ -170,12 +176,14 @@ def choose_checkouts(
         mode = choice.mode or run_mode or step.mode
         if choice.local_path is not None:
             mode = choice.mode or CheckoutMode.KEEP  # another mode is reported by validate
+        depth = step.depth if choice.depth is None else (choice.depth or None)
         chosen.append(
             dataclasses.replace(
                 step,
                 ref=choice.ref if choice.ref is not None else step.ref,
                 mode=mode,
                 local_path=choice.local_path if choice.local_path is not None else step.local_path,
+                depth=depth,
             )
         )
     return Result.success(tuple(chosen))

@@ -32,17 +32,17 @@ def test_the_run_mode_the_profile_then_the_developers_file(tmp_path: Path) -> No
     profile = Profile(
         name="dev", selections=EVERYTHING, checkout_modes=(("b", CheckoutMode.KEEP), ("c", CheckoutMode.KEEP))
     )
-    session = _session(tmp_path, '[repos.c]\nmode = "clean"\n[repos.d]\nref = "dev"\n', (profile,))
-    assert _modes(session) == {"a": "update", "b": "update", "c": "clean", "d": "update"}
-    assert _modes(session, "dev", CheckoutMode.UPDATE) == {"a": "update", "b": "keep", "c": "clean", "d": "update"}
-    assert _modes(session, "all", CheckoutMode.KEEP) == {"a": "keep", "b": "keep", "c": "clean", "d": "keep"}
+    session = _session(tmp_path, '[repos.c]\nmode = "reset"\n[repos.d]\nref = "dev"\n', (profile,))
+    assert _modes(session) == {"a": "update", "b": "update", "c": "reset", "d": "update"}
+    assert _modes(session, "dev", CheckoutMode.UPDATE) == {"a": "update", "b": "keep", "c": "reset", "d": "update"}
+    assert _modes(session, "all", CheckoutMode.KEEP) == {"a": "keep", "b": "keep", "c": "reset", "d": "keep"}
     plan = session.plan("all").value
     assert plan is not None and [e.step.ref for e in plan.entries if isinstance(e.step, Checkout)][3] == "dev"
 
 
 def test_a_local_path_is_relative_to_the_file_and_kept(tmp_path: Path) -> None:
     session = _session(tmp_path, '[repos.a]\npath = "../mine/a"\n')
-    plan = session.plan("all", CheckoutMode.CLEAN).value
+    plan = session.plan("all", CheckoutMode.RESET).value
     assert plan is not None
     a = plan.entries[0].step
     assert isinstance(a, Checkout) and a.local_path == (tmp_path / "mine" / "a").resolve()

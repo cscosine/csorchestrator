@@ -1,8 +1,10 @@
-"""The local handler of ``Checkout``: the three modes (B12), the extras ``status``, ``diff`` and ``clean``.
+"""The local handler of ``Checkout``: the three modes (B12), the extras ``status``, ``diff`` and ``reset``
+(``delete`` is the local backend's, for every kind).
 
-A clone is complete or absent: made in a temporary sibling folder, then renamed into place (``clean`` moves the old
-one aside first). Every git command's output goes to the step's log; what the checkout ends at (requested ref,
-commit, branch or tag, modified files) is its last lines.
+A clone is complete or absent: made in a temporary sibling folder, then renamed into place. ``reset`` downloads only
+what is missing: the ref checked out by force, then no local change, untracked or ignored file left; a folder that is
+not a checkout of the recipe's repository is cloned anew. Every git command's output goes to the step's log; what
+the checkout ends at (requested ref, commit, branch or tag, modified files) is its last lines.
 """
 
 import os
@@ -14,7 +16,7 @@ from typing import assert_never
 from urllib.parse import urlsplit
 
 from csorchestrator.backends.local import LocalCode, LocalContext
-from csorchestrator.domain.checkout import CLEAN, DIFF, STATUS, Checkout, CheckoutMode
+from csorchestrator.domain.checkout import DIFF, RESET, STATUS, Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.files import remove_tree, replace_folder
@@ -26,6 +28,7 @@ from csorchestrator.foundation.git import (
     RefKind,
     RemoteRef,
     RepoState,
+    is_shallow,
     normalise_url,
 )
 from csorchestrator.foundation.process import Stopped
@@ -96,7 +99,7 @@ class _Checkout:
             return self.status()
         if action == DIFF:
             return self.diff()
-        mode = CheckoutMode.CLEAN if action == CLEAN else self.step.mode
+        mode = CheckoutMode.RESET if action == RESET else self.step.mode
         outcome = self.local(mode) if self.step.local_path is not None else self.checkout(mode)
         if isinstance(outcome, _Failed):
             return Result.failure(outcome.diagnostics)
@@ -104,13 +107,15 @@ class _Checkout:
 
     def checkout(self, mode: CheckoutMode) -> tuple[Diagnostic, ...] | _Failed:
         missing = not self.path.exists() or (self.path.is_dir() and not any(self.path.iterdir()))
-        if missing or mode is CheckoutMode.CLEAN:
+        if missing:
             return self.clone()
+        if mode is CheckoutMode.RESET:
+            return self.reset()
         if not (self.path / ".git").exists():
             return self._error(
                 CheckoutRunCode.NOT_A_CHECKOUT,
                 f"{self.path} is there and is not a git checkout",
-                hint="move it away, or use the clean extra to replace it",
+                hint="move it away, or use the reset extra to replace it",
             )
         state = self.git.status(self.path)
         if isinstance(state, GitFailed | Stopped):
@@ -125,11 +130,11 @@ class _Checkout:
         return self.update(state)
 
     def local(self, mode: CheckoutMode) -> tuple[Diagnostic, ...] | _Failed:
-        """A checkout of the developer's: as it is; never cloned, never cleaned."""
-        if mode is CheckoutMode.CLEAN:
+        """A checkout of the developer's: as it is; never cloned, never reset."""
+        if mode is CheckoutMode.RESET:
             return self._error(
                 CheckoutRunCode.LOCAL_PATH,
-                f"{self.path} is your own checkout (local path): csorchestrator never cleans it",
+                f"{self.path} is your own checkout (local path): csorchestrator never resets it",
             )
         if not (self.path / ".git").exists():
             return self._error(
@@ -174,6 +179,52 @@ class _Checkout:
         self.context.output(f"cloned into {self.path}")
         return self.report(target)
 
+    def reset(self) -> tuple[Diagnostic, ...] | _Failed:
+        """The files of a fresh clone at the ref, downloading only what is not there."""
+        if not (self.path / ".git").exists():
+            self.context.output(f"{self.path} is not a git checkout: cloned anew")
+            return self.clone()
+        url = self.git.remote_url(self.path)
+        if isinstance(url, GitFailed | Stopped):
+            return self._git_failed(url)
+        if url is None or normalise_url(url) != normalise_url(self.step.url):
+            self.context.output(f"{self.path} is a checkout of {url or 'no origin'}: cloned anew")
+            return self.clone()
+        target = self.resolve()
+        if isinstance(target, _Failed):
+            return target
+        missing = self.missing(target)
+        if isinstance(missing, _Failed):
+            return missing
+        if missing:
+            fetched = self.git.fetch(self.path, _refspec(target), depth=self.step.depth)
+            if fetched is not None:
+                return self._git_failed(fetched)
+        moved = self.check_out(self.path, target, force=True)
+        if moved is not None:
+            return moved
+        done = self.git.reset_hard(self.path)
+        if done is not None:
+            return self._git_failed(done)
+        self.context.output(f"reset to {target.kind.value} {target.name} @ {_short_id(target.commit)}")
+        return self.report(target)
+
+    def missing(self, target: RemoteRef) -> bool | _Failed:
+        """Whether ``target`` must be fetched: its commit is not here, a branch's remote ref is behind, or the full
+        history is asked of a shallow repository."""
+        if self.step.depth is None and is_shallow(self.path):
+            return True
+        names = [target.commit]
+        if target.kind is RefKind.BRANCH:
+            names.append(f"refs/remotes/origin/{target.name}")
+        for name in names:
+            found = self.git.rev_parse(self.path, name)
+            if isinstance(found, GitFailed | Stopped):
+                return self._git_failed(found)
+            if found != target.commit:
+                return True
+        return False
+
     def fill(self, folder: Path, target: RemoteRef) -> None | _Failed:
         """A new repository in ``folder``: the remote, the ref fetched, checked out."""
         for done in (self.git.init(folder), self.git.remote_add(folder, self.step.url)):
@@ -187,13 +238,14 @@ class _Checkout:
             return self._git_failed(fetched)
         return self.check_out(folder, target)
 
-    def check_out(self, folder: Path, target: RemoteRef) -> None | _Failed:
-        """A branch: on it, at its commit, tracking its remote branch; a tag or a commit: detached at it."""
+    def check_out(self, folder: Path, target: RemoteRef, *, force: bool = False) -> None | _Failed:
+        """A branch: on it, at its commit, tracking its remote branch; a tag or a commit: detached at it. ``force``:
+        local changes dropped."""
         if target.kind is RefKind.BRANCH:
-            done = self.git.checkout(folder, target.commit, branch=target.name)
+            done = self.git.checkout(folder, target.commit, branch=target.name, force=force)
             done = done or self.git.set_upstream(folder, target.name, f"origin/{target.name}")
         else:
-            done = self.git.checkout(folder, target.commit)
+            done = self.git.checkout(folder, target.commit, force=force)
         return self._git_failed(done) if done is not None else None
 
     def other_remote(self) -> Diagnostic | None | _Failed:
@@ -207,7 +259,7 @@ class _Checkout:
             CheckoutRunCode.OTHER_REMOTE,
             f"{self.path} is a checkout of {url or 'no origin'}, not of {self.step.url}",
             step=self.step.key,
-            hint="use the clean extra to replace it",
+            hint="use the reset extra to replace it",
         )
 
     def keep(self, state: RepoState, other_remote: Diagnostic | None) -> tuple[Diagnostic, ...] | _Failed:
@@ -226,7 +278,7 @@ class _Checkout:
                 self._warning(
                     CheckoutRunCode.KEPT,
                     f"kept as it is: {_where(state)}, {_count(state.changes)} ({what})",
-                    hint="mode keep: the checkout is not changed; update or clean to follow the recipe",
+                    hint="mode keep: the checkout is not changed; update or reset to follow the recipe",
                 )
             )
         return tuple(problems)
@@ -237,7 +289,7 @@ class _Checkout:
             return self._error(
                 CheckoutRunCode.DIRTY,
                 f"{self.path} has {_count(state.changes)}: {_list(state.changes)}",
-                hint="commit or stash them; or mode keep to build it as it is, clean to replace it",
+                hint="commit or stash them; or mode keep to build it as it is, reset to drop them",
             )
         target = self.resolve()
         if isinstance(target, _Failed):
@@ -262,7 +314,7 @@ class _Checkout:
                     return self._error(
                         CheckoutRunCode.NOT_FAST_FORWARD,
                         f"{target.name} at {_short_id(state.commit)} cannot fast-forward to {_short_id(target.commit)}",
-                        hint="the history differs from the remote's: clean to replace it, keep to build it",
+                        hint="the history differs from the remote's: reset to follow it, keep to build it",
                     )
         else:
             if state.branch is not None:
@@ -290,7 +342,7 @@ class _Checkout:
         return self._error(
             CheckoutRunCode.OTHER_BRANCH,
             f"{self.path} is {_where(state)}, the recipe asks for {wanted}",
-            hint="switch it back; or mode keep to build it as it is, clean to replace it",
+            hint="switch it back; or mode keep to build it as it is, reset to follow the recipe",
         )
 
     def report(self, target: RemoteRef) -> tuple[Diagnostic, ...] | _Failed:

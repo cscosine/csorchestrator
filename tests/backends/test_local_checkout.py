@@ -3,18 +3,20 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from csorchestrator.backends.backend import RunInfo
+from csorchestrator.backends.builtin import LOCAL
 from csorchestrator.backends.local import LocalBackend, LocalCode
 from csorchestrator.backends.local_checkout import CheckoutRunCode, _Checkout, run_checkout
-from csorchestrator.domain.checkout import CLEAN, DIFF, STATUS, Checkout, CheckoutMode
+from csorchestrator.backends.local_delete import DeleteCode
+from csorchestrator.domain.checkout import DIFF, RESET, STATUS, Checkout, CheckoutMode
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.events import RunEvent, StepOutput
 from csorchestrator.domain.plan import Plan
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import Action
+from csorchestrator.domain.step import DELETE, Action
 from csorchestrator.foundation.cancel import CancellationToken
-from csorchestrator.foundation.git import HttpToken
+from csorchestrator.foundation.git import HttpToken, is_shallow
 from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 FOLDER = PurePosixPath("src/repo")
@@ -45,7 +47,9 @@ class Run:
             claims=ClaimTable(),
         )
         context = LocalBackend().begin(info).context(step, action or step.default)
-        self.result: Result[None] = run_checkout(step, context)
+        handler = LocalBackend(handlers=LOCAL).handler_for(step) if action == DELETE else run_checkout  # the backend's
+        assert handler is not None
+        self.result: Result[None] = handler(step, context)
         self.log = [e.line for e in events if isinstance(e, StepOutput)]
 
     @property
@@ -230,29 +234,85 @@ def test_keep_warns_on_another_repository(tmp_path: Path, repo: TestRepo) -> Non
     assert run.result.ok and run.codes == [CheckoutRunCode.OTHER_REMOTE]
 
 
-# --- clean, and the clean extra ---
+# --- reset, and the reset extra ---
 
 
-def test_clean_replaces_a_dirty_checkout_with_a_fresh_clone(tmp_path: Path, repo: TestRepo) -> None:
+def test_reset_drops_local_work_without_cloning_again(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    checkout = tmp_path / FOLDER
+    (checkout / ".git" / "marker").write_text("the same repository", encoding="utf-8")  # gone if cloned again
+    (checkout / ".git" / "info" / "exclude").write_text("*.o\n", encoding="utf-8")
+    commit_file(checkout, "local.txt", "mine", "a local commit")
+    (checkout / "STATUS.txt").write_text("mine", encoding="utf-8")
+    (checkout / "untracked.txt").write_text("mine", encoding="utf-8")
+    (checkout / "ignored.o").write_text("mine", encoding="utf-8")
+    run = Run(tmp_path, _step(repo), action=RESET)
+    assert run.result.ok and f"reset to branch main @ {repo.tagged[:12]}" in run.log
+    assert _status_txt(tmp_path) == "tag" and _head(tmp_path) == repo.tagged
+    assert sorted(p.name for p in checkout.iterdir()) == [".git", "STATUS.txt"]  # no local, untracked or ignored file
+    assert (checkout / ".git" / "marker").exists() and not any("cloned" in line for line in run.log)
+
+
+def test_reset_fetches_a_ref_that_is_not_there(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    assert Run(tmp_path, _step(repo, "dev", mode=CheckoutMode.RESET)).result.ok
+    assert _status_txt(tmp_path) == "dev" and git(tmp_path / FOLDER, "rev-parse", "--abbrev-ref", "HEAD") == "dev"
+    assert git(tmp_path / FOLDER, "rev-parse", "--abbrev-ref", "dev@{upstream}") == "origin/dev"
+    assert Run(tmp_path, _step(repo, "v0.0.1", mode=CheckoutMode.RESET)).result.ok
+    assert _head(tmp_path) == repo.tagged and git(tmp_path / FOLDER, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+def test_reset_follows_the_remote_branch(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    pushed = repo.push_main("later")
+    assert Run(tmp_path, _step(repo), action=RESET).result.ok and _head(tmp_path) == pushed
+
+
+def test_a_failed_reset_keeps_the_checkout(tmp_path: Path, repo: TestRepo) -> None:
     assert Run(tmp_path, _step(repo)).result.ok
     (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
-    (tmp_path / FOLDER / "untracked.txt").write_text("mine", encoding="utf-8")
-    assert Run(tmp_path, _step(repo, "dev"), action=CLEAN).result.ok
-    assert _status_txt(tmp_path) == "dev" and not (tmp_path / FOLDER / "untracked.txt").exists()
-    assert sorted(p.name for p in (tmp_path / "src").iterdir()) == ["repo"]  # nothing left aside
-
-
-def test_a_failed_clean_keeps_the_old_checkout(tmp_path: Path, repo: TestRepo) -> None:
-    assert Run(tmp_path, _step(repo)).result.ok
-    (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
-    assert Run(tmp_path, _step(repo, "no-such-ref", mode=CheckoutMode.CLEAN)).codes == [CheckoutRunCode.REF_NOT_FOUND]
+    assert Run(tmp_path, _step(repo, "no-such-ref", mode=CheckoutMode.RESET)).codes == [CheckoutRunCode.REF_NOT_FOUND]
     assert _status_txt(tmp_path) == "mine"
 
 
-def test_clean_replaces_a_folder_that_is_not_a_checkout(tmp_path: Path, repo: TestRepo) -> None:
+def test_reset_clones_a_folder_that_is_not_a_checkout_of_the_repository(tmp_path: Path, repo: TestRepo) -> None:
     (tmp_path / FOLDER).mkdir(parents=True)
     (tmp_path / FOLDER / "notes.txt").write_text("mine", encoding="utf-8")
-    assert Run(tmp_path, _step(repo), action=CLEAN).result.ok and _status_txt(tmp_path) == "tag"
+    run = Run(tmp_path, _step(repo), action=RESET)
+    assert run.result.ok and _status_txt(tmp_path) == "tag" and not (tmp_path / FOLDER / "notes.txt").exists()
+    assert f"{tmp_path / FOLDER} is not a git checkout: cloned anew" in run.log
+    git(tmp_path / FOLDER, "remote", "set-url", "origin", "https://github.com/someone/else.git")
+    run = Run(tmp_path, _step(repo), action=RESET)
+    assert run.result.ok and any("someone/else.git: cloned anew" in line for line in run.log)
+    assert sorted(p.name for p in (tmp_path / "src").iterdir()) == ["repo"]  # nothing left aside
+
+
+# --- depth ---
+
+
+def test_the_full_history_of_a_shallow_checkout_is_fetched_when_asked(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "v0.0.1", depth=1)).result.ok and is_shallow(tmp_path / FOLDER)
+    assert git(tmp_path / FOLDER, "rev-list", "--count", "HEAD") == "1"
+    assert Run(tmp_path, _step(repo, "v0.0.1")).result.ok and not is_shallow(tmp_path / FOLDER)  # update
+    assert git(tmp_path / FOLDER, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_reset_of_a_shallow_checkout_to_its_full_history(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, depth=1)).result.ok
+    assert Run(tmp_path, _step(repo, mode=CheckoutMode.RESET)).result.ok and not is_shallow(tmp_path / FOLDER)
+
+
+# --- delete: the backend's, from the claims ---
+
+
+def test_delete_removes_the_checkout_and_the_next_run_clones_it(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    run = Run(tmp_path, _step(repo), action=DELETE)
+    assert run.result.ok and not (tmp_path / FOLDER).exists() and run.log[-1].startswith(f"deleted {tmp_path / FOLDER}")
+    assert list((tmp_path / "src").iterdir()) == []  # nothing left aside
+    again = Run(tmp_path, _step(repo), action=DELETE)
+    assert again.result.ok and again.log == [f"{tmp_path / FOLDER}: not there"]
+    assert Run(tmp_path, _step(repo)).result.ok and _status_txt(tmp_path) == "tag"
 
 
 # --- the read-only extras ---
@@ -305,7 +365,7 @@ def test_the_token_comes_from_the_environment_for_https_only(tmp_path: Path, mon
 # --- a checkout of the developer's ---
 
 
-def test_your_own_checkout_is_used_as_it_is_never_cloned_or_cleaned(tmp_path: Path, repo: TestRepo) -> None:
+def test_your_own_checkout_is_used_as_it_is_never_cloned_reset_or_deleted(tmp_path: Path, repo: TestRepo) -> None:
     mine = tmp_path / "mine"
     step = _step(repo, local_path=mine, mode=CheckoutMode.KEEP)
     missing = Run(tmp_path, step)
@@ -314,5 +374,6 @@ def test_your_own_checkout_is_used_as_it_is_never_cloned_or_cleaned(tmp_path: Pa
     (mine / "STATUS.txt").write_text("mine", encoding="utf-8")
     run = Run(tmp_path, step)
     assert run.result.ok and run.codes == [CheckoutRunCode.KEPT] and f"your own checkout: {mine}" in run.log
-    assert Run(tmp_path, step, action=CLEAN).codes == [CheckoutRunCode.LOCAL_PATH]
+    assert Run(tmp_path, step, action=RESET).codes == [CheckoutRunCode.LOCAL_PATH]
+    assert Run(tmp_path, step, action=DELETE).codes == [DeleteCode.NOTHING]
     assert (mine / "STATUS.txt").read_text(encoding="utf-8") == "mine" and not (tmp_path / FOLDER).exists()

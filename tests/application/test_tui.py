@@ -127,8 +127,9 @@ def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
             await pilot.press("f")  # follow: nothing is running, the selection stays
             assert app.follow and app.selected == (SHELL,)
 
-            await pilot.click("#clean")
+            app.query_one("#clean", Select).value = "history"  # the Clean menu
             await pilot.pause()
+            assert app.query_one("#clean", Select).is_blank()  # back to its prompt
             await pilot.click("#yes")
             await pilot.pause()
             assert app.vm.state().row(SHELL).last is None
@@ -210,11 +211,11 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
 
             tree.move_cursor(node)
             await pilot.pause()
-            assert _selected(app) == CHECKOUTS and "checkout: dev, mode update" in _details(app)
-            assert {str(b.label) for b in app.query(ActionButton)} == {"Retry", "status", "diff", "clean ⚠"}
+            assert _selected(app) == CHECKOUTS and "ref: dev\ndepth: the full history\nmode: update\n" in _details(app)
+            assert {str(b.label) for b in app.query(ActionButton)} == {"Retry", "status", "diff", "reset ⚠", "delete ⚠"}
 
             app.query_one("#step-mode", Select).value = "update"  # for the three
-            await _until(pilot, lambda: "mode update (chosen here)" in _details(app))
+            await _until(pilot, lambda: "mode: update (chosen here)" in _details(app))
             assert {app.vm.state().row(k).checkout.chosen for k in CHECKOUTS} == {CheckoutMode.UPDATE}  # type: ignore[union-attr]
 
             _button(app, "status").press()

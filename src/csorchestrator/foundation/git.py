@@ -232,22 +232,31 @@ class Git:
         return url if isinstance(url, GitFailed | Stopped) else url[0]
 
     def fetch(self, folder: Path, refspec: str, *, depth: int | None = None, remote: str = "origin") -> None | GitError:
-        """Fetch ``refspec`` from ``remote`` (its progress shown); ``depth``: a shallow fetch."""
+        """Fetch ``refspec`` from ``remote`` (its progress shown); ``depth``: a shallow fetch; without it, a shallow
+        repository gets its full history."""
         args = ["fetch", "--no-tags", "--progress", remote, refspec]
         if depth is not None:
             args[1:1] = [f"--depth={depth}"]
+        elif is_shallow(folder):
+            args[1:1] = ["--unshallow"]
         done = self.run(args, folder)
         return done if isinstance(done, GitFailed | Stopped) else None
 
-    def checkout(self, folder: Path, target: str, *, branch: str | None = None) -> None | GitError:
-        """Check ``target`` out: on ``branch`` (created or reset to it), else detached."""
-        args = (
-            ["checkout", "--quiet", "-B", branch, target]
-            if branch is not None
-            else ["checkout", "--quiet", "--detach", target]
-        )
+    def checkout(self, folder: Path, target: str, *, branch: str | None = None, force: bool = False) -> None | GitError:
+        """Check ``target`` out: on ``branch`` (created or reset to it), else detached; ``force``: local changes
+        dropped."""
+        args = ["checkout", "--quiet", *(["--force"] if force else [])]
+        args += ["-B", branch, target] if branch is not None else ["--detach", target]
         done = self.run(args, folder)
         return done if isinstance(done, GitFailed | Stopped) else None
+
+    def reset_hard(self, folder: Path) -> None | GitError:
+        """The index and the files as the commit checked out; then no untracked or ignored file left."""
+        for args in (["reset", "--hard", "--quiet"], ["clean", "-xdff", "--quiet"]):
+            done = self.run(args, folder)
+            if isinstance(done, GitFailed | Stopped):
+                return done
+        return None
 
     def set_upstream(self, folder: Path, branch: str, upstream: str) -> None | GitError:
         done = self._query(["branch", "--quiet", f"--set-upstream-to={upstream}", branch], folder)
@@ -282,6 +291,11 @@ class Git:
         if isinstance(listed, GitFailed | Stopped):
             return listed
         return parse_status("\n".join(listed))
+
+
+def is_shallow(folder: Path) -> bool:
+    """A repository with only part of its history (``--depth``)."""
+    return (folder / ".git" / "shallow").is_file()
 
 
 def parse_status(text: str) -> RepoState:

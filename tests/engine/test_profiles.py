@@ -85,6 +85,7 @@ def test_the_long_form_is_the_same(tmp_path: Path) -> None:
         ("[repos]\ncore = 1\n", [ProfilesCode.VALUE_INVALID]),
         ("[repos.core]\nwhat = 1\n", [ProfilesCode.KEY_UNKNOWN]),
         ('[repos.core]\npath = ""\nref = 2\nmode = "fast"\n', [ProfilesCode.VALUE_INVALID] * 3),
+        ("[repos.core]\ndepth = -1\n[repos.lie]\ndepth = true\n", [ProfilesCode.VALUE_INVALID] * 2),
         ("[profiles.dev]\ndescription = 2\nselect = 3\n", [ProfilesCode.VALUE_INVALID] * 2),
         ('[profiles.dev]\nvariants = ["debug"]\n', [ProfilesCode.KEY_UNKNOWN]),
         ('[profiles.dev]\nselect = [{ step = "a", variants = "debug" }]\n', [ProfilesCode.VALUE_INVALID]),
@@ -146,14 +147,14 @@ def test_the_choices_per_checkout(tmp_path: Path) -> None:
         tmp_path,
         '[profiles.dev]\nselect = [{ all = true }]\n[profiles.dev.repos.core]\nmode = "keep"\n'
         '[repos.core]\npath = "../csCore"\n'
-        '[repos.lie]\nref = "feature/x"\nmode = "clean"\n',
+        '[repos.lie]\nref = "feature/x"\nmode = "reset"\ndepth = 0\n',
     )
     local = load_local(tmp_path).value
     assert local is not None
     assert local.profiles[0].checkout_modes == (("core", CheckoutMode.KEEP),)
     assert local.repos == {
         "core": CheckoutChoice(local_path=(tmp_path / ".." / "csCore").resolve()),
-        "lie": CheckoutChoice(ref="feature/x", mode=CheckoutMode.CLEAN),
+        "lie": CheckoutChoice(ref="feature/x", mode=CheckoutMode.RESET, depth=0),
     }
     assert load_local(tmp_path / "nowhere").value == LocalFile(repos={})  # no file: no choices
 

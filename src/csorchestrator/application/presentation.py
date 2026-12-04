@@ -9,6 +9,7 @@ from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
+from csorchestrator.engine.clean import Area
 
 STATUS_MARKS = {
     StepStatus.PENDING: "·",
@@ -57,6 +58,14 @@ STEP_MODES: tuple[tuple[str, CheckoutMode | None], ...] = (
     *((f"mode: {m.value}", m) for m in CheckoutMode),
 )
 """The mode of the selected checkouts, over every other choice; none: no choice made here."""
+
+
+CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
+    ("history", "the run history", None),
+    ("src", "the checkouts (src)", Area.SRC),
+    ("all", "the workspace, the run history kept", Area.ALL),
+)
+"""The shells' Clean menu: a value, its label, the area (``None``: the run history)."""
 
 
 def decision_mark(decision: Decision | None) -> str:
@@ -133,12 +142,7 @@ def step_details(row: StepRow) -> list[str]:
     if row.last is not None:
         lines.append(f"last run: {row.last.outcome.value}, run {row.last.run_id}")
     if row.checkout is not None:
-        checkout = row.checkout
-        chosen = " (chosen here)" if checkout.chosen is not None else ""
-        lines.append(f"checkout: {checkout.ref}, mode {checkout.mode.value}{chosen}")
-        if checkout.local_path is not None:
-            lines.append(f"your own checkout: {checkout.local_path}")
-        lines.append(f"on disk: {checkout.on_disk}")
+        lines += row.checkout.preview
     if row.tags:
         lines.append("tags: " + ", ".join(sorted(row.tags)))
     if row.log_dropped:

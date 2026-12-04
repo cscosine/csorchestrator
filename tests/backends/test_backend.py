@@ -52,8 +52,8 @@ def test_a_subclass_uses_its_parents_handler() -> None:
     def run_base(step: Base, context: LocalContext) -> Result[None]:
         return Result.success(None)
 
-    assert backend.handler_for(Derived(id="d")) is run_base
-    assert backend.handler_for(Step(id="plain")) is None
+    assert backend.handlers.handler_for(Derived(id="d")) is run_base
+    assert backend.handler_for(Step(id="plain")) is None and backend.handler_for(Derived(id="d")) is not None
 
 
 def test_preflight_needs_a_handler_for_every_selected_step() -> None:

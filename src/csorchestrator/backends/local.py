@@ -1,14 +1,15 @@
 """The local backend: runs the steps on this machine."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
 from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
+from csorchestrator.backends.local_delete import delete_claimed
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.step import DELETE, Action, Step
 from csorchestrator.foundation.process import Exited, Stopped, run_process
 
 
@@ -66,6 +67,17 @@ class LocalContext(StepContext):
 class LocalBackend(Backend[LocalContext]):
     def __init__(self, name: str = "local", handlers: Handlers[LocalContext] | None = None) -> None:
         super().__init__(name, handlers)
+
+    def handler_for(self, step: Step) -> Callable[[Step, LocalContext], Result[None]] | None:
+        """The kind's handler; the ``delete`` extra is the backend's, for every kind (from the step's claims)."""
+        handler = super().handler_for(step)
+        if handler is None:
+            return None
+
+        def run(step: Step, context: LocalContext) -> Result[None]:
+            return delete_claimed(step, context) if context.action == DELETE else handler(step, context)
+
+        return run
 
     def begin(self, info: RunInfo) -> LocalRun:
         return LocalRun(info)

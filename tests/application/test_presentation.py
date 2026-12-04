@@ -87,15 +87,15 @@ def test_actions_and_the_run() -> None:
 
 def test_a_checkout_a_group_and_the_logs_of_several_steps() -> None:
     checkout = CheckoutRow(
-        ref="main", mode=CheckoutMode.KEEP, chosen=CheckoutMode.KEEP, local_path=OWN, on_disk="detached"
+        ref="main",
+        mode=CheckoutMode.KEEP,
+        chosen=CheckoutMode.KEEP,
+        local_path=OWN,
+        on_disk="detached",
+        preview=("ref: main", "mode: keep (chosen here)"),
     )
     core = StepRow(key=StepKey("core"), title="", tags=frozenset(), extras=(), checkout=checkout)
-    assert presentation.step_details(core) == [
-        "core",
-        "checkout: main, mode keep (chosen here)",
-        f"your own checkout: {OWN}",
-        "on disk: detached",
-    ]
+    assert presentation.step_details(core) == ["core", "ref: main", "mode: keep (chosen here)"]
     lie = StepRow(key=StepKey("lie"), title="", tags=frozenset(), extras=(), status=StepStatus.SUCCESS)
     lie = StepRow(**{**lie.__dict__, "checkout": dataclasses.replace(checkout, chosen=None)})
     group = GroupNode("checkout", (TreeNode("core", (core.key,)), TreeNode("lie", (lie.key,))))

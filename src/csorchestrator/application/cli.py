@@ -1,5 +1,5 @@
-"""The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|clean]``,
-``describe``, ``status``, ``runs``, ``tui``, ``gui``.
+"""The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|reset]``,
+``describe``, ``status``, ``clean src|all``, ``runs``, ``tui``, ``gui``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -21,15 +21,16 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
-from csorchestrator.application.checkouts import checkout_states, describe_state
+from csorchestrator.application.checkouts import checkout_states, describe_state, preview_lines
 from csorchestrator.application.recipe_file import load_recipe
 from csorchestrator.application.session import Session, destructive_actions
-from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
 from csorchestrator.domain.plan import Reused, Selected, Skipped
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
+from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
@@ -120,6 +121,8 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
             f"profile {plan.profile.name} ({origin.value}): runs {len(plan.selected)} of {len(recipe.steps)} step(s)"
         )
     lines.append("")
+    on_disk = {state.step.key: state for state in checkout_states(steps, session.workspace)}
+    in_recipe = {s.key: s for s in recipe.steps if isinstance(s, Checkout)}
     for step in steps:
         entry = plan.entry(step.key) if plan is not None else None
         mark = _MARKS[type(entry.decision)] if entry is not None else " "
@@ -130,8 +133,11 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
             "actions: " + ", ".join([f"{step.default.name} (default{_destructive(step.default)})", *extras]),
             *(["tags: " + ", ".join(sorted(step.tags))] if step.tags else []),
             *(["needs: " + ", ".join(step.needs)] if step.needs else []),
-            *(f"writes {c.resource.describe()}: {c.content}" for c in step.claims()),
         ]
+        if step.key in on_disk:  # a checkout: as the run does it, and what it finds
+            details += preview_lines(on_disk[step.key], in_recipe[step.key])
+        else:
+            details += [f"writes {c.resource.describe()}: {c.content}" for c in step.claims()]
         lines += [f"      {d}" for d in details]
     lines += ["", "profiles (-p):"]
     lines += [f"  {a.profile.name} ({a.origin.value}): {a.profile.description}" for a in session.available]
@@ -239,6 +245,31 @@ def _runs(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, c
     return ExitCode.OK
 
 
+def _clean(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, confirm: Confirm) -> ExitCode:
+    """An area of the workspace deleted (B7): the plan first, then asked (or ``--yes``); ``--dry-run``: the plan
+    only."""
+    planned = plan_clean(
+        workspace, Area(args.area), history=args.history, discard=[Path(p) for p in args.discard or ()]
+    )
+    if planned.value is None:
+        print("\n".join(diagnostic_lines(planned.diagnostics)), file=err)
+        return ExitCode.INVALID
+    plan = planned.value
+    print("\n".join(plan.lines()), file=out, flush=True)
+    if not plan.doomed or args.dry_run:
+        return ExitCode.OK
+    if not args.yes and not confirm("delete them?"):
+        print("nothing deleted (--yes to confirm)", file=err)
+        return ExitCode.INVALID
+    done = apply_clean(plan)
+    if done.diagnostics:
+        print("\n".join(diagnostic_lines(done.diagnostics)), file=err)
+    if done.value is None:
+        return ExitCode.FAILED
+    print(f"{done.value} deleted", file=out)
+    return ExitCode.OK
+
+
 _SHELLS = {"tui": "run_tui", "gui": "run_gui"}
 
 
@@ -273,6 +304,17 @@ def _parser() -> argparse.ArgumentParser:
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
     describe.add_argument("--mode", choices=modes, help=mode_help)
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
+    clean_area = commands.add_parser("clean", help="delete an area of the workspace: the plan first, then asked")
+    clean_area.add_argument("area", choices=[a.value for a in Area], help="src: the checkouts; all: the workspace")
+    clean_area.add_argument("--history", action="store_true", help="all: the run history too")
+    clean_area.add_argument(
+        "--discard",
+        action="append",
+        metavar="PATH",
+        help="a checkout kept for its local work, deleted anyway (its path in the workspace; repeat for more)",
+    )
+    clean_area.add_argument("--dry-run", action="store_true", help="the plan only")
+    clean_area.add_argument("--yes", action="store_true", help="without asking")
     commands.add_parser("tui", help="the terminal UI (the [tui] extra)")
     commands.add_parser("gui", help="the desktop UI (the [gui] extra)")
     runs = commands.add_parser("runs", help=f"the runs of the workspace (the last {KEEP} are kept)")
@@ -314,6 +356,8 @@ def main(
     try:
         if args.command == "runs":  # reads the workspace only: the recipe is not loaded
             return _runs(workspace, args, out, err, confirm)
+        if args.command == "clean":  # the workspace only, too
+            return _clean(workspace, args, out, err, confirm)
         if recipe is None:
             if script is None:
                 print("error: no project script: --recipe <file>", file=err)

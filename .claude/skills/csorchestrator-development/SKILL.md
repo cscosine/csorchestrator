@@ -67,7 +67,12 @@ foundation    file system, git, hashing, processes
   consecutive ones without `needs` between them (`engine.executor.concurrent_groups`).
 - `Step.group` is a view and a selection, never an order: the tree puts consecutive steps of one group (more than one)
   under it (`view_model.make_tree`); the order stays the recipe's (`needs`).
-- The shells' bar holds only what is the run's (profile, run, stop); a step kind's options (a checkout's mode) are
+- Deleting: a step's own places come from its claims (`domain.step.DELETE`, done by `LocalBackend.handler_for` for
+  every kind: a kind never writes its own delete); an area of the workspace is `engine.clean` (plan, then apply;
+  git checkouts with local work kept). Both move a place aside first (`foundation.files.move_aside`), then delete:
+  never half deleted. A checkout's `reset` drops local work without downloading again; nothing re-clones but a
+  folder that is not the recipe's repository.
+- The shells' bar holds only what is the run's (profile, run, stop, the Clean menu); a step kind's options (a checkout's mode) are
   in the details, for the selection (a step, a group). The run-wide `--mode` is the CLI's only.
 - A Textual widget that changes while it is removed breaks: a picker the details need is mounted once and shown or
   hidden (`#step-mode`), not mounted anew at each redraw as the buttons are.

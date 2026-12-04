@@ -42,6 +42,7 @@ def create_recipe() -> Recipe:
                 url=f"git@github.com:cscosine/{name}.git",
                 ref=tag,
                 folder=PurePosixPath("src") / name,
+                depth=1,  # a pinned tag: its last commit is enough (cs-workspace.local.toml: depth = 0 for all)
                 tags=frozenset({"checkout"}),
             )
             for name, tag in LIBRARIES.items()

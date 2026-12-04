@@ -2,9 +2,9 @@
 
 Left the step tree (step, status, time; groups of consecutive steps, step ids with their variants), right the
 selection (a step, a step id with all its variants, a group): its details, retry and extras, the mode of its
-checkouts, and its live log. On top the profile, the mode of every checkout, run, stop, the history clean, and the
-run shown: the live one or a past one (read only). During a run the selection follows the running step, until the
-user selects one.
+checkouts, and its live log. On top the profile, run, stop, the Clean menu (the run history, the checkouts, the
+workspace), and the run shown: the live one or a past one (read only). During a run the selection follows the
+running step, until the user selects one.
 
 The view-model wakes the window from the run's worker through a queued signal; the window takes the changes on the
 GUI thread and redraws what changed.
@@ -15,18 +15,20 @@ from collections.abc import Callable, Sequence
 from typing import assert_never
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QBrush, QCloseEvent, QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
     QToolBar,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -54,6 +56,7 @@ from csorchestrator.application.view_model import (
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
+from csorchestrator.engine.clean import Area
 from csorchestrator.foundation.stream import Stream
 
 COLOURS = {
@@ -113,14 +116,20 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.profile)
         self.run_button = QPushButton("Run")
         self.stop_button = QPushButton("Stop")
-        self.clean_button = QPushButton("Clean history")
-        for button, slot in (
-            (self.run_button, self._run),
-            (self.stop_button, self.vm.stop),
-            (self.clean_button, self._clean),
-        ):
+        for button, slot in ((self.run_button, self._run), (self.stop_button, self.vm.stop)):
             button.clicked.connect(slot)
             bar.addWidget(button)
+        self.clean_button = QToolButton()
+        self.clean_button.setText("Clean")
+        self.clean_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.clean_button)
+        self.clean_actions: dict[str, QAction] = {}
+        for value, label, area in presentation.CLEAN_CHOICES:
+            action = menu.addAction(label)
+            action.triggered.connect(lambda _=False, area=area: self._clean(area))
+            self.clean_actions[value] = action
+        self.clean_button.setMenu(menu)
+        bar.addWidget(self.clean_button)
         self.follow_button = QPushButton("Follow")
         self.follow_button.setCheckable(True)
         self.follow_button.setChecked(True)
@@ -427,8 +436,8 @@ class MainWindow(QMainWindow):
         if self.selected:
             self._show(self.vm.extra(action, *self.selected))
 
-    def _clean(self) -> None:
-        self._show(self.vm.clean_history())
+    def _clean(self, area: Area | None) -> None:
+        self._show(self.vm.clean_workspace(area) if area is not None else self.vm.clean_history())
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
         """A run going on is stopped first: no process is left behind."""

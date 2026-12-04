@@ -30,7 +30,7 @@ from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, assert_never
 
-from csorchestrator.application.checkouts import checkout_states, describe_state
+from csorchestrator.application.checkouts import CheckoutState, checkout_states, describe_state, preview_lines
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -52,6 +52,7 @@ from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason
 from csorchestrator.domain.profile import KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
+from csorchestrator.engine.clean import Area, CleanPlan, apply_clean, plan_clean
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import RecordedDiagnostic, RecordedRun, RecordedStep, RunState, StepOutcome
@@ -132,6 +133,7 @@ class CheckoutRow:
     chosen: CheckoutMode | None  # the mode chosen for it here, over every other
     local_path: Path | None
     on_disk: str
+    preview: tuple[str, ...] = ()  # each value, the state on disk, what the next run does (application.checkouts)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -326,6 +328,7 @@ class RunViewModel:
         self._runs: tuple[RecordedRun, ...] = ()
         self._viewed: _Viewed | None = None
         self._chosen: dict[str, CheckoutMode] = {}
+        self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._load_last()
         self._refresh_checkouts(disk=True)
@@ -462,6 +465,32 @@ class RunViewModel:
         root = self._session.history.root
         return Confirm(f"delete every run in {root}?", self._clean)
 
+    def clean_workspace(self, area: Area) -> Request:
+        """Delete an area of the workspace (the run history kept): the plan in the question, done on a yes. The
+        checkouts with work found nowhere else are kept (the command line deletes them, by name)."""
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        planned = plan_clean(self._session.workspace, area)
+        if planned.value is None:
+            return Refused(planned.diagnostics)
+        plan = planned.value
+        if not plan.doomed:
+            return Done("\n".join(plan.lines()))
+        return Confirm("\n".join([*plan.lines(), "delete them?"]), lambda: self._clean_workspace(plan))
+
+    def _clean_workspace(self, plan: CleanPlan) -> Request:
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        done = apply_clean(plan)
+        self._refresh_checkouts(disk=True)
+        self._notify()
+        if done.value is None:
+            return Refused(done.diagnostics)
+        kept = f", {len(plan.kept)} checkout(s) kept" if plan.kept else ""
+        return Done(f"{done.value} deleted in {plan.area.describe()}{kept}")
+
     @property
     def running(self) -> bool:
         with self._lock:
@@ -519,18 +548,23 @@ class RunViewModel:
         if steps is None:  # a choice for no checkout: the plan says it
             return
         checkouts = [s for s in steps if isinstance(s, Checkout)]
-        states = checkout_states(checkouts, self._session.workspace) if disk else []
-        on_disk = {state.step.key: describe_state(state) for state in states}
         with self._lock:
+            unread = [s for s in checkouts if s.key not in self._on_disk]
+        read = checkout_states(checkouts if disk else unread, self._session.workspace)
+        recipe = {s.key: s for s in self._session.recipe.steps if isinstance(s, Checkout)}
+        with self._lock:
+            self._on_disk |= {state.step.key: state for state in read}
             for step in checkouts:
                 row = self._rows[step.key]
-                before = row.checkout.on_disk if row.checkout is not None else ""
+                state = dataclasses.replace(self._on_disk[step.key], step=step)
+                chosen = self._chosen.get(step.id)
                 checkout = CheckoutRow(
                     ref=step.ref,
                     mode=step.mode,
-                    chosen=self._chosen.get(step.id),
+                    chosen=chosen,
                     local_path=step.local_path,
-                    on_disk=on_disk.get(step.key, before),
+                    on_disk=describe_state(state),
+                    preview=tuple(preview_lines(state, recipe[step.key], chosen_here=chosen is not None)),
                 )
                 if checkout != row.checkout:
                     self._update(dataclasses.replace(row, checkout=checkout))

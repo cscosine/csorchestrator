@@ -25,6 +25,13 @@ class Action:
 
 DEFAULT_ACTION = Action(name="run", description="the standard workflow of the step")
 
+DELETE = Action(
+    name="delete",
+    description="delete what the step wrote in the workspace (its claims); the next run makes it again",
+    effects=frozenset({Effect.DESTRUCTIVE}),
+)
+"""An extra any kind of step may offer: the local backend does it for every kind, from the step's claims."""
+
 
 @dataclass(frozen=True, kw_only=True)
 class Step:

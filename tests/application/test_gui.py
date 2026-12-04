@@ -140,7 +140,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     assert window._items[SLEEP].text(1) == "interrupted"
 
     answers.yes = True
-    window.clean_button.click()
+    window.clean_actions["history"].trigger()
     qt.processEvents()
     assert window.vm.state().row(SHELL).last is None
     window.close()
@@ -200,13 +200,15 @@ def test_a_group_of_checkouts_and_their_modes(qt: QApplication, tmp_path: Path) 
 
     window.tree.setCurrentItem(item)
     qt.processEvents()
-    assert _selected(window) == CHECKOUTS and "checkout: dev, mode update" in window.details.text()
-    assert {"Retry", "status", "diff", "clean ⚠"} <= {b.text() for b in window.findChildren(QPushButton)}
+    assert (
+        _selected(window) == CHECKOUTS and "ref: dev\ndepth: the full history\nmode: update\n" in window.details.text()
+    )
+    assert {"Retry", "status", "diff", "reset ⚠", "delete ⚠"} <= {b.text() for b in window.findChildren(QPushButton)}
 
     box = window.findChild(QComboBox, "step-mode")
     assert isinstance(box, QComboBox)
     box.setCurrentIndex(box.findData(CheckoutMode.UPDATE))  # for the three
-    _until(qt, lambda: "mode update (chosen here)" in window.details.text())
+    _until(qt, lambda: "mode: update (chosen here)" in window.details.text())
     assert {window.vm.state().row(k).checkout.chosen for k in CHECKOUTS} == {CheckoutMode.UPDATE}  # type: ignore[union-attr]
 
     _button(window, "status").click()

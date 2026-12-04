@@ -2,8 +2,8 @@
 
 Left the step tree (groups of consecutive steps, step ids with their variants), right the selection (a step, a step
 id with all its variants, a group): its details, retry and extras, the mode of its checkouts, and its live log. On
-top the profile, the mode of every checkout, run, stop, the history clean, and the run shown: the live one or a past
-one (read only). During a run the selection follows the running step, until the user selects one.
+top the profile, run, stop, the Clean menu (the run history, the checkouts, the workspace), and the run shown: the
+live one or a past one (read only). During a run the selection follows the running step, until the user selects one.
 
 The view-model wakes the app from the run's worker by posting a message (thread-safe); the app takes the changes on
 its own thread and redraws what changed.
@@ -146,7 +146,9 @@ class CsorchestratorTui(App[None]):
             yield Select(profiles, value=ALL.name, allow_blank=False, id="profile")
             yield Button("Run", variant="success", id="run")
             yield Button("Stop", variant="error", id="stop", disabled=True)
-            yield Button("Clean history", id="clean")
+            yield Select(
+                [(label, value) for value, label, _ in presentation.CLEAN_CHOICES], prompt="Clean…", id="clean"
+            )
             yield Select([("live run", LIVE)], value=LIVE, allow_blank=False, id="shown")
         yield Static(id="run-line")
         with Horizontal():
@@ -261,7 +263,7 @@ class CsorchestratorTui(App[None]):
         )
         idle = not self.vm.running and not state.read_only
         self.query_one("#run", Button).disabled = not idle
-        self.query_one("#clean", Button).disabled = not idle
+        self.query_one("#clean", Select).disabled = not idle
         self.query_one("#profile", Select).disabled = not idle
         self.query_one("#stop", Button).disabled = not self.vm.running
 
@@ -384,9 +386,14 @@ class CsorchestratorTui(App[None]):
             self._draw_details()
             self._draw_log()
 
-    @on(Button.Pressed, "#clean")
-    def _clean(self) -> None:
-        self._handle(self.vm.clean_history())
+    @on(Select.Changed, "#clean")
+    def _clean(self, event: Select.Changed) -> None:
+        """A menu: what was chosen is done, then the prompt comes back."""
+        if event.value == Select.BLANK:
+            return
+        event.select.clear()
+        area = next((area for value, _, area in presentation.CLEAN_CHOICES if value == event.value), None)
+        self._handle(self.vm.clean_workspace(area) if area is not None else self.vm.clean_history())
 
     def action_retry(self) -> None:
         if self.selected:  # the selection stays: its log shows the retry

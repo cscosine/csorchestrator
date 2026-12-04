@@ -4,6 +4,7 @@ from pathlib import Path
 
 from csorchestrator.application.view_model import (
     Confirm,
+    Done,
     GroupNode,
     Refused,
     RunPhase,
@@ -15,6 +16,7 @@ from csorchestrator.application.view_model import (
 )
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
+from csorchestrator.engine.clean import Area
 from tests.application.shells import ALPHA, BETA, CHECKOUTS, GAMMA, checkout_session
 from tests.smoke.remotes import git
 
@@ -80,10 +82,10 @@ def test_the_modes_chosen_in_the_session(tmp_path: Path) -> None:
     assert beta is not None and (beta.mode, beta.chosen) == (CheckoutMode.UPDATE, CheckoutMode.UPDATE)
     assert _finish(vm, vm.retry(BETA)) is RunPhase.FAILED  # a retry uses the choices too
 
-    confirm = vm.set_checkout_mode(CheckoutMode.CLEAN, BETA)
+    confirm = vm.set_checkout_mode(CheckoutMode.RESET, BETA)
     assert not isinstance(confirm, Refused)
     request = vm.retry(BETA)
-    assert isinstance(request, Confirm)  # clean is destructive: asked first
+    assert isinstance(request, Confirm)  # reset is destructive: asked first
     assert _finish(vm, request.go()) is RunPhase.SUCCESS
     assert (workspace / "src" / "beta" / "STATUS.txt").read_text(encoding="utf-8") == "dev"
 
@@ -106,8 +108,8 @@ def test_the_extras_of_a_group(tmp_path: Path) -> None:
     assert _finish(vm, vm.extra("status", *CHECKOUTS)) is RunPhase.SUCCESS
     assert any("branch feature/x" in line.text for line in vm.log(ALPHA))
     assert vm.state().row(ALPHA).checkout.on_disk.startswith("branch feature/x @")  # type: ignore[union-attr]
-    request = vm.extra("clean", *CHECKOUTS)
-    assert isinstance(request, Confirm) and "alpha (clean), beta (clean), gamma (clean)" in request.question
+    request = vm.extra("reset", *CHECKOUTS)
+    assert isinstance(request, Confirm) and "alpha (reset), beta (reset), gamma (reset)" in request.question
 
 
 def test_choices_are_refused_on_a_past_run(tmp_path: Path) -> None:
@@ -115,3 +117,18 @@ def test_choices_are_refused_on_a_past_run(tmp_path: Path) -> None:
     assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
     vm.view(vm.state().runs[0].run_id)
     assert isinstance(vm.set_checkout_mode(CheckoutMode.KEEP, GAMMA), Refused)
+
+
+def test_clean_the_checkouts(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert isinstance(vm.clean_workspace(Area.SRC), Done)  # nothing there yet
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    (vm._session.workspace / "src" / "beta" / "STATUS.txt").write_text("mine", encoding="utf-8")
+    asked = vm.clean_workspace(Area.SRC)
+    assert isinstance(asked, Confirm) and "  src/beta: 1 modified or untracked file" in asked.question
+    done = asked.go()
+    assert isinstance(done, Done) and done.message == "2 deleted in the checkouts (src), 1 checkout(s) kept"
+    assert vm.state().row(ALPHA).checkout.on_disk == "not checked out"  # type: ignore[union-attr]
+    assert vm.state().row(BETA).checkout.on_disk.startswith("branch dev @ ")  # type: ignore[union-attr]
+    vm.view(vm.state().runs[0].run_id)
+    assert isinstance(vm.clean_workspace(Area.ALL), Refused)
