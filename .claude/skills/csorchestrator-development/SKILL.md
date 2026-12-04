@@ -67,7 +67,7 @@ foundation    file system, git, hashing, processes
 ```bash
 ./setup.sh && source .venv/bin/activate
 pytest --cov                   # coverage at least 80% (pyproject.toml)
-pre-commit run --all-files     # ruff, mypy strict, import-linter, the launch.json generator
+pre-commit run --all-files     # ruff, mypy strict, import-linter (no tests: pytest is its own step)
 gh workflow run ci.yml --ref next   # CI on this branch: on demand only
 
 # the smoke project (fake steps, offline); it writes only in tests/smoke/_csw (git-ignored)
@@ -76,8 +76,6 @@ csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy   # or faults
 csorchestrator --recipe tests/smoke/smoke_recipe.py runs show --log  # the last run, with each step's output
 csorchestrator --recipe tests/smoke/smoke_recipe.py tui      # or gui: the shells over the view-model
 ```
-
-`.vscode/launch.json` is written by `tools/generate_vscode_launch.py` (a pre-commit hook): never by hand.
 
 ## Reference
 

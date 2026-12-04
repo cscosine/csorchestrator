@@ -49,7 +49,6 @@ src/csorchestrator/
   foundation    file system, git, hashing, processes
 tests/          pytest; coverage at least 80%
 migration/      the 0.1.x recipes, for reference (removed when every project is on 1.0)
-tools/          generate_vscode_launch.py (the pre-commit hook writing .vscode/launch.json)
 ```
 
 Each layer imports only the ones below it, and only `application` may import Qt or Textual: import-linter

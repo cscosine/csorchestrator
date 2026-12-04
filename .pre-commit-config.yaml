@@ -83,15 +83,6 @@ repos:
         additional_dependencies:
         - ".[dev]"
         pass_filenames: false
-
-      - id: generate-vscode-launch
-        name: Generate VS Code launch configs
-        entry: python
-        args: ["tools/generate_vscode_launch.py"]
-        language: python
-        additional_dependencies:
-        - ".[dev]"
-        pass_filenames: false
   # --- project: end ---
 
   # the final check, always last (template)
