@@ -405,6 +405,17 @@ def chosen_path(rows: Sequence[StepRow]) -> str:
     return str(rows[0].checkout.chosen_path)
 
 
+CHOICE_FIELDS = {"ref": "ref", "depth": "depth", "mode": "mode", "folder": "path", "your own checkout": "path"}
+"""The checkout fields a UI edits where they are shown, and the choice each one is."""
+
+
+def shown_value(rows: Sequence[StepRow], name: str) -> str:
+    """The value of a checkout setting (as the next run does it) the selected checkouts share; ``each its own``; empty
+    when none has it."""
+    found = {s.value for s in _settings(rows, name, defaults=False)}
+    return "" if not found else found.pop() if len(found) == 1 else "each its own"
+
+
 def known_refs(rows: Sequence[StepRow]) -> tuple[str, ...]:
     """The branches and tags the selected checkouts know: what the ref field suggests."""
     return tuple(sorted({ref for r in rows if r.checkout is not None for ref in r.checkout.known_refs}))

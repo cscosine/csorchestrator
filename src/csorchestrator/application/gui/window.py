@@ -289,13 +289,12 @@ class MainWindow(QMainWindow):
 
     def _build_choices(self) -> None:
         """The choices of the selected checkouts (mode, depth, ref; one's own checkout for a single one): built once,
-        shown for checkouts only; the text fields are filled when the selection changes, never while typed in."""
+        each shown in the details on the row of the value it changes; the text fields are filled when the selection
+        changes, never while typed in. Under the details: the reset buttons, for checkouts only."""
         self.choices = QWidget()
-        rows = QVBoxLayout(self.choices)
-        rows.setContentsMargins(0, 0, 0, 0)
-        boxes, texts = QHBoxLayout(), QHBoxLayout()
-        rows.addLayout(boxes)
-        rows.addLayout(texts)
+        boxes = QHBoxLayout(self.choices)
+        boxes.setContentsMargins(0, 0, 0, 0)
+        self._editor_home = QWidget()  # the editors between two drawings of the details (never shown)
         self.step_mode = QComboBox()
         self.step_mode.setObjectName("step-mode")
         self.step_mode.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
@@ -308,12 +307,10 @@ class MainWindow(QMainWindow):
         self.step_depth.currentIndexChanged.connect(lambda i: self._step_depth_changed(self.step_depth.itemData(i)))
         self.step_ref = QLineEdit()
         self.step_ref.setObjectName("step-ref")
-        self.step_ref.setPlaceholderText("ref: as set (a branch, tag or commit; Enter)")
         self.step_ref.editingFinished.connect(self._step_ref_entered)  # Enter, or the field left
         self.step_ref.textChanged.connect(self._mark_pending)
         self.step_path = QLineEdit()
         self.step_path.setObjectName("step-path")
-        self.step_path.setPlaceholderText("your own checkout: its folder (Enter)")
         self.step_path.editingFinished.connect(self._step_path_entered)
         self.step_path.textChanged.connect(self._mark_pending)
         self.step_path_button = QPushButton("Folder…")
@@ -325,12 +322,24 @@ class MainWindow(QMainWindow):
             button.setToolTip(f"{tooltip}; the selected checkouts")
             button.clicked.connect(lambda _=False, value=value: self._reset_choices(value, every=False))
             self.reset_buttons.append(button)
-        for widget in (self.step_mode, self.step_depth, *self.reset_buttons):
-            boxes.addWidget(widget)
+        for button in self.reset_buttons:
+            boxes.addWidget(button)
         boxes.addStretch(1)
-        texts.addWidget(self.step_ref, stretch=1)
-        texts.addWidget(self.step_path, stretch=2)
-        texts.addWidget(self.step_path_button)
+        self.path_editor = QWidget()
+        path_row = QHBoxLayout(self.path_editor)
+        path_row.setContentsMargins(0, 0, 0, 0)
+        path_row.addWidget(self.step_path, stretch=1)
+        path_row.addWidget(self.step_path_button)
+        self._editors: dict[str, QWidget] = {
+            "ref": self.step_ref,
+            "depth": self.step_depth,
+            "mode": self.step_mode,
+            "path": self.path_editor,
+        }
+        for editor in self._editors.values():
+            editor.setParent(self._editor_home)
+        self._details_shape: object = None
+        self._details_items: list[tuple[QTreeWidgetItem, presentation.Field]] = []
         self.choices.hide()
         self._choices_for: tuple[StepKey, ...] | None = None
 
@@ -522,37 +531,78 @@ class MainWindow(QMainWindow):
         self.shown.blockSignals(False)
 
     def _draw_sections(self, rows: Sequence[StepRow]) -> None:
-        """The details as a table: each step (its title), its sections, their fields (name, value, where from)."""
+        """The details as a table: each step (its title), its sections, their fields (name, value, where from); the
+        choices of the selected checkouts on the rows of the values they change. Drawn again in place when only the
+        values changed: a field being typed in keeps its text and its focus."""
+        sections = presentation.selection_sections(rows)
+        editable = presentation.all_checkouts(rows) and not self.vm.state().read_only
+        one = len({r.key.id for r in rows}) == 1
+        inline = editable and len(rows) == 1
+        shared = ("ref", "depth", "mode", *(("path",) if one else ())) if editable and not inline else ()
+        shape = (
+            tuple(
+                (title, tuple((sec.title, tuple(f.name for f in sec.fields)) for sec in secs))
+                for title, secs in sections
+            ),
+            inline,
+            shared,
+        )
+        fields = [f for _, secs in sections for sec in secs for f in sec.fields]
+        if shape == self._details_shape and len(fields) == len(self._details_items):
+            for (item, _), field in zip(self._details_items, fields, strict=True):
+                _fill_field(item, field)
+            self._details_items = [(item, f) for (item, _), f in zip(self._details_items, fields, strict=True)]
+            return
+        for editor in self._editors.values():  # out of the rows before they go (a row's widgets go with it)
+            editor.setParent(self._editor_home)
         self.details.clear()
+        self._details_shape, self._details_items = shape, []
         if not rows:
             QTreeWidgetItem(self.details, ["select a step"]).setFirstColumnSpanned(True)
             return
-        for title, sections in presentation.selection_sections(rows):
+        if shared:
+            head = QTreeWidgetItem(self.details, [f"the {len(rows)} selected checkouts"])
+            head.setFirstColumnSpanned(True)
+            _bold(head, 0)
+            for name in shared:
+                self._place_editor(QTreeWidgetItem(head, [name]), name)
+        for title, secs in sections:
             step = QTreeWidgetItem(self.details, [title])
             step.setData(0, LINE_ROLE, title)
             step.setFirstColumnSpanned(True)
             _bold(step, 0)
-            for section in sections:
+            for section in secs:
                 head = QTreeWidgetItem(step, [section.title])
                 head.setFirstColumnSpanned(True)
                 head.setForeground(0, QBrush(COLOURS[Tone.MUTED]))
                 for f in section.fields:
-                    item = QTreeWidgetItem(head, [("  " if f.under else "") + f.name, f.value, f.note])
-                    item.setData(0, LINE_ROLE, f.line())
-                    item.setToolTip(1, f.value)
-                    item.setToolTip(2, f.note)
-                    colour = COLOURS[f.tone]
-                    if colour is not None:
-                        item.setForeground(1, QBrush(colour))
-                    if f.tone is Tone.CHANGED:
-                        _bold(item, 1)
-                        item.setForeground(2, QBrush(colour))
+                    item = QTreeWidgetItem(head)
+                    _fill_field(item, f)
+                    self._details_items.append((item, f))
+                    choice = presentation.CHOICE_FIELDS.get(f.name)
+                    if inline and section.title == "checkout" and choice is not None:
+                        self._place_editor(item, choice)
         self.details.expandAll()
+
+    def _place_editor(self, item: QTreeWidgetItem, choice: str) -> None:
+        """A choice's editor in the value cell of ``item`` (in a holder of the row: the editor outlives the row)."""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        editor = self._editors[choice]
+        row.addWidget(editor)
+        if choice in ("depth", "mode"):
+            row.addStretch(1)
+        editor.show()
+        item.setText(1, "")
+        self.details.setItemWidget(item, 1, holder)
 
     def details_text(self) -> str:
         """The details as text, a line per step title and field, as ``presentation.selection_details``."""
         lines: list[str] = []
         for step in _children(self.details.invisibleRootItem()):
+            if step.data(0, LINE_ROLE) is None:  # the choices of the selection: editors, no text of their own
+                continue
             lines += ([""] if lines else []) + [str(step.data(0, LINE_ROLE) or step.text(0))]
             lines += [str(f.data(0, LINE_ROLE)) for section in _children(step) for f in _children(section)]
         return "\n".join(lines)
@@ -580,10 +630,17 @@ class MainWindow(QMainWindow):
         self.choices.setVisible(shown)
         if not shown:
             return
-        self.choices.setEnabled(not self.vm.running and not self.vm.state().read_only)
+        enabled = not self.vm.running and not self.vm.state().read_only
+        self.choices.setEnabled(enabled)
+        for editor in self._editors.values():
+            editor.setEnabled(enabled)
         one = len({r.key.id for r in rows}) == 1
         self.step_path.setVisible(one)
         self.step_path_button.setVisible(one)
+        self.step_ref.setPlaceholderText(f"{presentation.shown_value(rows, 'ref')}  (a branch, tag or commit; Enter)")
+        own = presentation.shown_value(rows, "your own checkout")
+        folder = presentation.shown_value(rows, "folder")
+        self.step_path.setPlaceholderText(own or f"folder {folder}; or the folder of your own checkout (Enter)")
         for box, options, value in (
             (self.step_mode, presentation.mode_options(rows), presentation.chosen_mode(rows)),
             (self.step_depth, presentation.depth_options(rows), presentation.chosen_depth(rows)),
@@ -862,6 +919,23 @@ def _bold(item: QTreeWidgetItem, column: int) -> None:
     font = item.font(column)
     font.setBold(True)
     item.setFont(column, font)
+
+
+def _fill_field(item: QTreeWidgetItem, f: presentation.Field) -> None:
+    """A row of the details: name, value, where from, in the field's tone."""
+    for column, text in enumerate((("  " if f.under else "") + f.name, f.value, f.note)):
+        if column != 1 or item.treeWidget() is None or item.treeWidget().itemWidget(item, 1) is None:
+            item.setText(column, text)
+    item.setData(0, LINE_ROLE, f.line())
+    item.setToolTip(1, f.value)
+    item.setToolTip(2, f.note)
+    colour = COLOURS[f.tone]
+    item.setForeground(1, QBrush(colour) if colour is not None else QBrush())
+    item.setForeground(2, QBrush(colour) if colour is not None and f.tone is Tone.CHANGED else QBrush())
+    for column in (1, 2):
+        font = item.font(column)
+        font.setBold(f.tone is Tone.CHANGED and column == 1)
+        item.setFont(column, font)
 
 
 def _children(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:

@@ -195,6 +195,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - The ref and path fields apply when left, not only on Enter; a value typed and not applied yet is marked.
   - Each run records the checkout values it used and where each comes from (`settings` in `record.json`); a past
     run shows them ("the run used", a value not the recipe's marked).
+- GUI: the checkout choices (ref, depth, mode, one's own checkout) are on the rows of the values they change, in the
+  details; for several checkouts, in a row group of their own above them. The details are drawn again in place when
+  only their values change: a field being typed in keeps its text and its focus.
 
 ## v0.1.5 (2026-12-02)
 

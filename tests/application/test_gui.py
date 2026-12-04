@@ -11,10 +11,19 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPlainTextEdit, QPushButton  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QComboBox,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QTreeWidgetItem,
+    QWidget,
+)
 
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
+from csorchestrator.application.gui.window import _children  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
@@ -234,12 +243,25 @@ def test_a_group_of_checkouts_and_their_modes(
     window.step_depth.setCurrentIndex(window.step_depth.findData(1))  # the group: all three
     _until(qt, lambda: "depth: the last commit (chosen here; recipe: the full history)" in window.details_text())
     assert not window.choices.isHidden() and window.step_path.isHidden()  # one folder, one checkout: not a group
+    shared = window.details.topLevelItem(0)
+    assert shared is not None and shared.text(0) == "the 3 selected checkouts"  # the group's choices, on top
+    assert [_editor(window, shared.child(i)) for i in range(shared.childCount())] == [
+        window.step_ref,
+        window.step_depth,
+        window.step_mode,
+    ]
     window.tree.setCurrentItem(window._items[GAMMA])
     qt.processEvents()
     assert not window.step_path.isHidden() and "v0.0.1" in window.step_ref.completer().model().stringList()  # type: ignore[attr-defined]
+    holder = window.step_ref.parentWidget()  # one checkout: each choice on the row of its value
+    (checkout,) = [s for s in _children(window.details.topLevelItem(0)) if s.text(0) == "checkout"]  # type: ignore[arg-type]
+    rows = {r.text(0): r for r in _children(checkout)}
+    assert _editor(window, rows["ref"]) is window.step_ref and _editor(window, rows["mode"]) is window.step_mode
+    assert _editor(window, rows["folder"]) is window.path_editor
     window.step_ref.setText("main")
     window.step_ref.editingFinished.emit()
     _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
+    assert window.step_ref.parentWidget() is holder  # drawn again in place: the editor never left its row
     assert window.step_mode.itemText(0) == "mode: default (update, recipe)"
     assert window.step_mode.itemText(1) == "mode: update [recipe]"
     window.reset_buttons[0].click()  # undo here: gamma's ref
@@ -310,3 +332,10 @@ def test_clean_asks_again_for_the_checkouts_with_local_work(
     _until(qt, lambda: not beta.exists())
     assert asked == [(Path("src/beta"),)] and answers.questions[-1].startswith("delete the checkouts")
     window.close()
+
+
+def _editor(window: MainWindow, item: QTreeWidgetItem | None) -> QWidget | None:
+    """The choice editor in a details row's value cell."""
+    holder = window.details.itemWidget(item, 1) if item is not None else None
+    found = [w for w in window._editors.values() if holder is not None and w.parentWidget() is holder]
+    return found[0] if found else None
