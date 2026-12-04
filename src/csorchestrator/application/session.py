@@ -8,8 +8,9 @@ from typing import Any
 
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.application.checkouts import Origin, Source
 from csorchestrator.backends.backend import Backend
-from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode, choose_checkouts
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, choose_checkouts
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
@@ -17,7 +18,7 @@ from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import EventBus, Sink
 from csorchestrator.engine.executor import Executor, RunningExecution
 from csorchestrator.engine.history import KEEP, RunHistory
-from csorchestrator.engine.profiles import Available, find_profile, load_local, profiles_by_origin
+from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile, load_local, profiles_by_origin
 from csorchestrator.engine.run_record import RunRecordSink
 from csorchestrator.engine.save_profile import save_profile
 
@@ -105,6 +106,39 @@ class Session:
             for step_id, choice in layer.items():
                 merged[step_id] = choice.over(merged.get(step_id, CheckoutChoice()))
         return choose_checkouts(self.recipe.steps, run_mode=mode, choices=merged)
+
+    def origins(
+        self,
+        profile: Profile | None = None,
+        mode: CheckoutMode | None = None,
+        choices: Mapping[str, CheckoutChoice] | None = None,
+    ) -> dict[str, dict[str, Origin]]:
+        """Per checkout id, where each value ``steps`` gives it comes from (``ref``, ``depth``, ``mode``, ``path``);
+        a value absent: the recipe's. The layers of ``steps``, in its order."""
+        layers = (
+            [] if profile is None else [(Origin(Source.PROFILE, f"profile {profile.name}"), dict(profile.checkouts))]
+        )
+        layers += [
+            (Origin(Source.LOCAL_FILE, LOCAL_FILE), dict(self.repos)),
+            (Origin(Source.HERE, "chosen here"), dict(choices or {})),
+        ]
+        found: dict[str, dict[str, Origin]] = {}
+        for origin, layer in layers:
+            for step_id, choice in layer.items():
+                values = {"ref": choice.ref, "depth": choice.depth, "mode": choice.mode, "path": choice.local_path}
+                mine = found.setdefault(step_id, {})
+                if choice.recipe_folder:
+                    mine.pop("path", None)
+                mine.update({k: origin for k, v in values.items() if v is not None})
+        for step in self.recipe.steps:
+            if not isinstance(step, Checkout):
+                continue
+            mine = found.setdefault(step.id, {})
+            if "mode" not in mine and "path" in mine:  # one's own checkout: mode keep, from the same choice
+                mine["mode"] = mine["path"]
+            elif "mode" not in mine and mode is not None:
+                mine["mode"] = Origin(Source.COMMAND_LINE, "--mode")
+        return found
 
     def start(
         self, plan: Plan, sinks: Sequence[Sink], backend: BackendKind = BackendKind.LOCAL

@@ -4,8 +4,16 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from csorchestrator.application.checkouts import checkout_states, depth_text, next_run, preview_lines
-from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
+from csorchestrator.application.checkouts import (
+    Origin,
+    Source,
+    Verdict,
+    checkout_states,
+    checkout_view,
+    depth_text,
+    next_run,
+)
+from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 FOLDER = PurePosixPath("src/repo")
@@ -22,7 +30,7 @@ def _step(repo: TestRepo, ref: str = "main", **fields: object) -> Checkout:
 
 def _next(workspace: Path, step: Checkout) -> str:
     (state,) = checkout_states([step], workspace)
-    return next_run(state)
+    return next_run(state).text
 
 
 def _clone(repo: TestRepo, workspace: Path, *args: str) -> Path:
@@ -48,6 +56,8 @@ def test_update(tmp_path: Path, repo: TestRepo) -> None:
     assert _next(tmp_path, _step(repo)).startswith("fails: 1 local commit(s) not on the remote")
     (folder / "STATUS.txt").write_text("mine", encoding="utf-8")
     assert _next(tmp_path, _step(repo)) == "fails: 1 modified file (keep builds them, reset drops them)"
+    (state,) = checkout_states([_step(repo)], tmp_path)
+    assert next_run(state).verdict is Verdict.FAILS
     git(folder, "checkout", "--quiet", "--force", "--detach", "v0.0.1")
     assert _next(tmp_path, _step(repo, "v0.0.1")) == "fetch v0.0.1: already at it here"
     assert _next(tmp_path, _step(repo, "light")) == "fetch light and move to it"
@@ -71,7 +81,8 @@ def test_the_preview_shows_the_recipes_values_a_choice_changed(tmp_path: Path, r
     recipe = _step(repo, depth=1)
     chosen = _step(repo, "v0.0.1", mode=CheckoutMode.KEEP)
     (state,) = checkout_states([chosen], tmp_path)
-    assert preview_lines(state, recipe) == [
+    view = checkout_view(state, recipe)
+    assert view.lines() == [
         f"repository: {repo.url}",
         "ref: v0.0.1 (recipe: main)",
         "depth: the full history (recipe: the last commit)",
@@ -80,5 +91,7 @@ def test_the_preview_shows_the_recipes_values_a_choice_changed(tmp_path: Path, r
         f"on disk: detached @ {repo.tagged[:12]} (tag both, v0.0.1), shallow, no modified files",
         "next run: kept as it is, no network",
     ]
-    assert preview_lines(state, chosen, chosen=CheckoutChoice(mode=CheckoutMode.KEEP))[3] == "mode: keep (chosen here)"
+    assert [s.name for s in view.changed] == ["ref", "depth", "mode"] and view.next_run.verdict is Verdict.OK
+    here = checkout_view(state, recipe, {"mode": Origin(Source.HERE, "chosen here")})
+    assert here.lines()[3] == "mode: keep (chosen here; recipe: update)"
     assert depth_text(3) == "the last 3 commits"

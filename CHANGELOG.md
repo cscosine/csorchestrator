@@ -158,6 +158,19 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     `cs-workspace.local.toml` (the text there kept as it is; a name in use refused; the new text read back before it
     is written), and it is the current profile then. Any profile can be written (steps, a step in one variant, tags,
     groups, all; actions, variants): saving a selection of steps comes with it when the UIs can make one.
+- S1h: the UIs say what they do.
+  - Each value of a checkout says where it comes from (the recipe, `--mode`, a profile, `cs-workspace.local.toml`,
+    chosen here) and the recipe's value when it differs (`describe` too); a step with values that are not the
+    recipe's is marked `◆` in the tree, a group counts them. What the next run does is ok, a warning or a failure,
+    in its colour.
+  - The details are a table by section (step, checkout, log, problems): field, value, where it comes from (the GUI a
+    tree, the TUI Rich tables).
+  - The mode and depth boxes say what their default gives and from where (`mode: default (keep, profile mine)`), and
+    offer the recipe's value (`mode: update [recipe]`). Undo here (the choices made here taken back) and Recipe
+    values (the recipe's ref, depth, mode and folder, over a profile and the developer's file) for the selection, and
+    for every checkout in the Choices menu.
+  - Fixed: a checkout's state on disk is read again when its ref or folder is changed (whether it is at its ref
+    depends on the ref).
 
 ## v0.1.5 (2026-12-02)
 

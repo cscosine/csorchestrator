@@ -55,7 +55,7 @@ def _log(app: CsorchestratorTui) -> list[str]:
 
 
 def _details(app: CsorchestratorTui) -> str:
-    return str(app.query_one("#details", Static).render())
+    return app.details_text()
 
 
 def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
@@ -225,7 +225,9 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             assert any(line.startswith("[beta] ") for line in _log(app))  # each line names its step
 
             app.query_one("#step-depth", Select).value = "1"  # the group: all three
-            await _until(pilot, lambda: "depth: the last commit (chosen here)" in _details(app))
+            await _until(
+                pilot, lambda: "depth: the last commit (chosen here; recipe: the full history)" in _details(app)
+            )
             assert not app.query_one("#step-path", Input).display  # one folder, one checkout: not a group
             tree.move_cursor(app._step_nodes[GAMMA])
             await pilot.pause()
@@ -233,7 +235,17 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             assert app.query_one("#step-path", Input).display and ref.value == ""
             ref.value = "main"
             await ref.action_submit()
-            await _until(pilot, lambda: "ref: main (recipe: v0.0.1)" in _details(app))
+            await _until(pilot, lambda: "ref: main (chosen here; recipe: v0.0.1)" in _details(app))
+            await pilot.click("#choices-recipe")  # the recipe's values: gamma's ref
+            await _until(pilot, lambda: "ref: v0.0.1 (chosen here)\n" in _details(app))
+            assert ref.value == "v0.0.1"  # filled again: the recipe's, chosen here
+            every = app.query_one("#every-choice", Select)
+            every.value = "undo"  # every checkout: no choice here
+            await _until(pilot, lambda: not app.vm.state().unsaved)
+            assert every.is_blank()  # a menu: the prompt again
+            ref.value = "main"
+            await ref.action_submit()
+            await _until(pilot, lambda: "ref: main (chosen here; recipe: v0.0.1)" in _details(app))
 
             await pilot.press("q")  # choices in no profile: asked first
             await pilot.pause()

@@ -2,7 +2,11 @@
 
 from pathlib import Path
 
+from csorchestrator.application import presentation
+from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
+    EVERY_FIELD,
+    ChoiceField,
     Confirm,
     Done,
     GroupNode,
@@ -143,7 +147,10 @@ def test_depth_ref_and_path_chosen_here(tmp_path: Path) -> None:
     vm.set_checkout_ref(" dev ", ALPHA)
     alpha = vm.state().row(ALPHA).checkout
     assert alpha is not None and (alpha.ref, alpha.chosen_ref) == ("dev", "dev")
-    assert "ref: dev (recipe: main)" in alpha.preview and "depth: the last commit (chosen here)" in alpha.preview
+    assert alpha.view is not None
+    lines = alpha.view.lines()
+    assert "ref: dev (chosen here; recipe: main)" in lines
+    assert "depth: the last commit (chosen here; recipe: the full history)" in lines
     assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
     assert git(vm._session.workspace / "src" / "alpha", "rev-parse", "--abbrev-ref", "HEAD") == "dev"
     assert "v0.0.1" in vm.state().row(GAMMA).checkout.known_refs  # type: ignore[union-attr]
@@ -156,10 +163,17 @@ def test_depth_ref_and_path_chosen_here(tmp_path: Path) -> None:
     git(tmp_path, "clone", "--quiet", str(vm._session.workspace / "src" / "beta"), str(mine))
     vm.set_checkout_path(mine, BETA)
     beta = vm.state().row(BETA).checkout
-    assert beta is not None and beta.local_path == mine and f"your own checkout: {mine}" in beta.preview
+    assert beta is not None and beta.local_path == mine and beta.view is not None
+    assert f"your own checkout: {mine} (chosen here; recipe: folder src/beta)" in beta.view.lines()
 
+    vm.set_checkout_mode(CheckoutMode.KEEP, ALPHA)
+    back = vm.set_checkout_ref(None, ALPHA)  # on dev now, the recipe's main: read again for main
+    alpha = vm.state().row(ALPHA).checkout
+    assert alpha is not None and alpha.view is not None
+    assert alpha.view.next_run.text == "kept as it is, no network; a warning: not on main"
     for command in (
-        vm.set_checkout_ref(None, ALPHA),
+        back,
+        vm.set_checkout_mode(None, ALPHA),
         vm.set_checkout_path(None, BETA),
         vm.set_checkout_depth(None, *CHECKOUTS),
     ):
@@ -183,3 +197,51 @@ def test_save_the_choices_as_a_profile(tmp_path: Path) -> None:
     assert "[profiles.mine.repos.gamma]\ndepth = 0" in text
     again = vm.save_profile("mine")
     assert isinstance(again, Refused) and "already a profile 'mine'" in again.diagnostics[0].message
+
+
+def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
+    session, _ = checkout_session(tmp_path)
+    mine = tmp_path / "mine"
+    (session.project / LOCAL_FILE).write_text(
+        "[profiles.mine]\nselect = [{ all = true }]\n"
+        '[profiles.mine.repos.alpha]\nref = "dev"\nmode = "keep"\n'
+        f"[profiles.mine.repos.beta]\npath = {str(mine.as_posix())!r}\n",
+        encoding="utf-8",
+    )
+    opened = Session.open(session.recipe, session.project, session.workspace).value
+    assert opened is not None
+    vm = RunViewModel(opened)
+    vm.preview("mine")
+    alpha = vm.state().row(ALPHA)
+    assert presentation.mode_options([alpha])[:2] == [
+        ("mode: default (keep, profile mine)", None),
+        ("mode: update [recipe]", presentation.RECIPE_VALUE),
+    ]
+    assert presentation.depth_options([alpha, vm.state().row(GAMMA)])[0] == (
+        "depth: default (the full history, recipe)",
+        None,
+    )
+
+    assert isinstance(vm.set_to_recipe({ChoiceField.MODE}, ALPHA), Done)
+    alpha = vm.state().row(ALPHA)
+    assert alpha.checkout is not None and (alpha.checkout.mode, alpha.checkout.ref) == (CheckoutMode.UPDATE, "dev")
+    assert presentation.mode_options([alpha])[0][0] == "mode: default (keep, profile mine)"  # below the choice
+
+    assert isinstance(vm.set_to_recipe(EVERY_FIELD, *CHECKOUTS), Done)
+    for key in CHECKOUTS:
+        assert not presentation.changed(vm.state().row(key)), key  # exactly the recipe
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and beta.local_path is None and beta.mode is CheckoutMode.UPDATE
+
+    done = vm.save_profile("recipe-again")
+    assert isinstance(done, Done)
+    text = (opened.project / LOCAL_FILE).read_text(encoding="utf-8")
+    assert "recipe_folder" not in text and str(mine.as_posix()) in text  # mine kept; the new one has no path
+    assert text.count("path =") == 1
+
+    vm.preview("mine")
+    vm.set_checkout_ref("v0.0.1", BETA)
+    assert isinstance(vm.undo_choices(*CHECKOUTS), Done)
+    assert not vm.state().unsaved
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and beta.local_path == mine  # the profile's again

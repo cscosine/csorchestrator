@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
-from csorchestrator.application.checkouts import checkout_states, describe_state, preview_lines
+from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
 from csorchestrator.application.recipe_file import load_recipe
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
@@ -123,6 +123,7 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
     lines.append("")
     on_disk = {state.step.key: state for state in checkout_states(steps, session.workspace)}
     in_recipe = {s.key: s for s in recipe.steps if isinstance(s, Checkout)}
+    origins = session.origins(plan.profile if plan is not None else None, _mode(args))
     for step in steps:
         entry = plan.entry(step.key) if plan is not None else None
         mark = _MARKS[type(entry.decision)] if entry is not None else " "
@@ -135,7 +136,7 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
             *(["needs: " + ", ".join(step.needs)] if step.needs else []),
         ]
         if step.key in on_disk:  # a checkout: as the run does it, and what it finds
-            details += preview_lines(on_disk[step.key], in_recipe[step.key])
+            details += checkout_view(on_disk[step.key], in_recipe[step.key], origins.get(step.id)).lines()
         else:
             details += [f"writes {c.resource.describe()}: {c.content}" for c in step.claims()]
         lines += [f"      {d}" for d in details]

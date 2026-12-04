@@ -1,12 +1,15 @@
 """How the shells write the view-model's state: the same words and marks in the TUI and the GUI, without a toolkit."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from enum import Enum
 from typing import assert_never
 
+from csorchestrator.application.checkouts import Setting, Verdict
 from csorchestrator.application.view_model import GroupNode, RunPhase, RunView, Shown, StepRow, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Level
+from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area
@@ -30,6 +33,12 @@ class Tone(Enum):
     GOOD = "good"
     BAD = "bad"
     MUTED = "muted"
+    WARNING = "warning"
+    RECIPE = "recipe"
+    """The recipe's value, offered as a choice."""
+    CHANGED = "changed"
+    """A value that is not the recipe's: a choice of a profile, of the developer's file, of the command line, made
+    here."""
 
 
 STATUS_TONES = {
@@ -53,19 +62,81 @@ PHASE_TONES = {
 }
 
 
-STEP_MODES: tuple[tuple[str, CheckoutMode | None], ...] = (
-    ("mode: no choice here", None),
-    *((f"mode: {m.value}", m) for m in CheckoutMode),
-)
-"""The mode of the selected checkouts, over every other choice; none: no choice made here."""
+CHANGED_MARK = "◆"
+"""After a step whose checkout differs from the recipe."""
 
-STEP_DEPTHS: tuple[tuple[str, int | None], ...] = (
-    ("depth: no choice here", None),
-    ("depth: the full history", 0),
-    ("depth: the last commit", 1),
-)
-"""The depth of the selected checkouts, over every other choice; none: no choice made here."""
+VERDICT_TONES = {Verdict.OK: Tone.GOOD, Verdict.WARNING: Tone.WARNING, Verdict.FAILS: Tone.BAD}
+LEVEL_TONES = {Level.ERROR: Tone.BAD, Level.WARNING: Tone.WARNING, Level.INFO: Tone.NEUTRAL}
 
+
+@dataclass(frozen=True)
+class Field:
+    """One value of the details: a table row in the shells, a line in text."""
+
+    name: str
+    value: str
+    tone: Tone = Tone.NEUTRAL
+    note: str = ""
+    """Where the value comes from and the recipe's value, when it is not the recipe's; a hint."""
+    under: bool = False
+    """It belongs to the field before it (a hint under its error)."""
+
+    def line(self) -> str:
+        return ("  " if self.under else "") + f"{self.name}: {self.value}" + (f" ({self.note})" if self.note else "")
+
+
+@dataclass(frozen=True)
+class Section:
+    title: str
+    fields: tuple[Field, ...]
+
+
+RECIPE_VALUE = "recipe"
+"""An option's value: the recipe's value of each selected checkout, over every other choice."""
+
+Option = CheckoutMode | int | str | None
+"""A choice of the mode or depth boxes: a value, ``RECIPE_VALUE``, or ``None`` (the default: no choice here)."""
+
+STEP_MODES: tuple[tuple[str, CheckoutMode], ...] = tuple((f"mode: {m.value}", m) for m in CheckoutMode)
+STEP_DEPTHS: tuple[tuple[str, int], ...] = (("depth: the full history", 0), ("depth: the last commit", 1))
+"""The values the boxes offer after the default and the recipe's (depth ``0``: the full history)."""
+
+
+def mode_options(rows: Sequence[StepRow]) -> list[tuple[str, Option]]:
+    """The mode box of the selected checkouts: the default (no choice here: as the profile, the developer's file or
+    the recipe say), the recipe's, then each mode, over every other choice."""
+    return [(_default_label(rows, "mode"), None), (_recipe_label(rows, "mode"), RECIPE_VALUE), *STEP_MODES]
+
+
+def depth_options(rows: Sequence[StepRow]) -> list[tuple[str, Option]]:
+    """The depth box, as ``mode_options``."""
+    return [(_default_label(rows, "depth"), None), (_recipe_label(rows, "depth"), RECIPE_VALUE), *STEP_DEPTHS]
+
+
+def _settings(rows: Sequence[StepRow], name: str, *, defaults: bool) -> list[Setting]:
+    views = [(r.checkout.defaults if defaults else r.checkout.view) for r in rows if r.checkout is not None]
+    return [s for v in views if v is not None for s in v.settings if s.name == name]
+
+
+def _default_label(rows: Sequence[StepRow], name: str) -> str:
+    """``mode: default (update, recipe)``: what no choice here gives, and from where; ``(each its own)``."""
+    found = {(s.value, s.origin.where) for s in _settings(rows, name, defaults=True)}
+    if len(found) != 1:
+        return f"{name}: default (each its own)"
+    ((value, where),) = found
+    return f"{name}: default ({value}, {where})"
+
+
+def _recipe_label(rows: Sequence[StepRow], name: str) -> str:
+    """``mode: update [recipe]``; ``[recipe] each its own``."""
+    found = {s.recipe if s.recipe is not None else s.value for s in _settings(rows, name, defaults=False)}
+    return f"{name}: {found.pop()} [recipe]" if len(found) == 1 else f"{name}: [recipe] each its own"
+
+
+UNDO_HERE = ("undo", "Undo here", "take back the choices made here: as the profile and the developer's file say")
+TO_RECIPE = ("recipe", "Recipe values", "the recipe's ref, depth, mode and folder, over every other choice")
+RESETS = (UNDO_HERE, TO_RECIPE)
+"""The two resets of the choices, for the selection and for every checkout: a value, a label, a tooltip."""
 
 CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
     ("history", "the run history", None),
@@ -113,6 +184,8 @@ def row_line(row: StepRow, *, short: bool = False) -> str:
     name of its scope is enough."""
     mark = STATUS_MARKS[row.status] if row.status is not None else " "
     name = row.key.scope.describe() if short else row.label
+    if changed(row):
+        name += f" {CHANGED_MARK}"
     parts = [f"{decision_mark(row.decision)} {mark} {name}", status_text(row), duration(row.duration_s)]
     return "  ".join(p for p in parts if p)
 
@@ -134,27 +207,65 @@ def has_errors(diagnostics: tuple[Shown, ...]) -> bool:
     return any(d.level is Level.ERROR for d in diagnostics)
 
 
-def step_details(row: StepRow) -> list[str]:
-    """What the detail pane shows for a step."""
-    lines = [row.label + (f": {row.title}" if row.title else "")]
+def changed(row: StepRow) -> tuple[Setting, ...]:
+    """The values of the step's checkout that are not the recipe's."""
+    return row.checkout.view.changed if row.checkout is not None and row.checkout.view is not None else ()
+
+
+def step_title(row: StepRow) -> str:
+    return row.label + (f": {row.title}" if row.title else "")
+
+
+def step_sections(row: StepRow) -> list[Section]:
+    """What the detail pane shows for a step, by section: the step, its checkout, its log, its problems."""
+    step: list[Field] = []
     if row.decision is not None:
-        lines.append(f"plan: {row.decision.describe()}")
+        step.append(
+            Field("plan", row.decision.describe(), Tone.MUTED if decision_mark(row.decision) != "+" else Tone.NEUTRAL)
+        )
     if row.status is not None:
         status = row.status.value
         if row.skip_reason is not None:
             status += f" ({row.skip_reason.describe()})"
         if row.reused_by is not None:
             status += f" (done by {row.reused_by.describe()})"
-        lines.append(f"status: {status}" + (f", {duration(row.duration_s)}" if row.duration_s is not None else ""))
+        if row.duration_s is not None:
+            status += f", {duration(row.duration_s)}"
+        step.append(Field("status", status, STATUS_TONES[row.status]))
     if row.last is not None:
-        lines.append(f"last run: {row.last.outcome.value}, run {row.last.run_id}")
-    if row.checkout is not None:
-        lines += row.checkout.preview
+        step.append(Field("last run", f"{row.last.outcome.value}, run {row.last.run_id}", Tone.MUTED))
     if row.tags:
-        lines.append("tags: " + ", ".join(sorted(row.tags)))
+        step.append(Field("tags", ", ".join(sorted(row.tags))))
+    sections = [Section("step", tuple(step))] if step else []
+    view = row.checkout.view if row.checkout is not None else None
+    if view is not None:
+        fields = [_setting(s) for s in view.settings]
+        fields.append(Field("on disk", view.on_disk))
+        fields.append(Field("next run", view.next_run.text, VERDICT_TONES[view.next_run.verdict]))
+        sections.append(Section("checkout", tuple(fields)))
     if row.log_dropped:
-        lines.append(f"log: the first {row.log_dropped} line(s) are only in the run folder")
-    return [*lines, *diagnostic_lines(row.diagnostics)]
+        sections.append(
+            Section(
+                "log", (Field("log", f"the first {row.log_dropped} line(s) are only in the run folder", Tone.MUTED),)
+            )
+        )
+    problems: list[Field] = []
+    for d in row.diagnostics:
+        problems.append(Field(d.level.value, f"{d.message} [{d.code}]", LEVEL_TONES[d.level]))
+        if d.hint:
+            problems.append(Field("hint", d.hint, Tone.MUTED, under=True))
+    if problems:
+        sections.append(Section("problems", tuple(problems)))
+    return sections
+
+
+def _setting(setting: Setting) -> Field:
+    return Field(setting.name, setting.value, Tone.CHANGED if setting.changed else Tone.NEUTRAL, setting.note())
+
+
+def step_details(row: StepRow) -> list[str]:
+    """The details of a step as text: its title, then a line per field."""
+    return [step_title(row), *(f.line() for section in step_sections(row) for f in section.fields)]
 
 
 def run_line(run: RunView) -> str:
@@ -165,6 +276,11 @@ def run_line(run: RunView) -> str:
     if run.notices:
         parts.append(f"{len(run.notices)} notice(s)")
     return "  ".join(p for p in parts if p)
+
+
+def selection_sections(rows: Sequence[StepRow]) -> list[tuple[str, list[Section]]]:
+    """The details of the selected steps, by step: its title, its sections."""
+    return [(step_title(row), step_sections(row)) for row in rows]
 
 
 def selection_details(rows: Sequence[StepRow]) -> list[str]:
@@ -199,7 +315,10 @@ def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
         if row.status is not None:
             counts[row.status] = counts.get(row.status, 0) + 1
     marks = " ".join(f"{n} {STATUS_MARKS[status]}" for status, n in counts.items())
-    return "  ".join(p for p in (group.group, f"{len(rows)} steps", marks) if p)
+    differ = sum(1 for row in rows if changed(row))
+    return "  ".join(
+        p for p in (group.group, f"{len(rows)} steps", marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p
+    )
 
 
 def chosen_mode(rows: Sequence[StepRow]) -> CheckoutMode | None:
@@ -230,6 +349,11 @@ def chosen_path(rows: Sequence[StepRow]) -> str:
 def known_refs(rows: Sequence[StepRow]) -> tuple[str, ...]:
     """The branches and tags the selected checkouts know: what the ref field suggests."""
     return tuple(sorted({ref for r in rows if r.checkout is not None for ref in r.checkout.known_refs}))
+
+
+def checkout_keys(rows: Iterable[StepRow]) -> tuple[StepKey, ...]:
+    """The checkouts among ``rows``: what the plan-wide choices apply to."""
+    return tuple(r.key for r in rows if r.checkout is not None)
 
 
 def all_checkouts(rows: Sequence[StepRow]) -> bool:

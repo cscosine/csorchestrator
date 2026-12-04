@@ -82,8 +82,13 @@ def test_describe_shows_the_checkouts_as_this_run_does_them(cli: Cli) -> None:
     assert cli("describe", "--mode", "reset") == ExitCode.OK
     text = cli.out.getvalue()
     assert "actions: run (default, destructive), status, diff, reset (destructive), delete (destructive)" in text
-    assert "      ref: v0.0.1 (recipe: dev)\n      depth: the full history\n      mode: keep (recipe: update)\n" in text
-    assert "      mode: reset (recipe: update)\n      folder: src/main\n      on disk: not checked out\n" in text
+    assert (
+        "      ref: v0.0.1 (cs-workspace.local.toml; recipe: dev)\n      depth: the full history\n"
+        "      mode: keep (cs-workspace.local.toml; recipe: update)\n"
+    ) in text
+    assert (
+        "      mode: reset (--mode; recipe: update)\n      folder: src/main\n      on disk: not checked out\n" in text
+    )
     assert "      next run: clone main, the full history\n" in text
 
 

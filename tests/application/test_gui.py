@@ -89,7 +89,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     session = smoke_session(tmp_path)
     window = MainWindow(session)
     window.show()
-    assert window.selected == (SLEEP,) and window.details.text().startswith("sleep: Sleep a while")
+    assert window.selected == (SLEEP,) and window.details_text().startswith("sleep: Sleep a while")
     assert window._items[SHELL].text(0) == "+   shell" and window._items[DEBUG].text(0) == "+   variant debug"
     assert "no run yet" in window.run_line.text() and not window.stop_button.isEnabled()
 
@@ -99,7 +99,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     window.profile.setCurrentText("happy")
     window.run_button.click()
     _until(qt, lambda: len(_log(window)) >= 2)  # the first step's live output, without a click
-    assert window.selected == (SLEEP,) and "status: running" in window.details.text()
+    assert window.selected == (SLEEP,) and "status: running" in window.details_text()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
     assert window.selected == (RELEASE,)  # followed the run to its last step
     assert window._items[SHELL].text(0) == "+ ✔ shell" and window._items[SHELL].text(1) == "success"
@@ -113,7 +113,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     assert group is not None
     window.tree.setCurrentItem(group)  # the step id: both variants
     assert _selected(window) == (DEBUG, RELEASE)
-    assert "build [debug]" in window.details.text() and "build [release]" in window.details.text()
+    assert "build [debug]" in window.details_text() and "build [release]" in window.details_text()
     assert _log(window)[0] == "[variant debug] line 0" and _log(window)[-1] == "[variant release] line 4"
     _button(window, "Retry").click()
     _until(qt, lambda: window.vm.state().run.profile == "retry" and not window.vm.running)
@@ -199,7 +199,7 @@ def test_a_group_of_checkouts_and_their_modes(
     window = MainWindow(session)
     item, group = window._groups[ALPHA]
     assert group.keys == CHECKOUTS and item.text(0) == "checkout  3 steps"
-    assert "on disk: not checked out" in window.details.text()
+    assert "on disk: not checked out" in window.details_text()
 
     window.run_button.click()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
@@ -211,14 +211,14 @@ def test_a_group_of_checkouts_and_their_modes(
     window.tree.setCurrentItem(item)
     qt.processEvents()
     assert (
-        _selected(window) == CHECKOUTS and "ref: dev\ndepth: the full history\nmode: update\n" in window.details.text()
+        _selected(window) == CHECKOUTS and "ref: dev\ndepth: the full history\nmode: update\n" in window.details_text()
     )
     assert {"Retry", "status", "diff", "reset ⚠", "delete ⚠"} <= {b.text() for b in window.findChildren(QPushButton)}
 
     box = window.findChild(QComboBox, "step-mode")
     assert isinstance(box, QComboBox)
     box.setCurrentIndex(box.findData(CheckoutMode.UPDATE))  # for the three
-    _until(qt, lambda: "mode: update (chosen here)" in window.details.text())
+    _until(qt, lambda: "mode: update (chosen here)" in window.details_text())
     assert {window.vm.state().row(k).checkout.chosen for k in CHECKOUTS} == {CheckoutMode.UPDATE}  # type: ignore[union-attr]
 
     _button(window, "status").click()
@@ -226,14 +226,22 @@ def test_a_group_of_checkouts_and_their_modes(
     assert any(line.startswith("[beta] ") for line in _log(window))
 
     window.step_depth.setCurrentIndex(window.step_depth.findData(1))  # the group: all three
-    _until(qt, lambda: "depth: the last commit (chosen here)" in window.details.text())
+    _until(qt, lambda: "depth: the last commit (chosen here; recipe: the full history)" in window.details_text())
     assert not window.choices.isHidden() and window.step_path.isHidden()  # one folder, one checkout: not a group
     window.tree.setCurrentItem(window._items[GAMMA])
     qt.processEvents()
     assert not window.step_path.isHidden() and "v0.0.1" in window.step_ref.completer().model().stringList()  # type: ignore[attr-defined]
     window.step_ref.setText("main")
     window.step_ref.returnPressed.emit()
-    _until(qt, lambda: "ref: main (recipe: v0.0.1)" in window.details.text())
+    _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
+    assert window.step_mode.itemText(0) == "mode: default (update, recipe)"
+    assert window.step_mode.itemText(1) == "mode: update [recipe]"
+    window.reset_buttons[0].click()  # undo here: gamma's ref
+    _until(qt, lambda: "ref: v0.0.1\n" in window.details_text())
+    assert window.step_ref.text() == ""  # filled again
+    window.step_ref.setText("main")
+    window.step_ref.returnPressed.emit()
+    _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
 
     answers.on_close = QMessageBox.StandardButton.Cancel
     assert not window.close()  # cancelled

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QCompleter,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -44,8 +45,10 @@ from csorchestrator.application import presentation
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
+    EVERY_FIELD,
     LOG_LINES,
     Changes,
+    ChoiceField,
     Confirm,
     Done,
     GroupNode,
@@ -70,8 +73,12 @@ COLOURS = {
     Tone.GOOD: QColor("#2e8b57"),
     Tone.BAD: QColor("#c0392b"),
     Tone.MUTED: QColor("#888888"),
+    Tone.WARNING: QColor("#d68910"),
+    Tone.CHANGED: QColor("#8e44ad"),
+    Tone.RECIPE: QColor("#1f77b4"),
 }
 KEY_ROLE = Qt.ItemDataRole.UserRole  # the step keys of a tree item: one step, or every variant of a step id
+LINE_ROLE = Qt.ItemDataRole.UserRole  # a detail's line as text (details_text)
 
 Keys = tuple[StepKey, ...]
 
@@ -139,6 +146,17 @@ class MainWindow(QMainWindow):
             self.clean_actions[value] = action
         self.clean_button.setMenu(menu)
         bar.addWidget(self.clean_button)
+        self.choices_button = QToolButton()
+        self.choices_button.setText("Choices")
+        self.choices_button.setToolTip("the choices of every checkout")
+        self.choices_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        choices_menu = QMenu(self.choices_button)
+        for value, label, tooltip in presentation.RESETS:
+            action = choices_menu.addAction(f"{label}: every checkout")
+            action.setToolTip(tooltip)
+            action.triggered.connect(lambda _=False, value=value: self._reset_choices(value, every=True))
+        self.choices_button.setMenu(choices_menu)
+        bar.addWidget(self.choices_button)
         self.follow_button = QPushButton("Follow")
         self.follow_button.setCheckable(True)
         self.follow_button.setChecked(True)
@@ -163,9 +181,7 @@ class MainWindow(QMainWindow):
                     parent = QTreeWidgetItem(root, [tree_item.group])
                     parent.setData(0, KEY_ROLE, tree_item.keys)
                     parent.setExpanded(True)
-                    bold = parent.font(0)
-                    bold.setBold(True)
-                    parent.setFont(0, bold)
+                    _bold(parent, 0)
                     for node in tree_item.nodes:
                         self._add_node(parent, node)
                     for key in tree_item.keys:
@@ -175,10 +191,17 @@ class MainWindow(QMainWindow):
                 case _:  # pragma: no cover - mypy proves every item is matched
                     assert_never(tree_item)
 
-        self.details = QLabel("select a step")
-        self.details.setWordWrap(True)
-        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.details = QTreeWidget()
+        self.details.setObjectName("details")
+        self.details.setColumnCount(3)
+        self.details.setHeaderLabels(["", "value", "from"])
+        self.details.setIndentation(12)
+        self.details.setRootIsDecorated(False)
+        header = self.details.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.action_row = QHBoxLayout()
         self._build_choices()
         self.log = QPlainTextEdit()
@@ -188,10 +211,10 @@ class MainWindow(QMainWindow):
         self.log.setFont(QFont("monospace"))
         side = QWidget()
         column = QVBoxLayout(side)
-        column.addWidget(self.details)
+        column.addWidget(self.details, stretch=1)
         column.addLayout(self.action_row)
         column.addWidget(self.choices)
-        column.addWidget(self.log, stretch=1)
+        column.addWidget(self.log, stretch=2)
 
         splitter = QSplitter()
         splitter.addWidget(self.tree)
@@ -217,16 +240,19 @@ class MainWindow(QMainWindow):
         """The choices of the selected checkouts (mode, depth, ref; one's own checkout for a single one): built once,
         shown for checkouts only; the text fields are filled when the selection changes, never while typed in."""
         self.choices = QWidget()
-        row = QHBoxLayout(self.choices)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.step_mode = self._mode_box(presentation.STEP_MODES, None)
+        rows = QVBoxLayout(self.choices)
+        rows.setContentsMargins(0, 0, 0, 0)
+        boxes, texts = QHBoxLayout(), QHBoxLayout()
+        rows.addLayout(boxes)
+        rows.addLayout(texts)
+        self.step_mode = QComboBox()
         self.step_mode.setObjectName("step-mode")
         self.step_mode.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
         self.step_mode.currentIndexChanged.connect(lambda i: self._step_mode_changed(self.step_mode.itemData(i)))
         self.step_depth = QComboBox()
         self.step_depth.setObjectName("step-depth")
-        for label, depth in presentation.STEP_DEPTHS:
-            self.step_depth.addItem(label, depth)
+        for box in (self.step_mode, self.step_depth):
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.step_depth.setToolTip("the commits fetched for the selected checkouts, over every other choice")
         self.step_depth.currentIndexChanged.connect(lambda i: self._step_depth_changed(self.step_depth.itemData(i)))
         self.step_ref = QLineEdit()
@@ -240,19 +266,20 @@ class MainWindow(QMainWindow):
         self.step_path_button = QPushButton("Folder…")
         self.step_path_button.setToolTip("choose the folder of your own checkout of it, used as it is")
         self.step_path_button.clicked.connect(self._choose_path)
-        for widget in (self.step_mode, self.step_depth, self.step_ref, self.step_path, self.step_path_button):
-            row.addWidget(widget)
+        self.reset_buttons = []
+        for value, label, tooltip in presentation.RESETS:
+            button = QPushButton(label)
+            button.setToolTip(f"{tooltip}; the selected checkouts")
+            button.clicked.connect(lambda _=False, value=value: self._reset_choices(value, every=False))
+            self.reset_buttons.append(button)
+        for widget in (self.step_mode, self.step_depth, *self.reset_buttons):
+            boxes.addWidget(widget)
+        boxes.addStretch(1)
+        texts.addWidget(self.step_ref, stretch=1)
+        texts.addWidget(self.step_path, stretch=2)
+        texts.addWidget(self.step_path_button)
         self.choices.hide()
         self._choices_for: tuple[StepKey, ...] | None = None
-
-    def _mode_box(
-        self, choices: tuple[tuple[str, CheckoutMode | None], ...], current: CheckoutMode | None
-    ) -> QComboBox:
-        box = QComboBox()
-        for label, mode in choices:
-            box.addItem(label, mode)
-        box.setCurrentIndex(max(box.findData(current), 0))
-        return box
 
     def _item(self, parent: QTreeWidgetItem, key: StepKey) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent)
@@ -313,10 +340,13 @@ class MainWindow(QMainWindow):
         item = self._items[key]
         mark = presentation.STATUS_MARKS[row.status] if row.status is not None else " "
         name = row.key.scope.describe() if key in self._variants else row.label
+        changed = presentation.changed(row)
+        if changed:
+            name += f" {presentation.CHANGED_MARK}"
         item.setText(0, f"{presentation.decision_mark(row.decision)} {mark} {name}")
         item.setText(1, presentation.status_text(row))
         item.setText(2, presentation.duration(row.duration_s))
-        item.setToolTip(0, row.title or row.label)
+        item.setToolTip(0, "\n".join([row.title or row.label, *(s.describe() for s in changed)]))
         colour = COLOURS[presentation.tone(row)]
         for column in range(3):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
@@ -335,6 +365,7 @@ class MainWindow(QMainWindow):
         idle = not self.vm.running and not state.read_only
         self.run_button.setEnabled(idle)
         self.clean_button.setEnabled(idle)
+        self.choices_button.setEnabled(idle)
         self.profile.setEnabled(idle)
         self.save_button.setEnabled(idle)
         self.stop_button.setEnabled(self.vm.running)
@@ -372,6 +403,42 @@ class MainWindow(QMainWindow):
         self.shown.setCurrentIndex(max(index, 0))
         self.shown.blockSignals(False)
 
+    def _draw_sections(self, rows: Sequence[StepRow]) -> None:
+        """The details as a table: each step (its title), its sections, their fields (name, value, where from)."""
+        self.details.clear()
+        if not rows:
+            QTreeWidgetItem(self.details, ["select a step"]).setFirstColumnSpanned(True)
+            return
+        for title, sections in presentation.selection_sections(rows):
+            step = QTreeWidgetItem(self.details, [title])
+            step.setData(0, LINE_ROLE, title)
+            step.setFirstColumnSpanned(True)
+            _bold(step, 0)
+            for section in sections:
+                head = QTreeWidgetItem(step, [section.title])
+                head.setFirstColumnSpanned(True)
+                head.setForeground(0, QBrush(COLOURS[Tone.MUTED]))
+                for f in section.fields:
+                    item = QTreeWidgetItem(head, [("  " if f.under else "") + f.name, f.value, f.note])
+                    item.setData(0, LINE_ROLE, f.line())
+                    item.setToolTip(1, f.value)
+                    item.setToolTip(2, f.note)
+                    colour = COLOURS[f.tone]
+                    if colour is not None:
+                        item.setForeground(1, QBrush(colour))
+                    if f.tone is Tone.CHANGED:
+                        _bold(item, 1)
+                        item.setForeground(2, QBrush(colour))
+        self.details.expandAll()
+
+    def details_text(self) -> str:
+        """The details as text, a line per step title and field, as ``presentation.selection_details``."""
+        lines: list[str] = []
+        for step in _children(self.details.invisibleRootItem()):
+            lines += ([""] if lines else []) + [str(step.data(0, LINE_ROLE) or step.text(0))]
+            lines += [str(f.data(0, LINE_ROLE)) for section in _children(step) for f in _children(section)]
+        return "\n".join(lines)
+
     def _draw_details(self) -> None:
         while (item := self.action_row.takeAt(0)) is not None:
             widget = item.widget()
@@ -379,11 +446,10 @@ class MainWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
         rows = self._rows()
+        self._draw_sections(rows)
         if not rows:
-            self.details.setText("select a step")
             self.choices.hide()
             return
-        self.details.setText("\n".join(presentation.selection_details(rows)))
         what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
         self._add_action("Retry", f"run {what} again, the default action", self._retry)
         for action in presentation.common_extras(rows):
@@ -400,13 +466,11 @@ class MainWindow(QMainWindow):
         one = len({r.key.id for r in rows}) == 1
         self.step_path.setVisible(one)
         self.step_path_button.setVisible(one)
-        for box, value in (
-            (self.step_mode, presentation.chosen_mode(rows)),
-            (self.step_depth, presentation.chosen_depth(rows)),
+        for box, options, value in (
+            (self.step_mode, presentation.mode_options(rows), presentation.chosen_mode(rows)),
+            (self.step_depth, presentation.depth_options(rows), presentation.chosen_depth(rows)),
         ):
-            box.blockSignals(True)
-            box.setCurrentIndex(max(box.findData(value), 0))
-            box.blockSignals(False)
+            _fill(box, options, value)
         if self._choices_for != self.selected:
             self._choices_for = self.selected
             self.step_ref.setText(presentation.chosen_ref(rows))
@@ -469,12 +533,28 @@ class MainWindow(QMainWindow):
             self._show(self.vm.preview(name))
 
     def _step_mode_changed(self, mode: object) -> None:
-        if self.selected:
+        if not self.selected:
+            return
+        if mode == presentation.RECIPE_VALUE:
+            self._show(self.vm.set_to_recipe({ChoiceField.MODE}, *self.selected))
+        else:
             self._show(self.vm.set_checkout_mode(mode if isinstance(mode, CheckoutMode) else None, *self.selected))
 
     def _step_depth_changed(self, depth: object) -> None:
-        if self.selected:
+        if not self.selected:
+            return
+        if depth == presentation.RECIPE_VALUE:
+            self._show(self.vm.set_to_recipe({ChoiceField.DEPTH}, *self.selected))
+        else:
             self._show(self.vm.set_checkout_depth(depth if isinstance(depth, int) else None, *self.selected))
+
+    def _reset_choices(self, value: str, *, every: bool) -> None:
+        keys = presentation.checkout_keys(self.vm.state().rows.values()) if every else self.selected
+        if value == presentation.TO_RECIPE[0]:
+            self._show(self.vm.set_to_recipe(EVERY_FIELD, *keys))
+        else:
+            self._show(self.vm.undo_choices(*keys))
+        self._choices_for = None  # the text fields filled again
 
     def _step_ref_entered(self) -> None:
         if self.selected:
@@ -582,3 +662,26 @@ def run_gui(session: Session) -> int:
     window = MainWindow(session)
     window.show()
     return app.exec()
+
+
+def _bold(item: QTreeWidgetItem, column: int) -> None:
+    font = item.font(column)
+    font.setBold(True)
+    item.setFont(column, font)
+
+
+def _children(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+    return [c for c in (item.child(i) for i in range(item.childCount())) if c is not None]
+
+
+def _fill(box: QComboBox, options: Sequence[tuple[str, presentation.Option]], current: presentation.Option) -> None:
+    """The options of a choice box (their labels say the default and the recipe's value of the selection), the
+    current one selected; the recipe's in its colour. No signal: only the user's change is a choice."""
+    box.blockSignals(True)
+    box.clear()
+    for label, value in options:
+        box.addItem(label, value)
+    recipe = box.findData(presentation.RECIPE_VALUE)
+    box.setItemData(recipe, QBrush(COLOURS[Tone.RECIPE]), Qt.ItemDataRole.ForegroundRole)
+    box.setCurrentIndex(max(box.findData(current), 0) if current is not None else 0)
+    box.blockSignals(False)

@@ -9,14 +9,17 @@ The view-model wakes the app from the run's worker by posting a message (thread-
 its own thread and redraws what changed.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import ClassVar, assert_never
 
+from rich.console import Group, RenderableType
+from rich.table import Table
 from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList
@@ -27,8 +30,10 @@ from csorchestrator.application import presentation
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
+    EVERY_FIELD,
     LOG_LINES,
     Changes,
+    ChoiceField,
     Confirm,
     Done,
     GroupNode,
@@ -46,17 +51,57 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.foundation.stream import Stream
 
-STYLES = {Tone.NEUTRAL: "", Tone.ACTIVE: "bold cyan", Tone.GOOD: "green", Tone.BAD: "bold red", Tone.MUTED: "dim"}
+STYLES = {
+    Tone.NEUTRAL: "",
+    Tone.ACTIVE: "bold cyan",
+    Tone.GOOD: "green",
+    Tone.BAD: "bold red",
+    Tone.MUTED: "dim",
+    Tone.WARNING: "yellow",
+    Tone.CHANGED: "bold magenta",
+    Tone.RECIPE: "cyan",
+}
 LIVE = "live"  # the run picker's value for the live run
 AS_SET = "-"  # a mode picker's value for no mode (Textual's Select has no None value)
 
 
-def _mode_options(choices: tuple[tuple[str, CheckoutMode | None], ...]) -> list[tuple[str, str]]:
-    return [(label, mode.value if mode is not None else AS_SET) for label, mode in choices]
+def _sections(rows: Sequence[StepRow]) -> RenderableType:
+    """The details as tables: each step (its title), its sections, their fields (name, value, where from). Text
+    only, never markup: a value may hold ``[debug]``."""
+    parts: list[RenderableType] = []
+    for title, sections in presentation.selection_sections(rows):
+        parts.append(Text(title, style="bold"))
+        table = Table(box=None, show_header=False, padding=(0, 1, 0, 0), expand=True)
+        table.add_column(no_wrap=True)
+        table.add_column(ratio=2)
+        table.add_column(ratio=1)
+        for section in sections:
+            table.add_row(Text(section.title, style="dim underline"))
+            for f in section.fields:
+                note = STYLES[Tone.CHANGED] if f.tone is Tone.CHANGED else "dim italic"
+                table.add_row(
+                    Text(("  " if f.under else "") + f.name, style="dim"),
+                    Text(f.value, style=STYLES[f.tone]),
+                    Text(f.note, style=note),
+                )
+        parts.append(table)
+    return Group(*parts)
 
 
-def _depth_options() -> list[tuple[str, str]]:
-    return [(label, str(depth) if depth is not None else AS_SET) for label, depth in presentation.STEP_DEPTHS]
+def _value(option: presentation.Option) -> str:
+    """A choice box's value as a Select holds it: a string."""
+    if option is None:
+        return AS_SET
+    return option.value if isinstance(option, CheckoutMode) else str(option)
+
+
+def _options(options: Sequence[tuple[str, presentation.Option]]) -> list[tuple[Text, str]]:
+    """Text, never markup (``[recipe]``); the recipe's in its colour."""
+    recipe = STYLES[Tone.RECIPE]
+    return [
+        (Text(label, style=recipe if value == presentation.RECIPE_VALUE else ""), _value(value))
+        for label, value in options
+    ]
 
 
 def _mode_of(value: object) -> CheckoutMode | None:
@@ -169,14 +214,16 @@ class CsorchestratorTui(App[None]):
     #bar { height: auto; padding: 0 1; }
     #bar Select { width: 28; }
     #choices { height: auto; }
-    #choices Select { width: 30; }
+    #choices Select { width: 1fr; }
+    #choices-reset { height: auto; }
+    #choices-reset Button { margin-right: 1; }
     #choices Input { width: 1fr; }
     #bar #shown { width: 52; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
     #steps { width: 45%; border: round $primary; }
     #side { width: 55%; }
-    #details { height: auto; max-height: 14; border: round $secondary; padding: 0 1; }
+    #details-box { height: auto; max-height: 20; border: round $secondary; padding: 0 1; }
     #actions { height: auto; }
     #actions Button { margin-right: 1; }
     #log { border: round $secondary; }
@@ -197,6 +244,8 @@ class CsorchestratorTui(App[None]):
         self._runs_shown: tuple[str, ...] = ()
         self._profiles_shown: tuple[str, ...] = ()
         self._choices_for: Keys | None = None  # the selection the text fields were filled for
+        self._details_lines: list[str] = []
+        self._options_shown: dict[str | None, list[tuple[str, presentation.Option]]] = {}
 
     # --- layout ---
 
@@ -211,21 +260,32 @@ class CsorchestratorTui(App[None]):
             yield Select(
                 [(label, value) for value, label, _ in presentation.CLEAN_CHOICES], prompt="Clean…", id="clean"
             )
+            yield Select(
+                [(f"{label}: every checkout", value) for value, label, _ in presentation.RESETS],
+                prompt="Choices…",
+                id="every-choice",
+            )
             yield Select([("live run", LIVE)], value=LIVE, allow_blank=False, id="shown")
         yield Static(id="run-line")
         with Horizontal():
             yield Tree[Keys](self.session.recipe.name, id="steps")
             with Vertical(id="side"):
-                yield Static("select a step", id="details")
+                with VerticalScroll(id="details-box"):
+                    yield Static("select a step", id="details")
                 yield Horizontal(id="actions")
                 with Horizontal(id="choices"):  # the selected checkouts' choices: kept, shown for checkouts only
                     yield Select(
-                        _mode_options(presentation.STEP_MODES), value=AS_SET, allow_blank=False, id="step-mode"
+                        _options(presentation.mode_options(())), value=AS_SET, allow_blank=False, id="step-mode"
                     )
-                    yield Select(_depth_options(), value=AS_SET, allow_blank=False, id="step-depth")
+                    yield Select(
+                        _options(presentation.depth_options(())), value=AS_SET, allow_blank=False, id="step-depth"
+                    )
                 with Horizontal(id="choices-text"):
                     yield Input(placeholder="ref: as set (a branch, tag or commit; Enter)", id="step-ref")
                     yield Input(placeholder="your own checkout: its absolute path (Enter)", id="step-path")
+                with Horizontal(id="choices-reset"):
+                    for value, label, tooltip in presentation.RESETS:
+                        yield Button(label, id=f"choices-{value}", tooltip=f"{tooltip}; the selected checkouts")
                 yield RichLog(id="log", max_lines=LOG_LINES, wrap=False, markup=False, highlight=False)
         yield Footer()
 
@@ -317,7 +377,9 @@ class CsorchestratorTui(App[None]):
         state = self.vm.state()
         row = state.row(key)
         line = presentation.row_line(row, short=key in self._variants)
-        self._step_nodes[key].set_label(Text(line, style=STYLES[presentation.tone(row)]))
+        label = Text(line, style=STYLES[presentation.tone(row)])
+        label.highlight_words([presentation.CHANGED_MARK], STYLES[Tone.CHANGED])
+        self._step_nodes[key].set_label(label)
         if key in self._groups:
             node, group = self._groups[key]
             node.set_label(Text(presentation.group_line(group, [state.row(k) for k in group.keys]), style="bold"))
@@ -333,6 +395,7 @@ class CsorchestratorTui(App[None]):
         idle = not self.vm.running and not state.read_only
         self.query_one("#run", Button).disabled = not idle
         self.query_one("#clean", Select).disabled = not idle
+        self.query_one("#every-choice", Select).disabled = not idle
         self.query_one("#profile", Select).disabled = not idle
         self.query_one("#save", Button).disabled = not idle
         self._draw_profiles()
@@ -372,16 +435,21 @@ class CsorchestratorTui(App[None]):
         state = self.vm.state()
         return tuple(state.row(k) for k in self.selected)
 
+    def details_text(self) -> str:
+        """The details as text, a line per step title and field, as ``presentation.selection_details``."""
+        return "\n".join(self._details_lines)
+
     def _draw_details(self) -> None:
         details = self.query_one("#details", Static)
         actions = self.query_one("#actions", Horizontal)
         actions.remove_children()
         rows = self._rows()
+        self._details_lines = presentation.selection_details(rows)
         if not rows:
             details.update("select a step")
             self._draw_step_mode(rows, locked=True)
             return
-        details.update(Text("\n".join(presentation.selection_details(rows))))  # never markup: [debug]
+        details.update(_sections(rows))
         locked = self.vm.running or self.vm.state().read_only
         what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
         buttons = [ActionButton("Retry", None, disabled=locked, tooltip=f"run {what} again, the default action")]
@@ -399,22 +467,29 @@ class CsorchestratorTui(App[None]):
         shown = presentation.all_checkouts(rows)
         self.query_one("#choices", Horizontal).display = shown
         self.query_one("#choices-text", Horizontal).display = shown
+        self.query_one("#choices-reset", Horizontal).display = shown
         mode, depth = self.query_one("#step-mode", Select), self.query_one("#step-depth", Select)
         ref, path = self.query_one("#step-ref", Input), self.query_one("#step-path", Input)
-        for widget in (mode, depth, ref, path):
+        resets = [self.query_one(f"#choices-{v}", Button) for v, _, _ in presentation.RESETS]
+        for widget in (mode, depth, ref, path, *resets):
             widget.disabled = locked
         path.display = len({r.key.id for r in rows}) == 1
-        chosen_depth = presentation.chosen_depth(rows)
-        with depth.prevent(Select.Changed):
-            depth.value = str(chosen_depth) if chosen_depth is not None else AS_SET
+        if not shown:
+            return
+        for box, options, chosen in (
+            (mode, presentation.mode_options(rows), presentation.chosen_mode(rows)),
+            (depth, presentation.depth_options(rows), presentation.chosen_depth(rows)),
+        ):
+            with box.prevent(Select.Changed):
+                if self._options_shown.get(box.id) != options:  # labels anew only when they change
+                    self._options_shown[box.id] = options
+                    box.set_options(_options(options))
+                box.value = _value(chosen)
         if self._choices_for != self.selected:
             self._choices_for = self.selected
             ref.value = presentation.chosen_ref(rows)
             ref.suggester = SuggestFromList(presentation.known_refs(rows), case_sensitive=True)
             path.value = presentation.chosen_path(rows)
-        chosen = presentation.chosen_mode(rows)
-        with mode.prevent(Select.Changed):
-            mode.value = chosen.value if chosen is not None else AS_SET
 
     def _draw_log(self) -> None:
         self.query_one("#log", RichLog).clear()
@@ -452,15 +527,45 @@ class CsorchestratorTui(App[None]):
     @on(Select.Changed, "#step-mode")
     def _step_mode(self, event: Select.Changed) -> None:
         rows = self._rows()
-        if presentation.all_checkouts(rows) and _mode_of(event.value) != presentation.chosen_mode(rows):
+        if not presentation.all_checkouts(rows):
+            return
+        if event.value == presentation.RECIPE_VALUE:
+            self._handle(self.vm.set_to_recipe({ChoiceField.MODE}, *self.selected))
+        elif _mode_of(event.value) != presentation.chosen_mode(rows):
             self._handle(self.vm.set_checkout_mode(_mode_of(event.value), *self.selected))
 
     @on(Select.Changed, "#step-depth")
     def _step_depth(self, event: Select.Changed) -> None:
         rows = self._rows()
+        if not presentation.all_checkouts(rows):
+            return
+        if event.value == presentation.RECIPE_VALUE:
+            self._handle(self.vm.set_to_recipe({ChoiceField.DEPTH}, *self.selected))
+            return
         depth = int(event.value) if isinstance(event.value, str) and event.value != AS_SET else None
-        if presentation.all_checkouts(rows) and depth != presentation.chosen_depth(rows):
+        if depth != presentation.chosen_depth(rows):
             self._handle(self.vm.set_checkout_depth(depth, *self.selected))
+
+    @on(Button.Pressed, "#choices-undo, #choices-recipe")
+    def _reset_selected(self, event: Button.Pressed) -> None:
+        if presentation.all_checkouts(self._rows()):
+            self._reset_choices(str(event.button.id).removeprefix("choices-"), self.selected)
+
+    @on(Select.Changed, "#every-choice")
+    def _reset_every(self, event: Select.Changed) -> None:
+        """A menu: what was chosen is done, then the prompt comes back."""
+        if event.value == Select.BLANK:
+            return
+        event.select.clear()
+        self._reset_choices(str(event.value), presentation.checkout_keys(self.vm.state().rows.values()))
+
+    def _reset_choices(self, value: str, keys: Keys) -> None:
+        if value == presentation.TO_RECIPE[0]:
+            self._handle(self.vm.set_to_recipe(EVERY_FIELD, *keys))
+        else:
+            self._handle(self.vm.undo_choices(*keys))
+        self._choices_for = None  # the text fields filled again
+        self._draw_step_mode(self._rows(), locked=self.vm.running or self.vm.state().read_only)
 
     @on(Input.Submitted, "#step-ref")
     def _step_ref(self, event: Input.Submitted) -> None:

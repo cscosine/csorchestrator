@@ -1,11 +1,12 @@
 """The checkouts as they are on disk and what the next run does with them, from the local state only (no network):
 ``csorchestrator status`` and ``describe``, and the UIs' step details."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
-from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.step import Step
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.git import Git, GitFailed, RepoState, is_shallow
@@ -86,50 +87,137 @@ def describe_state(checkout: CheckoutState) -> str:
     return ", ".join(parts)
 
 
-def next_run(checkout: CheckoutState) -> str:
+class Verdict(Enum):
+    """How the next run will go, as far as the local state tells."""
+
+    OK = "ok"
+    WARNING = "warning"
+    FAILS = "fails"
+
+
+@dataclass(frozen=True)
+class NextRun:
+    text: str
+    verdict: Verdict = Verdict.OK
+
+
+def next_run(checkout: CheckoutState) -> NextRun:
     """What the next run does with the checkout, by its mode and what is on disk; a failure when it is certain."""
     step, state = checkout.step, checkout.state
     if step.local_path is not None:
-        return "used as it is (your own checkout)" if state is not None else "fails: not a git checkout"
+        if state is None:
+            return NextRun("fails: not a git checkout", Verdict.FAILS)
+        return NextRun("used as it is (your own checkout)")
     if checkout.problem is not None:
-        return f"git cannot read it: {checkout.problem}"
+        return NextRun(f"git cannot read it: {checkout.problem}", Verdict.FAILS)
     if state is None:
-        return f"clone {step.ref}, {depth_text(step.depth)}"
+        return NextRun(f"clone {step.ref}, {depth_text(step.depth)}")
     match step.mode:
         case CheckoutMode.KEEP:
             if checkout.at_ref and not state.dirty:
-                return "kept as it is, no network"
-            return f"kept as it is, no network; a warning: {_where(checkout)}"
+                return NextRun("kept as it is, no network")
+            return NextRun(f"kept as it is, no network; a warning: {_where(checkout)}", Verdict.WARNING)
         case CheckoutMode.RESET:
-            drops = f"; drops {_modified(state)}" if state.dirty else ""
-            return f"reset to {step.ref}, fetching only what is missing{drops}"
+            if state.dirty:
+                return NextRun(
+                    f"reset to {step.ref}, fetching only what is missing; drops {_modified(state)}", Verdict.WARNING
+                )
+            return NextRun(f"reset to {step.ref}, fetching only what is missing")
         case CheckoutMode.UPDATE:
             return _update(checkout, state)
 
 
-def preview_lines(checkout: CheckoutState, recipe: Checkout, *, chosen: CheckoutChoice | None = None) -> list[str]:
-    """A checkout as the next run does it: each value (with the recipe's, when a choice changed it; ``chosen``: made
-    in the UI), the state on disk, what the next run does."""
-    step = checkout.step
-    here = chosen or CheckoutChoice()
+class Source(Enum):
+    """Where a checkout's value comes from, from the lowest to the highest."""
 
-    def recipe_said(value: object, recipes: object) -> str:
-        return f" (recipe: {recipes})" if value != recipes else ""
+    RECIPE = "recipe"
+    COMMAND_LINE = "command line"
+    PROFILE = "profile"
+    LOCAL_FILE = "developer's file"
+    HERE = "chosen here"
 
-    mode = " (chosen here)" if here.mode is not None else recipe_said(step.mode.value, recipe.mode.value)
-    depth = (
-        " (chosen here)" if here.depth is not None else recipe_said(depth_text(step.depth), depth_text(recipe.depth))
+
+@dataclass(frozen=True)
+class Origin:
+    source: Source
+    where: str
+    """Said to the user: ``recipe``, ``--mode``, ``profile mine``, ``cs-workspace.local.toml``, ``chosen here``."""
+
+
+RECIPE = Origin(Source.RECIPE, "recipe")
+
+Origins = Mapping[str, Origin]
+"""Per value of a checkout (``ref``, ``depth``, ``mode``, ``path``): where it comes from; absent: the recipe."""
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One value of a checkout as the next run does it."""
+
+    name: str
+    value: str
+    origin: Origin = RECIPE
+    recipe: str | None = None
+    """The recipe's value, when the run's differs from it."""
+
+    @property
+    def changed(self) -> bool:
+        return self.recipe is not None
+
+    def note(self) -> str:
+        """Where the value comes from, and the recipe's value if it differs: ``profile mine; recipe: v0.0.1``."""
+        notes = [] if self.origin.source is Source.RECIPE else [self.origin.where]
+        if self.recipe is not None:
+            notes.append(f"recipe: {self.recipe}")
+        return "; ".join(notes)
+
+    def describe(self) -> str:
+        """``ref: main (profile mine; recipe: v0.0.1)``."""
+        note = self.note()
+        return f"{self.name}: {self.value}" + (f" ({note})" if note else "")
+
+
+@dataclass(frozen=True)
+class CheckoutView:
+    """A checkout as the next run does it: its settings, the state on disk, what the next run does."""
+
+    settings: tuple[Setting, ...]
+    on_disk: str
+    next_run: NextRun
+
+    @property
+    def changed(self) -> tuple[Setting, ...]:
+        return tuple(s for s in self.settings if s.changed)
+
+    def lines(self) -> list[str]:
+        return [*(s.describe() for s in self.settings), f"on disk: {self.on_disk}", f"next run: {self.next_run.text}"]
+
+
+def checkout_view(checkout: CheckoutState, recipe: Checkout, origins: Origins | None = None) -> CheckoutView:
+    """``checkout`` as the run does it (its step with the choices applied) beside ``recipe``'s step."""
+    step, origins = checkout.step, origins or {}
+
+    def setting(name: str, value: str, recipes: str, key: str | None = None) -> Setting:
+        origin = origins.get(key or name, RECIPE)
+        return Setting(name, value, origin, recipes if value != recipes else None)
+
+    own = str(step.local_path) if step.local_path is not None else ""
+    folder = (
+        setting("your own checkout", own, f"folder {recipe.folder}", "path")
+        if step.local_path is not None
+        else Setting("folder", str(step.folder))
     )
-    folder = f"your own checkout: {step.local_path}" if step.local_path is not None else f"folder: {step.folder}"
-    return [
-        f"repository: {step.url}",
-        f"ref: {step.ref}{recipe_said(step.ref, recipe.ref)}",
-        f"depth: {depth_text(step.depth)}{depth}",
-        f"mode: {step.mode.value}{mode}",
-        folder,
-        f"on disk: {describe_state(checkout)}",
-        f"next run: {next_run(checkout)}",
-    ]
+    return CheckoutView(
+        settings=(
+            Setting("repository", step.url),
+            setting("ref", step.ref, recipe.ref),
+            setting("depth", depth_text(step.depth), depth_text(recipe.depth)),
+            setting("mode", step.mode.value, recipe.mode.value),
+            folder,
+        ),
+        on_disk=describe_state(checkout),
+        next_run=next_run(checkout),
+    )
 
 
 def depth_text(depth: int | None) -> str:
@@ -138,21 +226,27 @@ def depth_text(depth: int | None) -> str:
     return "the last commit" if depth == 1 else f"the last {depth} commits"
 
 
-def _update(checkout: CheckoutState, state: RepoState) -> str:
+def _update(checkout: CheckoutState, state: RepoState) -> NextRun:
     step, short = checkout.step, _short(checkout.step.ref)
     if state.dirty:
-        return f"fails: {_modified(state)} (keep builds them, reset drops them)"
+        return NextRun(f"fails: {_modified(state)} (keep builds them, reset drops them)", Verdict.FAILS)
     if state.branch is not None and state.branch != short:
-        return f"fails: on branch {state.branch}, the recipe asks for {step.ref} (reset follows the recipe)"
+        return NextRun(
+            f"fails: on branch {state.branch}, the recipe asks for {step.ref} (reset follows the recipe)",
+            Verdict.FAILS,
+        )
     if state.branch is not None:
         if state.upstream is not None and state.ahead:
-            return f"fails: {state.ahead} local commit(s) not on the remote (keep builds them, reset drops them)"
-        return f"fetch, then fast-forward branch {short}"
+            return NextRun(
+                f"fails: {state.ahead} local commit(s) not on the remote (keep builds them, reset drops them)",
+                Verdict.FAILS,
+            )
+        return NextRun(f"fetch, then fast-forward branch {short}")
     if checkout.ref_is_branch:
-        return f"fails: detached, the recipe asks for branch {short} (reset follows the recipe)"
+        return NextRun(f"fails: detached, the recipe asks for branch {short} (reset follows the recipe)", Verdict.FAILS)
     if checkout.at_ref:
-        return f"fetch {step.ref}: already at it here"
-    return f"fetch {step.ref} and move to it"
+        return NextRun(f"fetch {step.ref}: already at it here")
+    return NextRun(f"fetch {step.ref} and move to it")
 
 
 def _where(checkout: CheckoutState) -> str:

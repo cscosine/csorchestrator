@@ -133,20 +133,24 @@ class Checkout(Step):
 @dataclass(frozen=True, kw_only=True)
 class CheckoutChoice:
     """What the developer chooses for one checkout, over the recipe; ``None``: as the recipe says. ``depth``: ``0``
-    for the full history."""
+    for the full history. ``recipe_folder``: the recipe's folder, over one's own checkout chosen below (a path has no
+    value for "none": this says it; only a session's choice, never saved)."""
 
     local_path: Path | None = None
     ref: str | None = None
     mode: CheckoutMode | None = None
     depth: int | None = None
+    recipe_folder: bool = False
 
     def over(self, other: "CheckoutChoice") -> "CheckoutChoice":
         """This choice, and ``other``'s where this one says nothing."""
+        below = None if self.recipe_folder else other.local_path
         return CheckoutChoice(
-            local_path=self.local_path if self.local_path is not None else other.local_path,
+            local_path=self.local_path if self.local_path is not None else below,
             ref=self.ref if self.ref is not None else other.ref,
             mode=self.mode if self.mode is not None else other.mode,
             depth=self.depth if self.depth is not None else other.depth,
+            recipe_folder=self.recipe_folder,
         )
 
 

@@ -106,6 +106,12 @@ def test_a_choice_for_a_step_that_is_not_a_checkout_is_an_error() -> None:
     assert error.code is CheckoutCode.CHOICE_UNKNOWN and error.hint == "the checkouts: core"
 
 
+def test_the_recipes_folder_over_ones_own_below() -> None:
+    below = CheckoutChoice(local_path=OWN, ref="dev")
+    assert CheckoutChoice(recipe_folder=True).over(below) == CheckoutChoice(ref="dev", recipe_folder=True)
+    assert CheckoutChoice(local_path=OWN, recipe_folder=False).over(CheckoutChoice()).local_path == OWN
+
+
 def test_a_choice_over_another() -> None:
     mine = CheckoutChoice(ref="dev")
     assert mine.over(CheckoutChoice(ref="main", mode=CheckoutMode.KEEP)) == CheckoutChoice(

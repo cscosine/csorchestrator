@@ -24,7 +24,7 @@ import dataclasses
 import threading
 import traceback
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, StrEnum
@@ -33,10 +33,11 @@ from typing import Any, assert_never
 
 from csorchestrator.application.checkouts import (
     CheckoutState,
+    CheckoutView,
     checkout_states,
+    checkout_view,
     depth_text,
     describe_state,
-    preview_lines,
 )
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
@@ -69,6 +70,18 @@ LOG_LINES = 10_000
 """The lines of a step's log kept in memory; the whole log is in the run folder."""
 
 Wake = Callable[[], None]
+
+
+class ChoiceField(Enum):
+    """A value of a checkout the developer chooses."""
+
+    REF = "ref"
+    DEPTH = "depth"
+    MODE = "mode"
+    PATH = "path"
+
+
+EVERY_FIELD = frozenset(ChoiceField)
 
 
 class ViewCode(StrEnum):
@@ -147,7 +160,8 @@ class CheckoutRow:
     known_refs: tuple[str, ...] = ()  # the branches and tags its clone knows: what a ref field suggests
     local_path: Path | None
     on_disk: str
-    preview: tuple[str, ...] = ()  # each value, the state on disk, what the next run does (application.checkouts)
+    view: CheckoutView | None = None  # its settings and where they come from, on disk, the next run
+    defaults: CheckoutView | None = None  # the same without the choices made here: what "default" gives
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -426,18 +440,18 @@ class RunViewModel:
     def set_checkout_mode(self, mode: CheckoutMode | None, *keys: StepKey) -> Request:
         """The mode of these checkouts in the next runs, over every other choice (``None``: no choice here)."""
         said = mode.value if mode is not None else "no mode chosen here"
-        return self._choose(keys, lambda c: dataclasses.replace(c, mode=mode), said)
+        return self._choose(keys, lambda c, _: dataclasses.replace(c, mode=mode), said)
 
     def set_checkout_depth(self, depth: int | None, *keys: StepKey) -> Request:
         """The depth of these checkouts in the next runs, over every other choice (``0``: the full history; ``None``:
         no choice here)."""
         said = depth_text(depth) if depth is not None else "no depth chosen here"
-        return self._choose(keys, lambda c: dataclasses.replace(c, depth=depth), said)
+        return self._choose(keys, lambda c, _: dataclasses.replace(c, depth=depth), said)
 
     def set_checkout_ref(self, ref: str | None, *keys: StepKey) -> Request:
         """Another branch, tag or commit for these checkouts (``None`` or empty: the recipe's)."""
         ref = ref.strip() if ref is not None and ref.strip() else None
-        return self._choose(keys, lambda c: dataclasses.replace(c, ref=ref), f"ref {ref or 'as set'}")
+        return self._choose(keys, lambda c, _: dataclasses.replace(c, ref=ref), f"ref {ref or 'as set'}")
 
     def set_checkout_path(self, path: Path | None, *keys: StepKey) -> Request:
         """One's own checkout for these checkouts, used as it is (mode keep); ``None``: the workspace's."""
@@ -446,7 +460,33 @@ class RunViewModel:
         if path is not None and len({k.id for k in keys}) > 1:
             return Refused((Diagnostic.error(ViewCode.PATH_SHARED, "one folder is one checkout: select one"),))
         said = f"your own checkout {path}" if path is not None else "the workspace's checkout"
-        return self._choose(keys, lambda c: dataclasses.replace(c, local_path=path), said)
+        return self._choose(keys, lambda c, _: dataclasses.replace(c, local_path=path, recipe_folder=False), said)
+
+    def set_to_recipe(self, fields: Collection[ChoiceField], *keys: StepKey) -> Request:
+        """The recipe's values of these checkouts, over every other choice (a profile's, the developer's file)."""
+
+        def recipe(choice: CheckoutChoice, step: Checkout) -> CheckoutChoice:
+            for wanted in fields:
+                match wanted:
+                    case ChoiceField.REF:
+                        choice = dataclasses.replace(choice, ref=step.ref)
+                    case ChoiceField.DEPTH:
+                        choice = dataclasses.replace(choice, depth=step.depth or 0)
+                    case ChoiceField.MODE:
+                        choice = dataclasses.replace(choice, mode=step.mode)
+                    case ChoiceField.PATH:
+                        own = step.local_path
+                        choice = dataclasses.replace(choice, local_path=own, recipe_folder=own is None)
+                    case _:  # pragma: no cover - mypy proves every field is matched
+                        assert_never(wanted)
+            return choice
+
+        said = ", ".join(f.value for f in ChoiceField if f in fields)
+        return self._choose(keys, recipe, f"the recipe's {said}")
+
+    def undo_choices(self, *keys: StepKey) -> Request:
+        """Take back every choice made here for these checkouts: as the profile and the developer's file say."""
+        return self._choose(keys, lambda _, __: CheckoutChoice(), "no choice here")
 
     def save_profile(self, name: str) -> Request:
         """The profile previewed or run (``all`` before any), with the choices made here, saved as ``name`` in the
@@ -458,9 +498,13 @@ class RunViewModel:
             base = self._profile or ALL
             chosen = dict(self._chosen)
         own = dict(base.checkouts)
-        checkouts = tuple(
-            (step_id, chosen.get(step_id, CheckoutChoice()).over(own.get(step_id, CheckoutChoice())))
-            for step_id in sorted(own.keys() | chosen.keys())
+        merged = {
+            i: chosen.get(i, CheckoutChoice()).over(own.get(i, CheckoutChoice())) for i in own.keys() | chosen.keys()
+        }
+        checkouts = tuple(  # the recipe's folder: no path in the profile (only the recipe is below it)
+            (i, dataclasses.replace(c, recipe_folder=False))
+            for i, c in sorted(merged.items())
+            if c != CheckoutChoice(recipe_folder=True)
         )
         profile = dataclasses.replace(
             base, name=name, description=f"{base.name}, with the checkout choices of a session", checkouts=checkouts
@@ -476,7 +520,7 @@ class RunViewModel:
         return self.preview(name)
 
     def _choose(
-        self, keys: tuple[StepKey, ...], change: Callable[[CheckoutChoice], CheckoutChoice], said: str
+        self, keys: tuple[StepKey, ...], change: Callable[[CheckoutChoice, Checkout], CheckoutChoice], said: str
     ) -> Request:
         with self._lock:
             if self._viewed is not None:
@@ -487,8 +531,9 @@ class RunViewModel:
                     k.describe() for k, r in zip(keys, rows, strict=True) if r is None or r.checkout is None
                 )
                 return Refused((Diagnostic.error(ViewCode.NOT_A_CHECKOUT, f"not a checkout: {what or 'nothing'}"),))
+            recipe = {s.id: s for s in self._session.recipe.steps if isinstance(s, Checkout)}
             for key in keys:
-                choice = change(self._chosen.get(key.id, CheckoutChoice()))
+                choice = change(self._chosen.get(key.id, CheckoutChoice()), recipe[key.id])
                 if choice == CheckoutChoice():
                     self._chosen.pop(key.id, None)
                 else:
@@ -621,9 +666,12 @@ class RunViewModel:
             return
         checkouts = [s for s in steps if isinstance(s, Checkout)]
         with self._lock:
-            unread = [s for s in checkouts if s.key not in self._on_disk]
+            unread = [s for s in checkouts if _stale(self._on_disk.get(s.key), s)]
         read = checkout_states(checkouts if disk else unread, self._session.workspace)
         recipe = {s.key: s for s in self._session.recipe.steps if isinstance(s, Checkout)}
+        origins = self._session.origins(profile, None, self._choices())
+        below = {s.key: s for s in self._session.steps(profile).value or () if isinstance(s, Checkout)}
+        origins_below = self._session.origins(profile)
         with self._lock:
             self._on_disk |= {state.step.key: state for state in read}
             for step in checkouts:
@@ -641,7 +689,12 @@ class RunViewModel:
                     known_refs=state.known_refs,
                     local_path=step.local_path,
                     on_disk=describe_state(state),
-                    preview=tuple(preview_lines(state, recipe[step.key], chosen=chosen)),
+                    view=checkout_view(state, recipe[step.key], origins.get(step.id)),
+                    defaults=checkout_view(
+                        dataclasses.replace(state, step=below.get(step.key, step)),
+                        recipe[step.key],
+                        origins_below.get(step.id),
+                    ),
                 )
                 if checkout != row.checkout:
                     self._update(dataclasses.replace(row, checkout=checkout))
@@ -910,3 +963,8 @@ def _read_logs(steps: tuple[RecordedStep, ...]) -> tuple[LogLine, ...]:
             continue
         lines.extend(LogLine(action=action, text=line) for line in text.splitlines())
     return tuple(lines)
+
+
+def _stale(state: CheckoutState | None, step: Checkout) -> bool:
+    """Not read yet, or read for another ref or folder: whether it is at its ref depends on the ref."""
+    return state is None or state.step.ref != step.ref or state.step.local_path != step.local_path
