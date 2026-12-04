@@ -91,6 +91,20 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `@ext.github.handles(MyStep)`. A step kind with two handlers in one backend fails when the recipe opens
   (`backend.handler.duplicate`); a selected step without a handler in the chosen backend fails its preflight. The
   GitHub backend's handlers add workflow steps (`GitHubContext.add`) to the run's fragments, assembled in S7.
+- S1c: the checkout step, `Checkout(id, url, ref, folder, mode, depth, secret)`, csorchestrator's first step kind.
+  - Modes: `update` (the default: fetch and fast-forward; fails when the checkout is dirty, on another branch, has
+    local commits or cannot fast-forward), `keep` (as it is, no network; a warning when it is not what the recipe
+    asks), `clean` (wipe and clone fresh; destructive, confirmed). A missing checkout is cloned in every mode, into a
+    temporary folder renamed into place: a stopped or failed clone leaves nothing, a failed `clean` the old one.
+  - The ref: a branch (checked out on it, tracking the remote), a tag or a full commit id (detached); resolved with
+    `git ls-remote`, a name both branch and tag is an error. `depth`: a shallow clone. `secret`: for an HTTPS URL,
+    the token from the environment variable of that name, given to git as a header (never in the URL or on disk).
+  - Extras: `status` and `diff` (read only), `clean`. Its log ends with what it checked out: the requested ref, the
+    commit, branch or detached, the modified files.
+  - The same repository (SSH or HTTPS), ref, mode and depth in one folder is done once; anything else there is a
+    conflict found before the run.
+  - GitHub: an `actions/checkout@v6` step (`repository`, `ref`, `path`, `fetch-depth`, `token` from the secret).
+  - The smoke project: profiles `checkout` and `checkout-faults`, over bare repositories made in `_csw/remotes`.
 
 ## v0.1.5 (2026-12-02)
 

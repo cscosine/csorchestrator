@@ -9,10 +9,11 @@ import csorchestrator.domain
 from csorchestrator.api.extension import CSORCHESTRATOR, BackendKind, Extension, make_backend
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.session import Session
-from csorchestrator.backends import github, local
+from csorchestrator.backends import builtin
 from csorchestrator.backends.backend import BackendCode, Handlers
 from csorchestrator.backends.github import GitHubBackend, GitHubContext
 from csorchestrator.backends.local import LocalBackend, LocalContext
+from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.events import RunFinished, Status
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.result import Result
@@ -43,7 +44,8 @@ def test_a_backend_has_the_handlers_of_every_extension() -> None:
     github_backend = make_backend(BackendKind.GITHUB, (one, two)).value
     assert isinstance(local_backend, LocalBackend) and isinstance(github_backend, GitHubBackend)
     assert (local_backend.name, github_backend.name) == ("local", "github")
-    assert local_backend.handlers.step_types == {Mine, MineToo} and github_backend.handlers.step_types == {Mine}
+    assert local_backend.handlers.step_types == {Checkout, Mine, MineToo}
+    assert github_backend.handlers.step_types == {Checkout, Mine}
     assert github_backend.handler_for(MineToo(id="x")) is _ok  # the parent's GitHub handler
 
 
@@ -78,14 +80,16 @@ def _step_kinds(of: type[Step]) -> set[type[Step]]:
 def test_every_builtin_step_kind_has_a_handler_in_each_backend() -> None:
     for module in pkgutil.walk_packages(csorchestrator.domain.__path__, "csorchestrator.domain."):
         importlib.import_module(module.name)
-    builtin = {k for k in _step_kinds(Step) if k.__module__.startswith("csorchestrator.")}
+    kinds = {k for k in _step_kinds(Step) if k.__module__.startswith("csorchestrator.")}
     tables: dict[str, Handlers[LocalContext] | Handlers[GitHubContext]] = {
-        "local": local.BUILTIN,
-        "github": github.BUILTIN,
+        "local": builtin.LOCAL,
+        "github": builtin.GITHUB,
     }
+    assert Checkout in kinds
+    assert Checkout in kinds
     missing = [
         f"{kind.__name__} in {name}"
-        for kind in sorted(builtin, key=lambda k: k.__name__)
+        for kind in sorted(kinds, key=lambda k: k.__name__)
         for name, table in tables.items()
         if not set(kind.__mro__) & table.step_types
     ]

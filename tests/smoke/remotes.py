@@ -1,8 +1,17 @@
-"""Local git repositories for the tests: a bare ``origin`` laid out like csOrchestratorTestRepo, built with fixed
-authors and dates (the same commits every time), no network."""
+"""Local git repositories for the tests and the smoke project: a bare ``origin`` laid out like
+csOrchestratorTestRepo, built with fixed authors and dates (the same commits every time), no network; and the local
+cases of a checkout (dirty, on a feature branch).
+
+The smoke project runs it as a script (a recipe loaded by path cannot import ``tests``)::
+
+    python remotes.py origin <folder>            # <folder>/origin.git, unless it is there
+    python remotes.py cases <origin> <folder>    # <folder>/<case> for each case, made again
+"""
 
 import os
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,3 +83,43 @@ def make_test_repo(root: Path) -> TestRepo:
     git(work, "tag", "both")
     git(work, "push", "--quiet", "origin", "main", "dev", "refs/heads/both", "--tags")
     return TestRepo(origin, work, initial, tagged, dev)
+
+
+CASES = ("dirty-keep", "dirty-update", "feature-keep", "feature-update")
+"""Clones of ``origin`` at ``main``: ``dirty-*`` with STATUS.txt modified, ``feature-*`` on a branch ``feature/x``
+with one commit of its own."""
+
+
+def make_cases(origin: Path, folder: Path) -> None:
+    for case in CASES:
+        clone = folder / case
+        if clone.exists():
+            shutil.rmtree(clone)
+        folder.mkdir(parents=True, exist_ok=True)
+        git(folder, "clone", "--quiet", "--branch", "main", str(origin), case)
+        if case.startswith("dirty"):
+            (clone / "STATUS.txt").write_text("edited here", encoding="utf-8")
+        else:
+            git(clone, "checkout", "--quiet", "-b", "feature/x")
+            commit_file(clone, "FEATURE.txt", "x", "feature x")
+        print(f"{clone}: {case}")
+
+
+def main(args: list[str]) -> int:
+    match args:
+        case ["origin", folder]:
+            if (Path(folder) / "origin.git").exists():
+                print(f"{Path(folder) / 'origin.git'} is there")
+            else:
+                print(f"made {make_test_repo(Path(folder)).origin}")
+            return 0
+        case ["cases", origin, folder]:
+            make_cases(Path(origin), Path(folder))
+            return 0
+        case _:
+            print(__doc__, file=sys.stderr)
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

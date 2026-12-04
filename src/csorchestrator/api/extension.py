@@ -11,7 +11,7 @@ A step kind an extension handles only locally cannot be part of a GitHub workflo
 from enum import StrEnum
 from typing import Any, assert_never
 
-from csorchestrator.backends import github, local
+from csorchestrator.backends import builtin
 from csorchestrator.backends.backend import Backend, Handlers
 from csorchestrator.backends.github import GitHubBackend, GitHubContext
 from csorchestrator.backends.local import LocalBackend, LocalContext
@@ -40,14 +40,14 @@ def make_backend(kind: BackendKind, extensions: tuple[Extension, ...]) -> Result
     match kind:
         case BackendKind.LOCAL:
             local_handlers = Handlers.combine(
-                kind.value, [(CSORCHESTRATOR, local.BUILTIN), *((e.name, e.local) for e in extensions)]
+                kind.value, [(CSORCHESTRATOR, builtin.LOCAL), *((e.name, e.local) for e in extensions)]
             )
             if local_handlers.value is None:
                 return Result.failure(local_handlers.diagnostics)
             return Result.success(LocalBackend(kind.value, local_handlers.value))
         case BackendKind.GITHUB:
             github_handlers = Handlers.combine(
-                kind.value, [(CSORCHESTRATOR, github.BUILTIN), *((e.name, e.github) for e in extensions)]
+                kind.value, [(CSORCHESTRATOR, builtin.GITHUB), *((e.name, e.github) for e in extensions)]
             )
             if github_handlers.value is None:
                 return Result.failure(github_handlers.diagnostics)

@@ -44,10 +44,6 @@ class GitHubContext(StepContext):
         )
 
 
-BUILTIN: Handlers[GitHubContext] = Handlers()
-"""csorchestrator's GitHub handlers of its own step kinds."""
-
-
 class GitHubBackend(Backend[GitHubContext]):
     def __init__(self, name: str = "github", handlers: Handlers[GitHubContext] | None = None) -> None:
         super().__init__(name, handlers)

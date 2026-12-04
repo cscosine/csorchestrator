@@ -63,10 +63,6 @@ class LocalContext(StepContext):
         return Result.failure([Diagnostic.error(code, message, step=self.step.key)])
 
 
-BUILTIN: Handlers[LocalContext] = Handlers()
-"""csorchestrator's local handlers of its own step kinds."""
-
-
 class LocalBackend(Backend[LocalContext]):
     def __init__(self, name: str = "local", handlers: Handlers[LocalContext] | None = None) -> None:
         super().__init__(name, handlers)

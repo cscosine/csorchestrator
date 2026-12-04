@@ -19,7 +19,7 @@ from csorchestrator.foundation.git import (
 )
 from csorchestrator.foundation.process import Exited, Stopped
 from csorchestrator.foundation.stream import Stream
-from tests.git_repos import TestRepo, commit_file, git, make_test_repo
+from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 
 @pytest.fixture

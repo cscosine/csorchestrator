@@ -9,7 +9,7 @@ SMOKE = Path(__file__).resolve().parents[1] / "smoke" / "smoke_recipe.py"
 
 def test_the_smoke_recipe_loads() -> None:
     recipe = load_recipe(SMOKE).value
-    assert recipe is not None and recipe.name == "smoke" and len(recipe.steps) == 7
+    assert recipe is not None and recipe.name == "smoke" and len(recipe.steps) == 16
 
 
 @pytest.mark.parametrize(

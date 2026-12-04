@@ -1,0 +1,302 @@
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from csorchestrator.backends.backend import RunInfo
+from csorchestrator.backends.local import LocalBackend, LocalCode
+from csorchestrator.backends.local_checkout import CheckoutRunCode, _Checkout, run_checkout
+from csorchestrator.domain.checkout import CLEAN, DIFF, STATUS, Checkout, CheckoutMode
+from csorchestrator.domain.claims import ClaimTable
+from csorchestrator.domain.diagnostic import Level
+from csorchestrator.domain.events import RunEvent, StepOutput
+from csorchestrator.domain.plan import Plan
+from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.result import Result
+from csorchestrator.domain.step import Action
+from csorchestrator.foundation.cancel import CancellationToken
+from csorchestrator.foundation.git import HttpToken
+from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
+
+FOLDER = PurePosixPath("src/repo")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> TestRepo:
+    return make_test_repo(tmp_path / "remote")
+
+
+class Run:
+    """One action of a checkout step in ``workspace``: its result and its log."""
+
+    def __init__(
+        self,
+        workspace: Path,
+        step: Checkout,
+        action: Action | None = None,
+        token: CancellationToken | None = None,
+    ) -> None:
+        events: list[RunEvent] = []
+        info = RunInfo(
+            run_id="r",
+            plan=Plan(profile=ALL, entries=()),
+            workspace=workspace,
+            token=token or CancellationToken(),
+            publish=events.append,
+            claims=ClaimTable(),
+        )
+        context = LocalBackend().begin(info).context(step, action or step.default)
+        self.result: Result[None] = run_checkout(step, context)
+        self.log = [e.line for e in events if isinstance(e, StepOutput)]
+
+    @property
+    def codes(self) -> list[str]:
+        return [d.code for d in self.result.diagnostics]
+
+
+def _step(repo: TestRepo, ref: str = "main", **fields: object) -> Checkout:
+    return Checkout(id="repo", url=repo.url, ref=ref, folder=FOLDER, **fields)  # type: ignore[arg-type]
+
+
+def _status_txt(workspace: Path) -> str:
+    return (workspace / FOLDER / "STATUS.txt").read_text(encoding="utf-8")
+
+
+def _head(workspace: Path) -> str:
+    return git(workspace / FOLDER, "rev-parse", "HEAD")
+
+
+# --- a missing checkout: cloned, whatever the mode ---
+
+
+@pytest.mark.parametrize("mode", list(CheckoutMode))
+def test_a_branch_is_cloned_on_the_branch_tracking_the_remote(
+    tmp_path: Path, repo: TestRepo, mode: CheckoutMode
+) -> None:
+    run = Run(tmp_path, _step(repo, mode=mode))
+    assert run.result.ok and run.codes == []
+    assert _status_txt(tmp_path) == "tag" and _head(tmp_path) == repo.tagged
+    assert git(tmp_path / FOLDER, "rev-parse", "--abbrev-ref", "main@{upstream}") == "origin/main"
+    assert f"requested main: branch main @ {repo.tagged[:12]}" in run.log
+    assert not [p for p in (tmp_path / "src").iterdir() if p.name != "repo"]  # no temporary folder left
+
+
+def test_a_tag_and_a_commit_are_cloned_detached(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "v0.0.1")).result.ok
+    assert _head(tmp_path) == repo.tagged and git(tmp_path / FOLDER, "branch", "--show-current") == ""
+    other = tmp_path / "other"
+    assert Run(other, _step(repo, repo.dev)).result.ok
+    assert _head(other) == repo.dev and _status_txt(other) == "dev"
+
+
+def test_a_shallow_clone_has_only_its_depth(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, depth=1)).result.ok
+    assert git(tmp_path / FOLDER, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_an_empty_folder_counts_as_missing(tmp_path: Path, repo: TestRepo) -> None:
+    (tmp_path / FOLDER).mkdir(parents=True)
+    assert Run(tmp_path, _step(repo)).result.ok and _status_txt(tmp_path) == "tag"
+
+
+def test_a_ref_that_is_not_there_or_is_ambiguous_fails_before_any_clone(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "no-such-ref")).codes == [CheckoutRunCode.REF_NOT_FOUND]
+    ambiguous = Run(tmp_path, _step(repo, "both"))
+    assert ambiguous.codes == [CheckoutRunCode.REF_AMBIGUOUS]
+    assert ambiguous.result.errors[0].hint == "name one: refs/heads/both or refs/tags/both"
+    assert Run(tmp_path, _step(repo, "refs/tags/both")).result.ok
+
+
+def test_a_remote_that_is_not_there_fails_with_gits_message(tmp_path: Path) -> None:
+    run = Run(tmp_path, Checkout(id="repo", url=str(tmp_path / "nowhere.git"), ref="main", folder=FOLDER))
+    assert run.codes == [CheckoutRunCode.GIT] and "ls-remote" in run.result.errors[0].message
+    assert not (tmp_path / FOLDER).exists()
+
+
+def test_a_stopped_clone_leaves_nothing(tmp_path: Path, repo: TestRepo) -> None:
+    token = CancellationToken()
+    token.cancel()
+    run = Run(tmp_path, _step(repo, repo.dev), token=token)  # a commit id: no ls-remote, the clone itself stops
+    assert run.codes == [LocalCode.PROCESS_INTERRUPTED]
+    assert not (tmp_path / FOLDER).exists() and list((tmp_path / "src").iterdir()) == []
+
+
+# --- update ---
+
+
+def test_update_fast_forwards_a_clean_checkout(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    newer = repo.push_main("newer")
+    run = Run(tmp_path, _step(repo))
+    assert run.result.ok and _head(tmp_path) == newer and _status_txt(tmp_path) == "newer"
+    assert f"moved from {repo.tagged[:12]} to {newer[:12]}" in run.log
+    assert "up to date" in Run(tmp_path, _step(repo)).log
+
+
+def test_update_of_a_shallow_checkout(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, depth=1)).result.ok
+    newer = repo.push_main("newer")
+    assert Run(tmp_path, _step(repo, depth=1)).result.ok and _head(tmp_path) == newer
+
+
+def test_update_moves_a_detached_checkout_held_by_the_remote(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "v0.0.1")).result.ok
+    run = Run(tmp_path, _step(repo, "light"))
+    assert run.result.ok and _head(tmp_path) == repo.initial
+
+
+def test_update_fails_on_a_dirty_checkout_and_changes_nothing(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
+    run = Run(tmp_path, _step(repo, "dev"))
+    assert run.codes == [CheckoutRunCode.DIRTY] and "1 modified file: STATUS.txt" in run.result.errors[0].message
+    assert _status_txt(tmp_path) == "mine"
+
+
+def test_update_fails_on_another_branch(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    git(tmp_path / FOLDER, "checkout", "--quiet", "-b", "feature/x")
+    run = Run(tmp_path, _step(repo))
+    assert run.codes == [CheckoutRunCode.OTHER_BRANCH]
+    assert (
+        "is branch feature/x @" in run.result.errors[0].message
+        and "asks for branch main" in run.result.errors[0].message
+    )
+    assert Run(tmp_path, _step(repo, "v0.0.1")).codes == [CheckoutRunCode.OTHER_BRANCH]  # a branch, a tag asked
+
+
+def test_update_fails_on_local_commits(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    commit_file(tmp_path / FOLDER, "MINE.txt", "mine", "mine")
+    run = Run(tmp_path, _step(repo))
+    assert run.codes == [CheckoutRunCode.LOCAL_COMMITS] and "1 local commit(s)" in run.result.errors[0].message
+
+
+def test_update_fails_when_detached_at_a_commit_of_its_own(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "v0.0.1")).result.ok
+    commit_file(tmp_path / FOLDER, "MINE.txt", "mine", "mine")
+    assert Run(tmp_path, _step(repo, "light")).codes == [CheckoutRunCode.LOCAL_COMMITS]
+
+
+def test_update_fails_when_the_remote_rewrote_the_branch(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    git(repo.work, "checkout", "--quiet", "-B", "main", repo.initial)
+    commit_file(repo.work, "STATUS.txt", "rewritten", "rewritten")
+    git(repo.work, "push", "--quiet", "--force", "origin", "main")
+    run = Run(tmp_path, _step(repo))
+    assert run.codes == [CheckoutRunCode.NOT_FAST_FORWARD] and _status_txt(tmp_path) == "tag"
+
+
+def test_update_fails_on_a_checkout_of_another_repository(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    git(tmp_path / FOLDER, "remote", "set-url", "origin", "https://github.com/someone/else.git")
+    assert Run(tmp_path, _step(repo)).codes == [CheckoutRunCode.OTHER_REMOTE]
+
+
+def test_a_folder_that_is_not_a_checkout_fails(tmp_path: Path, repo: TestRepo) -> None:
+    (tmp_path / FOLDER).mkdir(parents=True)
+    (tmp_path / FOLDER / "notes.txt").write_text("mine", encoding="utf-8")
+    assert Run(tmp_path, _step(repo)).codes == [CheckoutRunCode.NOT_A_CHECKOUT]
+    assert Run(tmp_path, _step(repo, mode=CheckoutMode.KEEP)).codes == [CheckoutRunCode.NOT_A_CHECKOUT]
+
+
+# --- keep ---
+
+
+def test_keep_leaves_a_dirty_checkout_on_another_branch_with_a_warning(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    git(tmp_path / FOLDER, "checkout", "--quiet", "-b", "feature/x")
+    (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
+    repo.push_main("newer")
+    run = Run(tmp_path, _step(repo, mode=CheckoutMode.KEEP))
+    assert run.result.ok and run.codes == [CheckoutRunCode.KEPT]
+    (warning,) = run.result.diagnostics
+    assert warning.level is Level.WARNING
+    assert warning.message == (
+        f"kept as it is: branch feature/x @ {repo.tagged[:12]}, 1 modified file (the recipe asks for main)"
+    )
+    assert _status_txt(tmp_path) == "mine" and _head(tmp_path) == repo.tagged
+
+
+def test_keep_says_nothing_when_the_checkout_is_what_the_recipe_asks(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo, "v0.0.1")).result.ok
+    assert Run(tmp_path, _step(repo, "v0.0.1", mode=CheckoutMode.KEEP)).codes == []
+    assert Run(tmp_path, _step(repo, "main", mode=CheckoutMode.KEEP)).codes == [CheckoutRunCode.KEPT]  # detached
+
+
+def test_keep_warns_on_another_repository(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    git(tmp_path / FOLDER, "remote", "set-url", "origin", "https://github.com/someone/else.git")
+    run = Run(tmp_path, _step(repo, mode=CheckoutMode.KEEP))
+    assert run.result.ok and run.codes == [CheckoutRunCode.OTHER_REMOTE]
+
+
+# --- clean, and the clean extra ---
+
+
+def test_clean_replaces_a_dirty_checkout_with_a_fresh_clone(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
+    (tmp_path / FOLDER / "untracked.txt").write_text("mine", encoding="utf-8")
+    assert Run(tmp_path, _step(repo, "dev"), action=CLEAN).result.ok
+    assert _status_txt(tmp_path) == "dev" and not (tmp_path / FOLDER / "untracked.txt").exists()
+    assert sorted(p.name for p in (tmp_path / "src").iterdir()) == ["repo"]  # nothing left aside
+
+
+def test_a_failed_clean_keeps_the_old_checkout(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    (tmp_path / FOLDER / "STATUS.txt").write_text("mine", encoding="utf-8")
+    assert Run(tmp_path, _step(repo, "no-such-ref", mode=CheckoutMode.CLEAN)).codes == [CheckoutRunCode.REF_NOT_FOUND]
+    assert _status_txt(tmp_path) == "mine"
+
+
+def test_clean_replaces_a_folder_that_is_not_a_checkout(tmp_path: Path, repo: TestRepo) -> None:
+    (tmp_path / FOLDER).mkdir(parents=True)
+    (tmp_path / FOLDER / "notes.txt").write_text("mine", encoding="utf-8")
+    assert Run(tmp_path, _step(repo), action=CLEAN).result.ok and _status_txt(tmp_path) == "tag"
+
+
+# --- the read-only extras ---
+
+
+def test_status_and_diff_show_the_checkout_and_change_nothing(tmp_path: Path, repo: TestRepo) -> None:
+    assert Run(tmp_path, _step(repo)).result.ok
+    (tmp_path / FOLDER / "STATUS.txt").write_text("mine\n", encoding="utf-8")
+    status = Run(tmp_path, _step(repo), action=STATUS)
+    assert status.result.ok and f"origin: {repo.url}" in status.log
+    assert "upstream origin/main: 0 ahead, 0 behind" in status.log and "  STATUS.txt" in status.log
+    diff = Run(tmp_path, _step(repo), action=DIFF)
+    assert diff.result.ok and " M STATUS.txt" in diff.log and "+mine" in diff.log
+    assert diff.log[-1] == f"in your diff tool: git -C {tmp_path / FOLDER} difftool"
+    assert _status_txt(tmp_path) == "mine\n"
+
+
+@pytest.mark.parametrize("action", [STATUS, DIFF])
+def test_the_read_only_extras_of_a_missing_checkout_warn(tmp_path: Path, repo: TestRepo, action: Action) -> None:
+    run = Run(tmp_path, _step(repo), action=action)
+    assert run.result.ok and run.codes == [CheckoutRunCode.MISSING] and not (tmp_path / FOLDER).exists()
+
+
+# --- the token of a private repository ---
+
+
+def _auth(tmp_path: Path, url: str, secret: str | None) -> HttpToken | None:
+    step = Checkout(id="repo", url=url, ref="main", folder=FOLDER, secret=secret)
+    info = RunInfo(
+        run_id="r",
+        plan=Plan(profile=ALL, entries=()),
+        workspace=tmp_path,
+        token=CancellationToken(),
+        publish=lambda event: None,
+        claims=ClaimTable(),
+    )
+    return _Checkout(step, LocalBackend().begin(info).context(step, step.default)).git.auth
+
+
+def test_the_token_comes_from_the_environment_for_https_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CS_TEST_TOKEN", "s3cret")
+    https = "https://github.com/cscosine/private.git"
+    assert _auth(tmp_path, https, "CS_TEST_TOKEN") == HttpToken("github.com", "s3cret")
+    assert _auth(tmp_path, "git@github.com:cscosine/private.git", "CS_TEST_TOKEN") is None  # SSH: the user's keys
+    assert _auth(tmp_path, https, None) is None
+    monkeypatch.delenv("CS_TEST_TOKEN")
+    assert _auth(tmp_path, https, "CS_TEST_TOKEN") is None

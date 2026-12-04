@@ -3,7 +3,12 @@
     csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
     csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy      # writes in tests/smoke/_csw only
 
-It grows with the slices (bare repositories, tiny csCMake projects, a local release store).
+    csorchestrator --recipe tests/smoke/smoke_recipe.py run -p checkout   # then edit tests/smoke/_csw/src/main
+
+The checkouts clone from bare repositories made in ``_csw/remotes`` (``remotes.py``, run by the step ``remotes``):
+``checkout`` clones and updates, and keeps a dirty clone and one on a feature branch with a warning;
+``checkout-faults`` fails on the same cases under ``update``. It grows with the slices (tiny csCMake projects, a
+local release store).
 """
 
 import sys
@@ -14,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.local import LocalContext
+from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.claims import Claim, File
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
@@ -25,6 +31,10 @@ from csorchestrator.domain.step import Action, Step
 NAP = Action(name="nap", description="a short sleep instead of the long one")
 CLEAN = Action(name="clean", description="delete the file the step wrote", effects=frozenset({Effect.DESTRUCTIVE}))
 OUTPUT = "smoke-output.txt"
+HERE = Path(__file__).resolve().parent
+REMOTES = HERE / "_csw" / "remotes"
+ORIGIN = (REMOTES / "origin.git").as_uri()
+CASES = PurePosixPath("src/cases")
 
 
 class SmokeCode(StrEnum):
@@ -58,6 +68,21 @@ class LongOutput(Step):
 @dataclass(frozen=True, kw_only=True)
 class Fail(Step):
     pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class Remotes(Step):
+    """The bare repository the checkouts clone from, unless it is there."""
+
+    folder: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class Cases(Step):
+    """Clones in the cases of a developer's checkout (dirty, on a feature branch), made again at each run."""
+
+    origin: Path
+    folder: PurePosixPath
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,6 +121,17 @@ def _long_output(step: LongOutput, context: LocalContext) -> Result[None]:
     return context.run([sys.executable, "-c", f"for i in range({step.lines}): print(f'line {{i}}')"])
 
 
+@smoke.local.handles(Remotes)
+def _remotes(step: Remotes, context: LocalContext) -> Result[None]:
+    return context.run([sys.executable, str(HERE / "remotes.py"), "origin", str(step.folder)])
+
+
+@smoke.local.handles(Cases)
+def _cases(step: Cases, context: LocalContext) -> Result[None]:
+    folder = context.info.workspace / step.folder
+    return context.run([sys.executable, str(HERE / "remotes.py"), "cases", str(step.origin), str(folder)])
+
+
 @smoke.local.handles(Fail)
 def _fail(step: Fail, context: LocalContext) -> Result[None]:
     return Result.failure(
@@ -109,6 +145,13 @@ def _raise(step: Raise, context: LocalContext) -> Result[None]:
 
 
 HAPPY = frozenset({"happy"})
+CHECKOUT, CHECKOUT_FAULTS = frozenset({"checkout"}), frozenset({"checkout-faults"})
+
+
+def _case(case: str, mode: CheckoutMode, tags: frozenset[str]) -> Checkout:
+    return Checkout(
+        id=f"repo/{case}", url=ORIGIN, ref="main", folder=CASES / case, mode=mode, needs=("cases",), tags=tags
+    )
 
 
 def create_recipe() -> Recipe:
@@ -122,6 +165,44 @@ def create_recipe() -> Recipe:
             LongOutput(id="build", lines=5, tags=HAPPY, scope=PerVariant(Variant("release")), needs=("shell",)),
             Fail(id="fault/fail", tags=frozenset({"faults"})),
             Raise(id="fault/raise", tags=frozenset({"faults"})),
+            Remotes(id="remotes", title="The bare remotes", folder=REMOTES, tags=CHECKOUT | CHECKOUT_FAULTS),
+            Cases(
+                id="cases",
+                title="A developer's clones",
+                origin=REMOTES / "origin.git",
+                folder=CASES,
+                needs=("remotes",),
+                tags=CHECKOUT | CHECKOUT_FAULTS,
+            ),
+            Checkout(
+                id="repo/main",
+                url=ORIGIN,
+                ref="main",
+                folder=PurePosixPath("src/main"),
+                needs=("remotes",),
+                tags=CHECKOUT,
+            ),
+            Checkout(
+                id="repo/tag",
+                url=ORIGIN,
+                ref="v0.0.1",
+                folder=PurePosixPath("src/tag"),
+                needs=("remotes",),
+                tags=CHECKOUT,
+            ),
+            Checkout(
+                id="repo/dev",
+                url=ORIGIN,
+                ref="dev",
+                folder=PurePosixPath("src/dev"),
+                depth=1,
+                needs=("remotes",),
+                tags=CHECKOUT,
+            ),
+            _case("dirty-keep", CheckoutMode.KEEP, CHECKOUT),
+            _case("feature-keep", CheckoutMode.KEEP, CHECKOUT),
+            _case("dirty-update", CheckoutMode.UPDATE, CHECKOUT_FAULTS),
+            _case("feature-update", CheckoutMode.UPDATE, CHECKOUT_FAULTS),
         ),
         extensions=(smoke,),
         profiles=(
@@ -130,6 +211,16 @@ def create_recipe() -> Recipe:
             ),
             Profile(
                 name="faults", description="a failure, then a bug", selections=(Selection(target=TagTarget("faults")),)
+            ),
+            Profile(
+                name="checkout",
+                description="clone and update; a dirty clone and a feature branch kept with a warning",
+                selections=(Selection(target=TagTarget("checkout")),),
+            ),
+            Profile(
+                name="checkout-faults",
+                description="a dirty clone and a feature branch fail under update",
+                selections=(Selection(target=TagTarget("checkout-faults")),),
             ),
         ),
     )

@@ -57,7 +57,7 @@ foundation    file system, git, hashing, processes
   across the whole run in its `BackendRun` (`begin` → `context` per action → `finish`). The executor is the same for
   every backend: it runs locally, it will write the GitHub workflow (S7), failing first and loud in both.
 - The backends are csorchestrator's (`local`, `github`; built by `api.extension.make_backend`, the command picks
-  one). Its own step kinds have their handlers in `backends/<backend>.py` `BUILTIN`, in every backend (a test
+  one). Its own step kinds have their handlers in `backends/builtin.py`, in every backend (a test
   checks each kind of `domain`); a project's own kinds come as `Recipe.extensions` (the smoke project's fake steps:
   local only).
 - Commands get no stdin: a command that asks a question fails instead of hanging.

@@ -270,6 +270,12 @@ class Git:
             return False
         return done if isinstance(done, GitFailed | Stopped) else True
 
+    def refs_containing(self, folder: Path, commit: str) -> tuple[str, ...] | GitError:
+        """The remote-tracking branches and tags whose history holds ``commit``: none means work only here."""
+        return self._query(
+            ["for-each-ref", "--format=%(refname)", f"--contains={commit}", "refs/remotes", "refs/tags"], folder
+        )
+
     def status(self, folder: Path) -> RepoState | GitError:
         """Branch, upstream, ahead / behind and changed paths, from the local state only."""
         listed = self._query(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"], folder)

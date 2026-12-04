@@ -81,12 +81,16 @@ def test_before_any_run(ui: Ui) -> None:
         ("build", 2),
         ("fault/fail", 1),
         ("fault/raise", 1),
+        ("remotes", 1),
+        ("cases", 1),
+        *((f"repo/{case}", 1) for case in ("main", "tag", "dev", "dirty-keep", "feature-keep")),
+        *((f"repo/{case}", 1) for case in ("dirty-update", "feature-update")),
     ]
     row = state.row(SHELL)
     assert row.label == "shell" and row.title == "Write a file" and [a.name for a in row.extras] == ["clean"]
     assert row.status is None and row.decision is None and row.last is None
     assert state.row(DEBUG).label == "build [debug]"
-    assert [a.profile.name for a in state.profiles] == ["all", "happy", "faults"]
+    assert [a.profile.name for a in state.profiles] == ["all", "happy", "faults", "checkout", "checkout-faults"]
     assert ui.vm.take_changes().empty and ui.wakes == 0
     ui.vm.stop()  # no run: nothing to do
     assert ui.vm.state().run.phase is RunPhase.IDLE
