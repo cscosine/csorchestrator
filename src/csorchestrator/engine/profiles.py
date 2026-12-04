@@ -7,6 +7,7 @@ value is one identifier or a list of them, nothing is parsed out of a string::
     select = [
       { step = "build/csCore", actions = ["build", "install"] },  # actions: else the default one
       { tag = "tests", variants = ["debug"] },                     # variants: else every one
+      { group = "checkout", actions = ["status"] },                # a group of steps (Step.group)
       { all = true, variants = ["debug"] },                        # common steps are in every variant
     ]
 
@@ -37,6 +38,7 @@ from csorchestrator.domain.profile import (
     EVERY_VARIANT,
     ActionChoice,
     AllSteps,
+    GroupTarget,
     NamedActions,
     OnlyVariants,
     Profile,
@@ -52,7 +54,7 @@ from csorchestrator.domain.scope import Variant
 LOCAL_FILE = "cs-workspace.local.toml"
 BUILT_IN: tuple[Profile, ...] = (ALL,)
 _PROFILE_KEYS = {"description", "select", "repos"}
-_SELECT_KEYS = {"step", "tag", "all", "actions", "variants"}
+_SELECT_KEYS = {"step", "tag", "group", "all", "actions", "variants"}
 _REPO_KEYS = {"path", "ref", "mode"}
 _PROFILE_REPO_KEYS = {"mode"}
 _TABLES = {"profiles", "repos"}
@@ -168,15 +170,17 @@ def _selection(table: Any, where: str) -> Result[Selection]:
                 for key in unknown
             ]
         )
-    targets = [key for key in ("step", "tag", "all") if key in table]
+    targets = [key for key in ("step", "tag", "group", "all") if key in table]
     if len(targets) != 1:
-        return invalid("give one of step, tag, all", hint='e.g. step = "build/csCore"')
+        return invalid("give one of step, tag, group, all", hint='e.g. step = "build/csCore"')
     target: Target
     match targets[0], table[targets[0]]:
         case "step", str(step_id):
             target = StepTarget(step_id)
         case "tag", str(tag):
             target = TagTarget(tag)
+        case "group", str(group):
+            target = GroupTarget(group)
         case "all", True:
             target = AllSteps()
         case key, _:

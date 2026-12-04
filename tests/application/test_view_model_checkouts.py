@@ -1,0 +1,117 @@
+"""The view-model with checkouts: groups in the tree, the modes chosen in the session, the state on disk."""
+
+from pathlib import Path
+
+from csorchestrator.application.view_model import (
+    Confirm,
+    GroupNode,
+    Refused,
+    RunPhase,
+    RunViewModel,
+    Started,
+    TreeNode,
+    ViewCode,
+    make_tree,
+)
+from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.key import StepKey
+from tests.application.shells import ALPHA, BETA, CHECKOUTS, GAMMA, checkout_session
+from tests.smoke.remotes import git
+
+
+def _vm(tmp_path: Path) -> RunViewModel:
+    return RunViewModel(checkout_session(tmp_path)[0])
+
+
+def _finish(vm: RunViewModel, request: object) -> RunPhase:
+    assert isinstance(request, Started), request
+    assert vm.wait(30)
+    return vm.state().run.phase
+
+
+def test_only_consecutive_steps_of_a_group_are_grouped() -> None:
+    def node(name: str) -> TreeNode:
+        return TreeNode(name, (StepKey(name),))
+
+    tree = make_tree(
+        ((node("1"), "a"), (node("2"), "a"), (node("3"), "b"), (node("4"), "a"), (node("5"), None), (node("6"), None))
+    )
+    assert tree == (
+        GroupNode("a", (node("1"), node("2"))),
+        node("3"),  # a group of one is not a group
+        node("4"),
+        node("5"),
+        node("6"),  # no group: never grouped
+    )
+    assert tree[0].keys == (StepKey("1"), StepKey("2"))
+
+
+def test_the_checkouts_are_a_group_with_their_state(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    state = vm.state()
+    group, sleep = state.tree
+    assert isinstance(group, GroupNode) and group.keys == CHECKOUTS and isinstance(sleep, TreeNode)
+    alpha = state.row(ALPHA).checkout
+    assert alpha is not None and (alpha.ref, alpha.mode, alpha.chosen, alpha.on_disk) == (
+        "main",
+        CheckoutMode.UPDATE,
+        None,
+        "not checked out",
+    )
+    assert state.row(StepKey("sleep")).checkout is None
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and beta.on_disk.startswith("branch dev @ ")  # read again after the run
+
+
+def test_the_modes_chosen_in_the_session(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    workspace = vm._session.workspace
+    (workspace / "src" / "beta" / "STATUS.txt").write_text("mine", encoding="utf-8")
+    assert _finish(vm, vm.run("all")) is RunPhase.FAILED  # update: beta is dirty
+
+    vm.set_checkout_mode(CheckoutMode.KEEP, *CHECKOUTS)  # a group: all of them
+    assert {vm.state().row(k).checkout.mode for k in CHECKOUTS} == {CheckoutMode.KEEP}  # type: ignore[union-attr]
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+
+    vm.set_checkout_mode(CheckoutMode.UPDATE, BETA)
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and (beta.mode, beta.chosen) == (CheckoutMode.UPDATE, CheckoutMode.UPDATE)
+    assert _finish(vm, vm.retry(BETA)) is RunPhase.FAILED  # a retry uses the choices too
+
+    confirm = vm.set_checkout_mode(CheckoutMode.CLEAN, BETA)
+    assert not isinstance(confirm, Refused)
+    request = vm.retry(BETA)
+    assert isinstance(request, Confirm)  # clean is destructive: asked first
+    assert _finish(vm, request.go()) is RunPhase.SUCCESS
+    assert (workspace / "src" / "beta" / "STATUS.txt").read_text(encoding="utf-8") == "dev"
+
+    vm.set_checkout_mode(None, *CHECKOUTS)
+    beta = vm.state().row(BETA).checkout
+    assert beta is not None and (beta.mode, beta.chosen) == (CheckoutMode.UPDATE, None)
+
+
+def test_a_mode_for_a_step_that_is_not_a_checkout_is_refused(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    refused = vm.set_checkout_mode(CheckoutMode.KEEP, ALPHA, StepKey("sleep"))
+    assert isinstance(refused, Refused) and [d.code for d in refused.diagnostics] == [ViewCode.NOT_A_CHECKOUT]
+    assert vm.state().row(ALPHA).checkout.chosen is None  # type: ignore[union-attr]
+
+
+def test_the_extras_of_a_group(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    git(vm._session.workspace / "src" / "alpha", "checkout", "--quiet", "-b", "feature/x")
+    assert _finish(vm, vm.extra("status", *CHECKOUTS)) is RunPhase.SUCCESS
+    assert any("branch feature/x" in line.text for line in vm.log(ALPHA))
+    assert vm.state().row(ALPHA).checkout.on_disk.startswith("branch feature/x @")  # type: ignore[union-attr]
+    request = vm.extra("clean", *CHECKOUTS)
+    assert isinstance(request, Confirm) and "alpha (clean), beta (clean), gamma (clean)" in request.question
+
+
+def test_choices_are_refused_on_a_past_run(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    vm.view(vm.state().runs[0].run_id)
+    assert isinstance(vm.set_checkout_mode(CheckoutMode.KEEP, GAMMA), Refused)

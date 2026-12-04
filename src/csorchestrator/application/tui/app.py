@@ -1,8 +1,9 @@
 """The terminal UI (Textual): a thin shell drawing the view-model. ``csorchestrator --recipe <script> tui``.
 
-Left the step tree, right the selection (a step, or a step id with all its variants): its details, retry and extras,
-and its live log. On top the profile, run, stop, the history clean, and the run shown: the live one or a past one
-(read only). During a run the selection follows the running step, until the user selects one.
+Left the step tree (groups of consecutive steps, step ids with their variants), right the selection (a step, a step
+id with all its variants, a group): its details, retry and extras, the mode of its checkouts, and its live log. On
+top the profile, the mode of every checkout, run, stop, the history clean, and the run shown: the live one or a past
+one (read only). During a run the selection follows the running step, until the user selects one.
 
 The view-model wakes the app from the run's worker by posting a message (thread-safe); the app takes the changes on
 its own thread and redraws what changed.
@@ -28,6 +29,7 @@ from csorchestrator.application.view_model import (
     Changes,
     Confirm,
     Done,
+    GroupNode,
     LogLine,
     Refused,
     Request,
@@ -35,13 +37,25 @@ from csorchestrator.application.view_model import (
     Started,
     StepRow,
     StepStatus,
+    TreeNode,
 )
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.foundation.stream import Stream
 
 STYLES = {Tone.NEUTRAL: "", Tone.ACTIVE: "bold cyan", Tone.GOOD: "green", Tone.BAD: "bold red", Tone.MUTED: "dim"}
 LIVE = "live"  # the run picker's value for the live run
+AS_SET = "-"  # a mode picker's value for no mode (Textual's Select has no None value)
+
+
+def _mode_options(choices: tuple[tuple[str, CheckoutMode | None], ...]) -> list[tuple[str, str]]:
+    return [(label, mode.value if mode is not None else AS_SET) for label, mode in choices]
+
+
+def _mode_of(value: object) -> CheckoutMode | None:
+    return CheckoutMode(value) if isinstance(value, str) and value != AS_SET else None
+
 
 Keys = tuple[StepKey, ...]
 
@@ -97,6 +111,7 @@ class CsorchestratorTui(App[None]):
     DEFAULT_CSS = """
     #bar { height: auto; padding: 0 1; }
     #bar Select { width: 28; }
+    #step-mode { width: 26; }
     #bar #shown { width: 52; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
@@ -119,6 +134,7 @@ class CsorchestratorTui(App[None]):
         self.follow = True  # the selection follows the running step, until the user selects one
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
         self._variants: set[StepKey] = set()  # drawn under their step id
+        self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
         self._runs_shown: tuple[str, ...] = ()
 
     # --- layout ---
@@ -138,25 +154,40 @@ class CsorchestratorTui(App[None]):
             with Vertical(id="side"):
                 yield Static("select a step", id="details")
                 yield Horizontal(id="actions")
+                yield Select(_mode_options(presentation.STEP_MODES), value=AS_SET, allow_blank=False, id="step-mode")
                 yield RichLog(id="log", max_lines=LOG_LINES, wrap=False, markup=False, highlight=False)
         yield Footer()
 
     def on_mount(self) -> None:
         tree = self.query_one("#steps", Tree)
         tree.show_root = False
-        for node in self.vm.state().tree:
-            if len(node.keys) == 1:
-                self._step_nodes[node.keys[0]] = tree.root.add_leaf("", data=node.keys)
-            else:
-                parent = tree.root.add(node.step_id, data=node.keys, expand=True)
-                for key in node.keys:
-                    self._step_nodes[key] = parent.add_leaf("", data=(key,))
-                    self._variants.add(key)
+        for item in self.vm.state().tree:
+            match item:
+                case GroupNode():
+                    parent = tree.root.add(item.group, data=item.keys, expand=True)
+                    for node in item.nodes:
+                        self._add_node(parent, node)
+                    for key in item.keys:
+                        self._groups[key] = (parent, item)
+                case TreeNode():
+                    self._add_node(tree.root, item)
+                case _:  # pragma: no cover - mypy proves every item is matched
+                    assert_never(item)
         self._handle(self.vm.preview(ALL.name))
         first = next(iter(self._step_nodes), None)
         if first is not None:  # the cursor starts on the first step: it is the selection
             self._select(first)
         self._draw_all()
+
+    def _add_node(self, parent: UiNode[Keys], node: TreeNode) -> None:
+        """A step id: a leaf, or its variants under it."""
+        if len(node.keys) == 1:
+            self._step_nodes[node.keys[0]] = parent.add_leaf("", data=node.keys)
+            return
+        variants = parent.add(node.step_id, data=node.keys, expand=True)
+        for key in node.keys:
+            self._step_nodes[key] = variants.add_leaf("", data=(key,))
+            self._variants.add(key)
 
     # --- the view-model ---
 
@@ -185,10 +216,9 @@ class CsorchestratorTui(App[None]):
             self._draw_run()
         if changes.run or set(self.selected) & changes.steps:
             self._draw_details()
-        state = self.vm.state()
-        group = len(self.selected) > 1
-        for key in self.selected:
-            self._write_log(changes.lines.get(key, ()), presentation.log_prefix(state.row(key), group))
+        rows = self._rows()
+        for row in rows:
+            self._write_log(changes.lines.get(row.key, ()), presentation.log_prefix(row, rows))
 
     def _follow(self, started: tuple[StepKey, ...]) -> bool:
         """Following the run: select the last step that started (even when it has ended since: a fast step is still
@@ -213,9 +243,13 @@ class CsorchestratorTui(App[None]):
         self._draw_log()
 
     def _draw_step(self, key: StepKey) -> None:
-        row = self.vm.state().row(key)
+        state = self.vm.state()
+        row = state.row(key)
         line = presentation.row_line(row, short=key in self._variants)
         self._step_nodes[key].set_label(Text(line, style=STYLES[presentation.tone(row)]))
+        if key in self._groups:
+            node, group = self._groups[key]
+            node.set_label(Text(presentation.group_line(group, [state.row(k) for k in group.keys]), style="bold"))
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -257,22 +291,34 @@ class CsorchestratorTui(App[None]):
         rows = self._rows()
         if not rows:
             details.update("select a step")
+            self._draw_step_mode(rows, locked=True)
             return
         details.update(Text("\n".join(presentation.selection_details(rows))))  # never markup: [debug]
         locked = self.vm.running or self.vm.state().read_only
-        what = "the step" if len(rows) == 1 else f"its {len(rows)} variants"
+        what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
         buttons = [ActionButton("Retry", None, disabled=locked, tooltip=f"run {what} again, the default action")]
         buttons += [
             ActionButton(presentation.action_label(a), a.name, disabled=locked, tooltip=a.description or None)
             for a in presentation.common_extras(rows)
         ]
         actions.mount_all(buttons)
+        self._draw_step_mode(rows, locked)
+
+    def _draw_step_mode(self, rows: tuple[StepRow, ...], locked: bool) -> None:
+        """The mode of the selected checkouts: one picker, there for checkouts only (kept, not drawn anew: a picker
+        removed while it changes breaks)."""
+        picker = self.query_one("#step-mode", Select)
+        picker.display = presentation.all_checkouts(rows)
+        picker.disabled = locked
+        chosen = presentation.chosen_mode(rows)
+        with picker.prevent(Select.Changed):
+            picker.value = chosen.value if chosen is not None else AS_SET
 
     def _draw_log(self) -> None:
         self.query_one("#log", RichLog).clear()
         rows = self._rows()
         for row in rows:
-            self._write_log(self.vm.log(row.key), presentation.log_prefix(row, len(rows) > 1))
+            self._write_log(self.vm.log(row.key), presentation.log_prefix(row, rows))
 
     def _write_log(self, lines: tuple[LogLine, ...], prefix: str) -> None:
         log = self.query_one("#log", RichLog)
@@ -300,6 +346,12 @@ class CsorchestratorTui(App[None]):
     def _profile(self, event: Select.Changed) -> None:
         if not self.vm.running and not self.vm.state().read_only:
             self._handle(self.vm.preview(str(event.value)))
+
+    @on(Select.Changed, "#step-mode")
+    def _step_mode(self, event: Select.Changed) -> None:
+        rows = self._rows()
+        if presentation.all_checkouts(rows) and _mode_of(event.value) != presentation.chosen_mode(rows):
+            self._handle(self.vm.set_checkout_mode(_mode_of(event.value), *self.selected))
 
     @on(Select.Changed, "#shown")
     def _shown(self, event: Select.Changed) -> None:

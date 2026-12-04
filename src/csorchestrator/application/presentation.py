@@ -4,7 +4,8 @@ from collections.abc import Sequence
 from enum import Enum
 from typing import assert_never
 
-from csorchestrator.application.view_model import RunPhase, RunView, Shown, StepRow, StepStatus
+from csorchestrator.application.view_model import GroupNode, RunPhase, RunView, Shown, StepRow, StepStatus
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
@@ -49,6 +50,13 @@ PHASE_TONES = {
     RunPhase.INTERRUPTED: Tone.BAD,
     RunPhase.UNFINISHED: Tone.MUTED,
 }
+
+
+STEP_MODES: tuple[tuple[str, CheckoutMode | None], ...] = (
+    ("mode: no choice here", None),
+    *((f"mode: {m.value}", m) for m in CheckoutMode),
+)
+"""The mode of the selected checkouts, over every other choice; none: no choice made here."""
 
 
 def decision_mark(decision: Decision | None) -> str:
@@ -124,6 +132,13 @@ def step_details(row: StepRow) -> list[str]:
         lines.append(f"status: {status}" + (f", {duration(row.duration_s)}" if row.duration_s is not None else ""))
     if row.last is not None:
         lines.append(f"last run: {row.last.outcome.value}, run {row.last.run_id}")
+    if row.checkout is not None:
+        checkout = row.checkout
+        chosen = " (chosen here)" if checkout.chosen is not None else ""
+        lines.append(f"checkout: {checkout.ref}, mode {checkout.mode.value}{chosen}")
+        if checkout.local_path is not None:
+            lines.append(f"your own checkout: {checkout.local_path}")
+        lines.append(f"on disk: {checkout.on_disk}")
     if row.tags:
         lines.append("tags: " + ", ".join(sorted(row.tags)))
     if row.log_dropped:
@@ -156,9 +171,34 @@ def common_extras(rows: Sequence[StepRow]) -> tuple[Action, ...]:
     return tuple(a for a in rows[0].extras if all(r.action_named(a.name) for r in rows[1:]))
 
 
-def log_prefix(row: StepRow, group: bool) -> str:
-    """Before each log line of a step shown with the other variants of its id: its variant."""
-    return f"[{row.key.scope.describe()}] " if group else ""
+def log_prefix(row: StepRow, shown: Sequence[StepRow]) -> str:
+    """Before each log line of a step shown with others: its variant (the variants of one id), else its name (a
+    group)."""
+    if len(shown) <= 1:
+        return ""
+    if len({r.key.id for r in shown}) == 1:
+        return f"[{row.key.scope.describe()}] "
+    return f"[{row.label}] "
+
+
+def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
+    """A group: its name, how many steps, how many in each status (``checkout  6 steps  4 ✔ 1 ▶ 1 ·``)."""
+    counts: dict[StepStatus, int] = {}
+    for row in rows:
+        if row.status is not None:
+            counts[row.status] = counts.get(row.status, 0) + 1
+    marks = " ".join(f"{n} {STATUS_MARKS[status]}" for status, n in counts.items())
+    return "  ".join(p for p in (group.group, f"{len(rows)} steps", marks) if p)
+
+
+def chosen_mode(rows: Sequence[StepRow]) -> CheckoutMode | None:
+    """The mode chosen here for every selected checkout, when it is the same for all."""
+    chosen = {r.checkout.chosen for r in rows if r.checkout is not None}
+    return chosen.pop() if len(chosen) == 1 else None
+
+
+def all_checkouts(rows: Sequence[StepRow]) -> bool:
+    return bool(rows) and all(r.checkout is not None for r in rows)
 
 
 def view_line(run: RunView, viewing: str | None) -> str:

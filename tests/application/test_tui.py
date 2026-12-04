@@ -11,8 +11,19 @@ from textual.widgets import Button, RichLog, Select, Static, Tree
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen
 from csorchestrator.application.view_model import RunPhase, StepStatus
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
-from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session
+from tests.application.shells import (
+    ALPHA,
+    CHECKOUTS,
+    DEBUG,
+    LONG,
+    RELEASE,
+    SHELL,
+    SLEEP,
+    checkout_session,
+    smoke_session,
+)
 from tests.smoke import smoke_recipe
 
 
@@ -177,3 +188,38 @@ def test_quit_stops_a_run(tmp_path: Path) -> None:
 
     app = asyncio.run(scenario())
     assert app.vm.state().run.phase is RunPhase.INTERRUPTED
+
+
+def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
+    session, _ = checkout_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            node, group = app._groups[ALPHA]
+            assert group.keys == CHECKOUTS and str(node.label).startswith("checkout  3 steps")
+            assert "on disk: not checked out" in _details(app)  # alpha, the first step
+
+            tree = app.query_one(Tree)
+            await pilot.click("#run")
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS)
+            assert "3 ✔" in str(node.label)
+            tree.move_cursor(app._step_nodes[StepKey("sleep")])
+            await pilot.pause()
+            assert not app.query_one("#step-mode", Select).display  # not a checkout
+
+            tree.move_cursor(node)
+            await pilot.pause()
+            assert _selected(app) == CHECKOUTS and "checkout: dev, mode update" in _details(app)
+            assert {str(b.label) for b in app.query(ActionButton)} == {"Retry", "status", "diff", "clean ⚠"}
+
+            app.query_one("#step-mode", Select).value = "update"  # for the three
+            await _until(pilot, lambda: "mode update (chosen here)" in _details(app))
+            assert {app.vm.state().row(k).checkout.chosen for k in CHECKOUTS} == {CheckoutMode.UPDATE}  # type: ignore[union-attr]
+
+            _button(app, "status").press()
+            await _until(pilot, lambda: app.vm.state().run.profile == "extra" and not app.vm.running)
+            assert any(line.startswith("[beta] ") for line in _log(app))  # each line names its step
+            await pilot.press("q")
+
+    asyncio.run(scenario())

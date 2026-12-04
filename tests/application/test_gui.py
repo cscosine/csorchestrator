@@ -10,12 +10,23 @@ import pytest
 # Qt needs its system libraries even offscreen (libEGL on Linux: CI installs them)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton  # noqa: E402
 
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
+from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
-from tests.application.shells import DEBUG, LONG, RELEASE, SHELL, SLEEP, smoke_session  # noqa: E402
+from tests.application.shells import (  # noqa: E402
+    ALPHA,
+    CHECKOUTS,
+    DEBUG,
+    LONG,
+    RELEASE,
+    SHELL,
+    SLEEP,
+    checkout_session,
+    smoke_session,
+)
 from tests.smoke import smoke_recipe  # noqa: E402
 
 
@@ -171,3 +182,34 @@ def test_closing_stops_a_run(qt: QApplication, tmp_path: Path) -> None:
 def test_run_gui(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
     assert run_gui(smoke_session(tmp_path)) == 0
+
+
+def test_a_group_of_checkouts_and_their_modes(qt: QApplication, tmp_path: Path) -> None:
+    session, _ = checkout_session(tmp_path)
+    window = MainWindow(session)
+    item, group = window._groups[ALPHA]
+    assert group.keys == CHECKOUTS and item.text(0) == "checkout  3 steps"
+    assert "on disk: not checked out" in window.details.text()
+
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    assert item.text(0) == "checkout  3 steps  3 ✔"
+    window.tree.setCurrentItem(window._items[StepKey("sleep")])
+    qt.processEvents()
+    assert window.findChild(QComboBox, "step-mode") is None  # not a checkout
+
+    window.tree.setCurrentItem(item)
+    qt.processEvents()
+    assert _selected(window) == CHECKOUTS and "checkout: dev, mode update" in window.details.text()
+    assert {"Retry", "status", "diff", "clean ⚠"} <= {b.text() for b in window.findChildren(QPushButton)}
+
+    box = window.findChild(QComboBox, "step-mode")
+    assert isinstance(box, QComboBox)
+    box.setCurrentIndex(box.findData(CheckoutMode.UPDATE))  # for the three
+    _until(qt, lambda: "mode update (chosen here)" in window.details.text())
+    assert {window.vm.state().row(k).checkout.chosen for k in CHECKOUTS} == {CheckoutMode.UPDATE}  # type: ignore[union-attr]
+
+    _button(window, "status").click()
+    _until(qt, lambda: window.vm.state().run.profile == "extra" and not window.vm.running)
+    assert any(line.startswith("[beta] ") for line in _log(window))
+    window.close()

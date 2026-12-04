@@ -12,6 +12,7 @@ from csorchestrator.domain.profile import (
     ALL,
     DEFAULT,
     AllSteps,
+    GroupTarget,
     NamedActions,
     OnlyVariants,
     Profile,
@@ -284,3 +285,11 @@ def test_tags_are_validated() -> None:
         (PlanCode.STEP_TAG_INVALID, "invalid tag '-x'"),
         (PlanCode.STEP_TAG_INVALID, "invalid tag 'not ok'"),
     ]
+
+
+def test_a_group_is_validated_and_selected() -> None:
+    result = make_plan([Step(id="a", group="not ok")], ALL)
+    assert [(d.code, d.message) for d in result.errors] == [(PlanCode.STEP_GROUP_INVALID, "invalid group 'not ok'")]
+    profile = Profile(name="p", selections=(Selection(target=GroupTarget("libs")),))
+    plan = make_plan([Step(id="a", group="libs"), Step(id="b"), Step(id="c", group="libs")], profile).value
+    assert plan is not None and [e.step.id for e in plan.selected] == ["a", "c"]

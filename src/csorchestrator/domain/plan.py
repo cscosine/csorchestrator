@@ -35,6 +35,7 @@ class PlanCode(StrEnum):
     STEP_ID_DUPLICATE = "step.id.duplicate"
     STEP_ACTION_INVALID = "step.action.invalid"
     STEP_TAG_INVALID = "step.tag.invalid"
+    STEP_GROUP_INVALID = "step.group.invalid"
     STEP_ACTION_DUPLICATE = "step.action.duplicate"
     STEP_NEEDS_ORDER = "step.needs.order"
     STEP_NEEDS_UNKNOWN = "step.needs.unknown"
@@ -154,6 +155,15 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
             Diagnostic.error(
                 PlanCode.STEP_TAG_INVALID,
                 f"invalid tag {tag!r}",
+                step=step.key,
+                hint="letters, digits and _ . -, starting with a letter or a digit",
+            )
+        )
+    if step.group is not None and not _TAG.match(step.group):
+        diagnostics.append(
+            Diagnostic.error(
+                PlanCode.STEP_GROUP_INVALID,
+                f"invalid group {step.group!r}",
                 step=step.key,
                 hint="letters, digits and _ . -, starting with a letter or a digit",
             )

@@ -76,6 +76,7 @@ class Checkout(Step):
     depth: int | None = None
     secret: str | None = None
     local_path: Path | None = None
+    group: str | None = "checkout"
     default: Action = CHECKOUT
     extras: tuple[Action, ...] = (STATUS, DIFF, CLEAN)
 

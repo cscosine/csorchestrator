@@ -10,6 +10,11 @@ row, not the tree.
 Questions are the UI's: a command that needs a confirmation (a destructive action) returns a ``Confirm`` with the
 question; the UI asks it and calls ``go()`` on a yes. The view-model never decides for the user.
 
+The tree keeps the recipe's order: the variants of a step id under it, and consecutive steps of one group (more
+than one) under the group. The mode of the checkouts is chosen here for the session, per checkout (a group: all of
+its checkouts), over the profile's and the developer's file; each checkout's row says how the next run does it,
+and how it is on disk (read again after each run).
+
 The last outcome of each step comes from the history of the runs: display only, never used to decide (B17). A past
 run can be shown instead of the live one (``view``): its steps, diagnostics and logs, read from its run folder; every
 command is refused meanwhile (read only), the live run goes on behind it.
@@ -22,9 +27,12 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
+from pathlib import Path
 from typing import Any, assert_never
 
+from csorchestrator.application.checkouts import checkout_states, describe_state
 from csorchestrator.application.session import Session, destructive_actions
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -61,6 +69,7 @@ class ViewCode(StrEnum):
     READ_ONLY = "view.read-only"
     RUN_UNKNOWN = "view.run.unknown"
     STEP_NOT_IN_RECIPE = "view.step.not-in-recipe"
+    NOT_A_CHECKOUT = "view.not-a-checkout"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -115,6 +124,17 @@ class LastOutcome:
 
 
 @dataclass(frozen=True, kw_only=True)
+class CheckoutRow:
+    """A checkout as the next run does it, and as it is on disk."""
+
+    ref: str
+    mode: CheckoutMode
+    chosen: CheckoutMode | None  # the mode chosen for it here, over every other
+    local_path: Path | None
+    on_disk: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class StepRow:
     """A step as drawn: what the recipe says, what the plan decided, what the run did."""
 
@@ -131,6 +151,7 @@ class StepRow:
     reused_by: StepKey | None = None
     log_dropped: int = 0  # the earliest lines no longer in memory (still in the run folder)
     last: LastOutcome | None = None
+    checkout: CheckoutRow | None = None  # none: not a checkout
 
     @property
     def label(self) -> str:
@@ -148,6 +169,38 @@ class TreeNode:
     keys: tuple[StepKey, ...]
 
 
+@dataclass(frozen=True)
+class GroupNode:
+    """Consecutive step ids of one group (at least two), in the recipe's order."""
+
+    group: str
+    nodes: tuple[TreeNode, ...]
+
+    @property
+    def keys(self) -> tuple[StepKey, ...]:
+        return tuple(k for n in self.nodes for k in n.keys)
+
+
+TreeItem = TreeNode | GroupNode
+
+
+def make_tree(nodes: tuple[tuple[TreeNode, str | None], ...]) -> tuple[TreeItem, ...]:
+    """Each node with its group: consecutive nodes of one group, more than one, under a ``GroupNode``."""
+    runs: list[tuple[str | None, list[TreeNode]]] = []
+    for node, group in nodes:
+        if runs and group is not None and runs[-1][0] == group:
+            runs[-1][1].append(node)
+        else:
+            runs.append((group, [node]))
+    tree: list[TreeItem] = []
+    for group, members in runs:
+        if group is not None and len(members) > 1:
+            tree.append(GroupNode(group, tuple(members)))
+        else:
+            tree.extend(members)
+    return tuple(tree)
+
+
 @dataclass(frozen=True, kw_only=True)
 class RunView:
     phase: RunPhase = RunPhase.IDLE
@@ -163,7 +216,7 @@ class ViewState:
     """A snapshot: the UI draws it, nothing in it changes."""
 
     run: RunView
-    tree: tuple[TreeNode, ...]
+    tree: tuple[TreeItem, ...]
     rows: Mapping[StepKey, StepRow]
     profiles: tuple[Available, ...]
     history: tuple[Diagnostic, ...]  # runs whose record cannot be read
@@ -259,9 +312,11 @@ class RunViewModel:
             s.key: StepRow(key=s.key, title=s.title, tags=s.tags, extras=s.extras) for s in steps
         }
         ids: dict[str, list[StepKey]] = {}
+        groups: dict[str, str | None] = {}
         for step in steps:
             ids.setdefault(step.id, []).append(step.key)
-        self._tree = tuple(TreeNode(step_id, tuple(keys)) for step_id, keys in ids.items())
+            groups.setdefault(step.id, step.group)
+        self._tree = make_tree(tuple((TreeNode(i, tuple(keys)), groups[i]) for i, keys in ids.items()))
         self._logs: dict[StepKey, deque[LogLine]] = {key: deque(maxlen=LOG_LINES) for key in self._rows}
         self._run = RunView()
         self._history: tuple[Diagnostic, ...] = ()
@@ -270,7 +325,11 @@ class RunViewModel:
         self._stop_asked = False
         self._runs: tuple[RecordedRun, ...] = ()
         self._viewed: _Viewed | None = None
+        self._chosen: dict[str, CheckoutMode] = {}
+        self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._load_last()
+        self._refresh_checkouts(disk=True)
+        self._pending = _Pending()  # the first state is drawn whole: nothing changed yet
 
     # --- what the UI draws ---
 
@@ -314,10 +373,12 @@ class RunViewModel:
                 return self._read_only()
             if self._run.phase.active:
                 return self._busy()
-            planned = self._session.plan(profile_name)
+            planned = self._session.plan(profile_name, None, self._choices())
             if planned.value is None:
                 return Refused(planned.diagnostics)
+            self._profile = planned.value.profile
             self._apply_plan(planned.value, status=False)
+        self._refresh_checkouts(disk=False)
         self._notify()
         return Done(f"profile {profile_name}: {len(planned.value.selected)} step(s) would run")
 
@@ -325,17 +386,42 @@ class RunViewModel:
         refused = self._refused()
         if refused is not None:
             return refused
-        return self._launch(self._session.plan(profile_name))
+        planned = self._session.plan(profile_name, None, self._choices())
+        if planned.value is not None:
+            with self._lock:
+                self._profile = planned.value.profile
+        return self._launch(planned)
 
     def retry(self, *keys: StepKey) -> Request:
         """Run steps again (a step, or every variant of a step id), their default action alone."""
         selections = tuple(Selection(target=KeyTarget(key)) for key in keys)
-        return self._steps(keys, Profile(name="retry", selections=selections))
+        return self._steps(keys, self._with_modes(Profile(name="retry", selections=selections)))
 
     def extra(self, action: str, *keys: StepKey) -> Request:
         """Run one action of steps (an extra, or the default one by its name)."""
         selections = tuple(Selection(target=KeyTarget(key), actions=NamedActions((action,))) for key in keys)
-        return self._steps(keys, Profile(name="extra", selections=selections))
+        return self._steps(keys, self._with_modes(Profile(name="extra", selections=selections)))
+
+    def set_checkout_mode(self, mode: CheckoutMode | None, *keys: StepKey) -> Request:
+        """The mode of these checkouts in the next runs, over every other choice (``None``: no choice here)."""
+        with self._lock:
+            if self._viewed is not None:
+                return self._read_only()
+            rows = [self._rows.get(k) for k in keys]
+            if not keys or any(r is None or r.checkout is None for r in rows):
+                what = ", ".join(
+                    k.describe() for k, r in zip(keys, rows, strict=True) if r is None or r.checkout is None
+                )
+                return Refused((Diagnostic.error(ViewCode.NOT_A_CHECKOUT, f"not a checkout: {what or 'nothing'}"),))
+            for key in keys:
+                if mode is None:
+                    self._chosen.pop(key.id, None)
+                else:
+                    self._chosen[key.id] = mode
+        self._refresh_checkouts(disk=False)
+        self._notify()
+        names = ", ".join(sorted({k.id for k in keys}))
+        return Done(f"{names}: {mode.value if mode is not None else 'no choice here'}")
 
     def view(self, run_id: str | None) -> Request:
         """Show a past run (read only), or the live one again (``None``)."""
@@ -412,7 +498,42 @@ class RunViewModel:
         refused = self._refused()
         if refused is not None:
             return refused
-        return self._launch(self._session.plan_for(profile))
+        return self._launch(self._session.plan_for(profile, None, self._choices()))
+
+    def _choices(self) -> dict[str, CheckoutChoice]:
+        with self._lock:
+            return {step_id: CheckoutChoice(mode=mode) for step_id, mode in self._chosen.items()}
+
+    def _with_modes(self, profile: Profile) -> Profile:
+        """A retry or an extra keeps the checkout modes of the profile previewed or run."""
+        with self._lock:
+            modes = self._profile.checkout_modes if self._profile is not None else ()
+        return dataclasses.replace(profile, checkout_modes=modes)
+
+    def _refresh_checkouts(self, *, disk: bool) -> None:
+        """Each checkout's row: how the next run does it; ``disk``: also its state on disk read again (git, outside
+        the lock)."""
+        with self._lock:
+            profile = self._profile
+        steps = self._session.steps(profile, None, self._choices()).value
+        if steps is None:  # a choice for no checkout: the plan says it
+            return
+        checkouts = [s for s in steps if isinstance(s, Checkout)]
+        states = checkout_states(checkouts, self._session.workspace) if disk else []
+        on_disk = {state.step.key: describe_state(state) for state in states}
+        with self._lock:
+            for step in checkouts:
+                row = self._rows[step.key]
+                before = row.checkout.on_disk if row.checkout is not None else ""
+                checkout = CheckoutRow(
+                    ref=step.ref,
+                    mode=step.mode,
+                    chosen=self._chosen.get(step.id),
+                    local_path=step.local_path,
+                    on_disk=on_disk.get(step.key, before),
+                )
+                if checkout != row.checkout:
+                    self._update(dataclasses.replace(row, checkout=checkout))
 
     def _launch(self, planned: Result[Plan]) -> Request:
         plan = planned.value
@@ -465,7 +586,9 @@ class RunViewModel:
         for entry in plan.entries:
             row = self._rows[entry.step.key]
             if status:
-                row = StepRow(key=row.key, title=row.title, tags=row.tags, extras=row.extras, last=row.last)
+                row = StepRow(
+                    key=row.key, title=row.title, tags=row.tags, extras=row.extras, last=row.last, checkout=row.checkout
+                )
                 row = dataclasses.replace(
                     row, status=StepStatus.PENDING if isinstance(entry.decision, Selected) else None
                 )
@@ -504,6 +627,14 @@ class RunViewModel:
                 diagnostic = self._report(f"the view-model, on {type(event).__name__}", e)
                 self._run = dataclasses.replace(self._run, notices=(*self._run.notices, diagnostic))
                 self._pending.run = True
+        if isinstance(event, RunFinished):  # the checkouts as the run left them
+            try:
+                self._refresh_checkouts(disk=True)
+            except Exception as e:
+                diagnostic = self._report("the view-model, reading the checkouts", e)
+                with self._lock:
+                    self._run = dataclasses.replace(self._run, notices=(*self._run.notices, diagnostic))
+                    self._pending.run = True
         self._notify()
 
     def _fold(self, event: RunEvent) -> None:
@@ -620,7 +751,9 @@ class _Viewed:
                 entries.setdefault(key, []).append(step)
         rows: dict[StepKey, StepRow] = {}
         for key, row in live.items():
-            base = StepRow(key=key, title=row.title, tags=row.tags, extras=row.extras, last=row.last)
+            base = StepRow(
+                key=key, title=row.title, tags=row.tags, extras=row.extras, last=row.last, checkout=row.checkout
+            )
             steps = entries.get(key)
             if not steps:
                 rows[key] = base

@@ -53,29 +53,42 @@ class Session:
     def history(self) -> RunHistory:
         return RunHistory(self.workspace)
 
-    def plan(self, profile_name: str, mode: CheckoutMode | None = None) -> Result[Plan]:
+    def plan(
+        self, profile_name: str, mode: CheckoutMode | None = None, choices: Mapping[str, CheckoutChoice] | None = None
+    ) -> Result[Plan]:
         profile = find_profile(self.available, profile_name)
         if profile.value is None:
             return Result.failure(profile.diagnostics)
-        return self.plan_for(profile.value, mode)
+        return self.plan_for(profile.value, mode, choices)
 
-    def plan_for(self, profile: Profile, mode: CheckoutMode | None = None) -> Result[Plan]:
-        """``mode``: of every checkout in this run (the per-checkout choices of the profile and of the developer's
-        file are over it)."""
-        steps = self.steps(profile, mode)
+    def plan_for(
+        self, profile: Profile, mode: CheckoutMode | None = None, choices: Mapping[str, CheckoutChoice] | None = None
+    ) -> Result[Plan]:
+        """``mode``: of every checkout in this run; per checkout, over it, the profile's modes, the developer's file,
+        then ``choices`` (made in a UI for this session)."""
+        steps = self.steps(profile, mode, choices)
         if steps.value is None:
             return Result.failure(steps.diagnostics)
         return make_plan(steps.value, profile, self.recipe.rules)
 
-    def steps(self, profile: Profile | None = None, mode: CheckoutMode | None = None) -> Result[tuple[Step, ...]]:
-        """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, then
-        the developer's choices."""
-        from_profile = {i: CheckoutChoice(mode=m) for i, m in (profile.checkout_modes if profile else ())}
-        choices = {
-            i: self.repos.get(i, CheckoutChoice()).over(from_profile.get(i, CheckoutChoice()))
-            for i in {*from_profile, *self.repos}
-        }
-        return choose_checkouts(self.recipe.steps, run_mode=mode, choices=choices)
+    def steps(
+        self,
+        profile: Profile | None = None,
+        mode: CheckoutMode | None = None,
+        choices: Mapping[str, CheckoutChoice] | None = None,
+    ) -> Result[tuple[Step, ...]]:
+        """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, the
+        developer's file, the session's ``choices``."""
+        layers = [
+            {i: CheckoutChoice(mode=m) for i, m in (profile.checkout_modes if profile else ())},
+            dict(self.repos),
+            dict(choices or {}),
+        ]
+        merged: dict[str, CheckoutChoice] = {}
+        for layer in layers:
+            for step_id, choice in layer.items():
+                merged[step_id] = choice.over(merged.get(step_id, CheckoutChoice()))
+        return choose_checkouts(self.recipe.steps, run_mode=mode, choices=merged)
 
     def start(
         self, plan: Plan, sinks: Sequence[Sink], backend: BackendKind = BackendKind.LOCAL

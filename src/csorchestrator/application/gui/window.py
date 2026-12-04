@@ -1,8 +1,10 @@
 """The desktop UI (PySide6): a thin shell drawing the view-model. ``csorchestrator --recipe <script> gui``.
 
-Left the step tree (step, status, time), right the selection (a step, or a step id with all its variants): its
-details, retry and extras, and its live log. On top the profile, run, stop, the history clean, and the run shown: the
-live one or a past one (read only). During a run the selection follows the running step, until the user selects one.
+Left the step tree (step, status, time; groups of consecutive steps, step ids with their variants), right the
+selection (a step, a step id with all its variants, a group): its details, retry and extras, the mode of its
+checkouts, and its live log. On top the profile, the mode of every checkout, run, stop, the history clean, and the
+run shown: the live one or a past one (read only). During a run the selection follows the running step, until the
+user selects one.
 
 The view-model wakes the window from the run's worker through a queued signal; the window takes the changes on the
 GUI thread and redraws what changed.
@@ -39,6 +41,7 @@ from csorchestrator.application.view_model import (
     Changes,
     Confirm,
     Done,
+    GroupNode,
     LogLine,
     Refused,
     Request,
@@ -46,7 +49,9 @@ from csorchestrator.application.view_model import (
     Started,
     StepRow,
     StepStatus,
+    TreeNode,
 )
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.foundation.stream import Stream
@@ -80,6 +85,7 @@ class MainWindow(QMainWindow):
         self.follow = True  # the selection follows the running step, until the user selects one
         self._items: dict[StepKey, QTreeWidgetItem] = {}
         self._variants: set[StepKey] = set()
+        self._groups: dict[StepKey, tuple[QTreeWidgetItem, GroupNode]] = {}  # each step of a group: its group's item
         self._runs_shown: tuple[str, ...] = ()
         self.setWindowTitle(f"csorchestrator: {session.recipe.name}")
         self.resize(1200, 750)
@@ -132,16 +138,24 @@ class MainWindow(QMainWindow):
         self.tree.setHeaderLabels(["step", "status", "time"])
         self.tree.setColumnWidth(0, 260)
         self.tree.currentItemChanged.connect(self._selection_changed)
-        for node in self.vm.state().tree:
-            if len(node.keys) == 1:
-                self._items[node.keys[0]] = self._item(self.tree.invisibleRootItem(), node.keys[0])
-                continue
-            parent = QTreeWidgetItem(self.tree.invisibleRootItem(), [node.step_id])
-            parent.setData(0, KEY_ROLE, node.keys)
-            parent.setExpanded(True)
-            for key in node.keys:
-                self._items[key] = self._item(parent, key)
-                self._variants.add(key)
+        root = self.tree.invisibleRootItem()
+        for tree_item in self.vm.state().tree:
+            match tree_item:
+                case GroupNode():
+                    parent = QTreeWidgetItem(root, [tree_item.group])
+                    parent.setData(0, KEY_ROLE, tree_item.keys)
+                    parent.setExpanded(True)
+                    bold = parent.font(0)
+                    bold.setBold(True)
+                    parent.setFont(0, bold)
+                    for node in tree_item.nodes:
+                        self._add_node(parent, node)
+                    for key in tree_item.keys:
+                        self._groups[key] = (parent, tree_item)
+                case TreeNode():
+                    self._add_node(root, tree_item)
+                case _:  # pragma: no cover - mypy proves every item is matched
+                    assert_never(tree_item)
 
         self.details = QLabel("select a step")
         self.details.setWordWrap(True)
@@ -166,6 +180,27 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
         self.run_line = QLabel()
         self.statusBar().addPermanentWidget(self.run_line, 1)  # beside the messages, never hidden by them
+
+    def _add_node(self, parent: QTreeWidgetItem, node: TreeNode) -> None:
+        """A step id: an item, or its variants under it."""
+        if len(node.keys) == 1:
+            self._items[node.keys[0]] = self._item(parent, node.keys[0])
+            return
+        variants = QTreeWidgetItem(parent, [node.step_id])
+        variants.setData(0, KEY_ROLE, node.keys)
+        variants.setExpanded(True)
+        for key in node.keys:
+            self._items[key] = self._item(variants, key)
+            self._variants.add(key)
+
+    def _mode_box(
+        self, choices: tuple[tuple[str, CheckoutMode | None], ...], current: CheckoutMode | None
+    ) -> QComboBox:
+        box = QComboBox()
+        for label, mode in choices:
+            box.addItem(label, mode)
+        box.setCurrentIndex(max(box.findData(current), 0))
+        return box
 
     def _item(self, parent: QTreeWidgetItem, key: StepKey) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent)
@@ -195,10 +230,9 @@ class MainWindow(QMainWindow):
             self._draw_run()
         if changes.run or set(self.selected) & changes.steps:
             self._draw_details()
-        state = self.vm.state()
-        group = len(self.selected) > 1
-        for key in self.selected:
-            self._write_log(changes.lines.get(key, ()), presentation.log_prefix(state.row(key), group))
+        rows = self._rows()
+        for row in rows:
+            self._write_log(changes.lines.get(row.key, ()), presentation.log_prefix(row, rows))
 
     def _follow(self, started: tuple[StepKey, ...]) -> bool:
         """Following the run: select the last step that started (even when it has ended since: a fast step is still
@@ -234,6 +268,9 @@ class MainWindow(QMainWindow):
         colour = COLOURS[presentation.tone(row)]
         for column in range(3):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
+        if key in self._groups:
+            group_item, group = self._groups[key]
+            group_item.setText(0, presentation.group_line(group, [self.vm.state().row(k) for k in group.keys]))
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -276,10 +313,17 @@ class MainWindow(QMainWindow):
             self.details.setText("select a step")
             return
         self.details.setText("\n".join(presentation.selection_details(rows)))
-        what = "the step" if len(rows) == 1 else f"its {len(rows)} variants"
+        what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
         self._add_action("Retry", f"run {what} again, the default action", self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
+        if presentation.all_checkouts(rows):
+            box = self._mode_box(presentation.STEP_MODES, presentation.chosen_mode(rows))
+            box.setObjectName("step-mode")
+            box.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
+            box.setEnabled(not self.vm.running and not self.vm.state().read_only)
+            box.currentIndexChanged.connect(lambda index: self._step_mode_changed(box.itemData(index)))
+            self.action_row.addWidget(box)
         self.action_row.addStretch(1)
 
     def _rows(self) -> tuple[StepRow, ...]:
@@ -297,7 +341,7 @@ class MainWindow(QMainWindow):
         self.log.clear()
         rows = self._rows()
         for row in rows:
-            self._write_log(self.vm.log(row.key), presentation.log_prefix(row, len(rows) > 1))
+            self._write_log(self.vm.log(row.key), presentation.log_prefix(row, rows))
 
     def _write_log(self, lines: Sequence[LogLine], prefix: str) -> None:
         if not lines:
@@ -336,6 +380,10 @@ class MainWindow(QMainWindow):
     def _profile_changed(self, name: str) -> None:
         if name and not self.vm.running and not self.vm.state().read_only:
             self._show(self.vm.preview(name))
+
+    def _step_mode_changed(self, mode: object) -> None:
+        if self.selected:  # redrawn on its change: the box is replaced
+            self._show(self.vm.set_checkout_mode(mode if isinstance(mode, CheckoutMode) else None, *self.selected))
 
     def _shown_changed(self, index: int) -> None:
         run_id = self.shown.itemData(index)

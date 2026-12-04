@@ -68,6 +68,17 @@ class TagTarget(Target):
 
 
 @dataclass(frozen=True)
+class GroupTarget(Target):
+    group: str
+
+    def matches(self, step: Step) -> bool:
+        return step.group == self.group
+
+    def describe(self) -> str:
+        return f"group {self.group!r}"
+
+
+@dataclass(frozen=True)
 class AllSteps(Target):
     def matches(self, step: Step) -> bool:
         return True

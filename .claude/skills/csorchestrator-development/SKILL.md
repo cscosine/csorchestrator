@@ -65,6 +65,12 @@ foundation    file system, git, hashing, processes
   (`domain.checkout.choose_checkouts`); validation, claims, `describe` and the destructive confirmation see the
   chosen steps. A kind whose steps do not depend on each other sets `concurrent = True`: the executor groups
   consecutive ones without `needs` between them (`engine.executor.concurrent_groups`).
+- `Step.group` is a view and a selection, never an order: the tree puts consecutive steps of one group (more than one)
+  under it (`view_model.make_tree`); the order stays the recipe's (`needs`).
+- The shells' bar holds only what is the run's (profile, run, stop); a step kind's options (a checkout's mode) are
+  in the details, for the selection (a step, a group). The run-wide `--mode` is the CLI's only.
+- A Textual widget that changes while it is removed breaks: a picker the details need is mounted once and shown or
+  hidden (`#step-mode`), not mounted anew at each redraw as the buttons are.
 - Commands get no stdin: a command that asks a question fails instead of hanging.
 
 ## Commands

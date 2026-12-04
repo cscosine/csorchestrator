@@ -6,6 +6,7 @@ from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
 from csorchestrator.domain.profile import (
     ALL,
     AllSteps,
+    GroupTarget,
     NamedActions,
     OnlyVariants,
     Profile,
@@ -92,6 +93,7 @@ def test_the_long_form_is_the_same(tmp_path: Path) -> None:
         ('[[profiles.dev.select]]\nstep = "a"\ntag = "b"\n', [ProfilesCode.VALUE_INVALID]),
         ("[[profiles.dev.select]]\nactions = []\n", [ProfilesCode.VALUE_INVALID]),
         ("[[profiles.dev.select]]\nstep = 1\n", [ProfilesCode.VALUE_INVALID]),
+        ("[[profiles.dev.select]]\ngroup = 1\n", [ProfilesCode.VALUE_INVALID]),
         ("[[profiles.dev.select]]\nall = false\n", [ProfilesCode.VALUE_INVALID]),
         ('[[profiles.dev.select]]\nstep = "a"\nactions = "build"\n', [ProfilesCode.VALUE_INVALID]),
     ],
@@ -154,3 +156,10 @@ def test_the_choices_per_checkout(tmp_path: Path) -> None:
         "lie": CheckoutChoice(ref="feature/x", mode=CheckoutMode.CLEAN),
     }
     assert load_local(tmp_path / "nowhere").value == LocalFile(repos={})  # no file: no choices
+
+
+def test_a_group_is_selected_as_a_tag(tmp_path: Path) -> None:
+    _write(tmp_path, '[[profiles.repos.select]]\ngroup = "checkout"\nactions = ["status"]\n')
+    (profile,) = load_local_profiles(tmp_path).value or ()
+    (selection,) = profile.selections
+    assert selection.target == GroupTarget("checkout") and selection.target.describe() == "group 'checkout'"

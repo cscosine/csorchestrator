@@ -10,6 +10,7 @@ from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
     Confirm,
     Done,
+    GroupNode,
     LogLine,
     Refused,
     Request,
@@ -18,6 +19,7 @@ from csorchestrator.application.view_model import (
     Shown,
     Started,
     StepStatus,
+    TreeNode,
     ViewCode,
 )
 from csorchestrator.domain.events import RunEvent, StepOutput, Stream
@@ -74,7 +76,8 @@ def _codes(diagnostics: tuple[Shown, ...]) -> list[str]:
 def test_before_any_run(ui: Ui) -> None:
     state = ui.vm.state()
     assert state.run.phase is RunPhase.IDLE and not ui.vm.running and ui.vm.wait(0)
-    assert [(n.step_id, len(n.keys)) for n in state.tree] == [
+    *steps, group = state.tree
+    assert [(n.step_id, len(n.keys)) for n in steps if isinstance(n, TreeNode)] == [
         ("sleep", 1),
         ("shell", 1),
         ("long-output", 1),
@@ -83,9 +86,10 @@ def test_before_any_run(ui: Ui) -> None:
         ("fault/raise", 1),
         ("remotes", 1),
         ("cases", 1),
-        *((f"repo/{case}", 1) for case in ("main", "tag", "dev", "dirty-keep", "feature-keep")),
-        *((f"repo/{case}", 1) for case in ("dirty-update", "feature-update")),
     ]
+    assert isinstance(group, GroupNode) and group.group == "checkout"
+    cases = ("main", "tag", "dev", "dirty-keep", "feature-keep", "dirty-update", "feature-update")
+    assert [n.step_id for n in group.nodes] == [f"repo/{case}" for case in cases] and len(group.keys) == 7
     row = state.row(SHELL)
     assert row.label == "shell" and row.title == "Write a file" and [a.name for a in row.extras] == ["clean"]
     assert row.status is None and row.decision is None and row.last is None

@@ -116,6 +116,16 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - Consecutive steps of a concurrent kind (`Step.concurrent`: checkouts), with no `needs` between them, run at the
     same time, at most 6; after a failure the ones not started are skipped. The console names the step of each
     output line while several run.
+- S1e: groups of steps, and the checkouts in the TUI and the GUI.
+  - `Step.group` (a checkout's: `checkout`): consecutive steps of one group, more than one, are shown under the group
+    in the tree, in the recipe's order (a group later again is a group of its own); selecting it selects its steps:
+    Retry, and the extras they share (a destructive one confirmed once for all). A profile selects a group as a tag
+    (`{ group = "checkout" }`). A group is a view and a selection, not an order: the order is the recipe's.
+  - The mode of the checkouts, for the session: in the details of the selected checkouts (a group: all of them), over
+    the profile's mode and `cs-workspace.local.toml`; retries and extras use it too. A step's options are in its
+    details, for what is selected; the bar holds only what is the run's (profile, run, stop).
+  - A checkout's details: its ref and mode as the next run does them, your own folder if any, and how it is on disk
+    (read again after each run). The log of several steps shown together names the step of each line.
 
 ## v0.1.5 (2026-12-02)
 

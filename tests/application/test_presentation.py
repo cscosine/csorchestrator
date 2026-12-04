@@ -1,6 +1,19 @@
+import dataclasses
+from pathlib import Path
+
 from csorchestrator.application import presentation
 from csorchestrator.application.presentation import Tone
-from csorchestrator.application.view_model import LastOutcome, RunPhase, RunView, StepRow, StepStatus
+from csorchestrator.application.view_model import (
+    CheckoutRow,
+    GroupNode,
+    LastOutcome,
+    RunPhase,
+    RunView,
+    StepRow,
+    StepStatus,
+    TreeNode,
+)
+from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
@@ -8,6 +21,8 @@ from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, Skip
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.history import StepOutcome
+
+OWN = Path(Path.cwd().anchor, "me", "core")  # absolute on every platform (with a drive on Windows)
 
 KEY = StepKey("build", PerVariant(Variant("debug")))
 
@@ -68,3 +83,26 @@ def test_actions_and_the_run() -> None:
     run = RunView(phase=RunPhase.FAILED, run_id="r2", profile="happy", duration_s=2.0, notices=(notice,))
     assert presentation.run_line(run) == "run r2  profile happy  failed  2.0s  1 notice(s)"
     assert presentation.run_line(RunView(phase=RunPhase.RUNNING, profile="all")) == "run …  profile all  running"
+
+
+def test_a_checkout_a_group_and_the_logs_of_several_steps() -> None:
+    checkout = CheckoutRow(
+        ref="main", mode=CheckoutMode.KEEP, chosen=CheckoutMode.KEEP, local_path=OWN, on_disk="detached"
+    )
+    core = StepRow(key=StepKey("core"), title="", tags=frozenset(), extras=(), checkout=checkout)
+    assert presentation.step_details(core) == [
+        "core",
+        "checkout: main, mode keep (chosen here)",
+        f"your own checkout: {OWN}",
+        "on disk: detached",
+    ]
+    lie = StepRow(key=StepKey("lie"), title="", tags=frozenset(), extras=(), status=StepStatus.SUCCESS)
+    lie = StepRow(**{**lie.__dict__, "checkout": dataclasses.replace(checkout, chosen=None)})
+    group = GroupNode("checkout", (TreeNode("core", (core.key,)), TreeNode("lie", (lie.key,))))
+    assert presentation.group_line(group, [core, lie]) == "checkout  2 steps  1 ✔"
+    assert presentation.chosen_mode([core]) is CheckoutMode.KEEP and presentation.chosen_mode([core, lie]) is None
+    assert presentation.all_checkouts([core, lie]) and not presentation.all_checkouts([_row()])
+    assert not presentation.all_checkouts([])
+    assert presentation.log_prefix(core, [core]) == "" and presentation.log_prefix(core, [core, lie]) == "[core] "
+    release = _row(key=StepKey("build", PerVariant(Variant("release"))))
+    assert presentation.log_prefix(release, [_row(), release]) == "[variant release] "
