@@ -1,10 +1,13 @@
 """The GitHub handler of ``Checkout``: an ``actions/checkout`` step. A runner starts empty, so every mode is a fresh
-clone; the extras are for a developer's checkout and fail here."""
+clone; the extras are for a developer's checkout and fail here. Submodules: all through the action's own
+``submodules: recursive``; some, named by path, by a step of plain git after it (the action takes no paths)."""
 
+import shlex
 from enum import StrEnum
+from pathlib import PurePosixPath
 
 from csorchestrator.backends.github import GitHubContext
-from csorchestrator.domain.checkout import Checkout
+from csorchestrator.domain.checkout import Checkout, Submodules
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.git import normalise_url
@@ -58,6 +61,39 @@ def checkout_fragment(step: Checkout, context: GitHubContext) -> Result[None]:
         "fetch-depth": str(step.depth or 0),  # 0: the whole history
     }
     if step.secret is not None:
-        with_["token"] = f"${{{{ secrets.{step.secret} }}}}"
+        with_["token"] = _secret(step.secret)
+    if step.submodules is Submodules.ALL:
+        with_["submodules"] = "recursive"  # at fetch-depth, with the token
     context.add({"name": step.label, "uses": ACTIONS_CHECKOUT, "with": with_})
+    if isinstance(step.submodules, tuple):
+        context.add(_some_submodules(step, step.submodules))
     return Result.success(None)
+
+
+def _secret(name: str) -> str:
+    return f"${{{{ secrets.{name} }}}}"
+
+
+def _some_submodules(step: Checkout, paths: tuple[PurePosixPath, ...]) -> dict[str, object]:
+    """``git submodule update`` of ``paths`` in the checkout, at its depth; the secret, when there is one, sent to
+    github.com as a header for this command only (as locally: ``foundation.git.HttpToken``)."""
+    depth = [] if step.depth is None else [f"--depth={step.depth}"]
+    update = shlex.join(["git", "submodule", "update", "--init", "--recursive", *depth, "--", *map(str, paths)])
+    workflow_step: dict[str, object] = {
+        "name": f"{step.label}: submodules",
+        "shell": "bash",
+        "working-directory": str(step.folder),
+        "run": update,
+    }
+    if step.secret is not None:
+        workflow_step["env"] = {"TOKEN": _secret(step.secret)}
+        workflow_step["run"] = "\n".join(
+            [
+                "basic=$(printf 'x-access-token:%s' \"$TOKEN\" | base64 | tr -d '\\n')",
+                "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+                'export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"',
+                update,
+                "",
+            ]
+        )
+    return workflow_step

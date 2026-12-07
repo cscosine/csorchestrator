@@ -3,7 +3,7 @@ from pathlib import Path, PurePosixPath
 from csorchestrator.backends.backend import RunInfo
 from csorchestrator.backends.github import GitHubBackend
 from csorchestrator.backends.github_checkout import GitHubCheckoutCode, checkout_fragment
-from csorchestrator.domain.checkout import STATUS, Checkout, CheckoutMode
+from csorchestrator.domain.checkout import STATUS, Checkout, CheckoutMode, Submodules
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.plan import Plan
 from csorchestrator.domain.profile import ALL
@@ -58,6 +58,49 @@ def test_the_workflow_step_of_a_checkout() -> None:
             "with": {"repository": "cscosine/csCore", "ref": "main", "path": "src/csCore", "fetch-depth": "0"},
         }
     ]
+
+
+def _nanobind(**fields: object) -> Checkout:
+    values: dict[str, object] = {
+        "url": "https://github.com/cscosine/nanobind.git",
+        "ref": "v3.1.0",
+        "folder": PurePosixPath("_csw/nanobind"),
+    } | fields
+    return Checkout(id="nanobind", **values)  # type: ignore[arg-type]
+
+
+def test_every_submodule_through_the_action() -> None:
+    result, steps = _fragment(_nanobind(depth=1, submodules=Submodules.ALL))
+    assert result.ok and steps == [
+        {
+            "name": "nanobind",
+            "uses": "actions/checkout@v6",
+            "with": {
+                "repository": "cscosine/nanobind",
+                "ref": "v3.1.0",
+                "path": "_csw/nanobind",
+                "fetch-depth": "1",
+                "submodules": "recursive",
+            },
+        }
+    ]
+
+
+def test_some_submodules_by_plain_git_after_the_action() -> None:
+    paths = (PurePosixPath("ext/robin_map"), PurePosixPath("ext/with space"))
+    result, steps = _fragment(_nanobind(depth=1, submodules=paths))
+    assert result.ok and len(steps) == 2 and "submodules" not in steps[0]["with"]  # type: ignore[index]
+    assert steps[1] == {
+        "name": "nanobind: submodules",
+        "shell": "bash",
+        "working-directory": "_csw/nanobind",
+        "run": "git submodule update --init --recursive --depth=1 -- ext/robin_map 'ext/with space'",
+    }
+    (_, private) = _fragment(_nanobind(submodules=paths[:1], secret="ORG_TOKEN"))[1]
+    assert private["env"] == {"TOKEN": "${{ secrets.ORG_TOKEN }}"}  # type: ignore[index]
+    run = private["run"].splitlines()  # type: ignore[index]
+    assert run[-1] == "git submodule update --init --recursive -- ext/robin_map" and "$TOKEN" in run[0]
+    assert "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader" in run
 
 
 def test_a_repository_off_github_and_the_extras_fail() -> None:

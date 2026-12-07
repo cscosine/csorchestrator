@@ -223,6 +223,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   checkout's depth. Locally a clone brings them before it is put in place; `update` moves them to the new pins;
   `reset` also drops their local work; `keep` leaves them as they are; a dirty submodule is local work. In
   `describe`, the details of the TUI and GUI, the claims and the run record (`submodules`).
+- V1b: the submodules of a checkout in the workflow: all through `actions/checkout`'s `submodules: recursive` (at
+  `fetch-depth`, with the token); some, named by path, by a step of plain git after it (`git submodule update
+  --init --recursive [--depth=N] -- <paths>`, the secret sent to github.com as a header for that command only).
 
 ## v0.1.5 (2026-12-02)
 
