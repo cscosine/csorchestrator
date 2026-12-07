@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, assert_never
 
 from csorchestrator.application.checkouts import (
+    EVERY_FIELD,
     CheckoutState,
     CheckoutView,
     ChoiceField,
@@ -98,6 +99,15 @@ here: as the profile, the developer's file or the recipe say)."""
 
 DEPTHS = (0, 1)
 """The depths offered after the default and the recipe's (``0``: the full history)."""
+
+
+class Reset(Enum):
+    """A reset of the choices of checkouts."""
+
+    UNDO = "undo"
+    """The choices made here taken back: as the profile and the developer's file say."""
+    RECIPE = "recipe"
+    """The recipe's values, over every other choice."""
 
 
 class FormPlace(Enum):
@@ -669,6 +679,20 @@ class RunViewModel:
             case ChoiceField.PATH:
                 return self.set_checkout_path(Path(text).expanduser() if text else None, *keys)
         return Refused((Diagnostic.error(ViewCode.OPTION_UNKNOWN, f"{choice.value}: chosen from a list, not typed"),))
+
+    def checkout_keys(self) -> tuple[StepKey, ...]:
+        """Every checkout of the recipe: what the plan-wide resets apply to."""
+        with self._lock:
+            return tuple(k for k, r in self._rows.items() if r.checkout is not None)
+
+    def reset_choices(self, reset: Reset, *keys: StepKey) -> Request:
+        match reset:
+            case Reset.UNDO:
+                return self.undo_choices(*keys)
+            case Reset.RECIPE:
+                return self.set_to_recipe(EVERY_FIELD, *keys)
+            case _:  # pragma: no cover - mypy proves every reset is matched
+                assert_never(reset)
 
     def undo_choices(self, *keys: StepKey) -> Request:
         """Take back every choice made here for these checkouts: as the profile and the developer's file say."""

@@ -31,7 +31,7 @@ class DiscardDialog(QDialog):
 
     def __init__(self, workspace: Path, kept: tuple[Kept, ...], parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Local work would be lost")
+        self.setWindowTitle(presentation.DISCARD_TITLE)
         self.workspace = workspace
         self.kept = kept
         column = QVBoxLayout(self)
@@ -49,10 +49,10 @@ class DiscardDialog(QDialog):
             box.setChecked(False)
             box.toggled.connect(self._ticked_changed)
             self.boxes.append(box)
-            details = QPushButton("Details…")
+            details = QPushButton(presentation.DETAILS)
             details.clicked.connect(lambda _=False, item=item: self.show_details(item))
             details.setAutoDefault(False)  # Enter answers Keep, never anything else
-            folder = QPushButton("Open folder")
+            folder = QPushButton(presentation.OPEN_FOLDER)
             folder.setAutoDefault(False)
             folder.clicked.connect(
                 lambda _=False, item=item: QDesktopServices.openUrl(QUrl.fromLocalFile(str(workspace / item.path)))
@@ -68,12 +68,12 @@ class DiscardDialog(QDialog):
         column.addWidget(scroll, stretch=1)
 
         buttons = QDialogButtonBox()
-        self.keep = buttons.addButton("Keep them, clean the rest", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.discard = buttons.addButton("Delete the ticked ones too", QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.keep = buttons.addButton(presentation.KEEP_REST, QDialogButtonBox.ButtonRole.AcceptRole)
+        self.discard = buttons.addButton(presentation.delete_ticked(0), QDialogButtonBox.ButtonRole.DestructiveRole)
         self.discard.setStyleSheet("color: #c0392b; font-weight: bold;")
         self.discard.setEnabled(False)
         self.discard.setAutoDefault(False)
-        buttons.addButton("Cancel the clean", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.addButton(presentation.CANCEL_CLEAN, QDialogButtonBox.ButtonRole.RejectRole)
         self.keep.setDefault(True)
         self.keep.setAutoDefault(True)
         self._delete = False
@@ -93,7 +93,7 @@ class DiscardDialog(QDialog):
     def _ticked_changed(self) -> None:
         n = sum(box.isChecked() for box in self.boxes)
         self.discard.setEnabled(n > 0)
-        self.discard.setText(f"Delete the {n} ticked too" if n else "Delete the ticked ones too")
+        self.discard.setText(presentation.delete_ticked(n))
 
     def _discard(self) -> None:
         self._delete = True

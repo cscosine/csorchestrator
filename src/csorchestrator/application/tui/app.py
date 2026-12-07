@@ -27,7 +27,7 @@ from textual.widgets import Button, Footer, Header, Input, RichLog, Select, Stat
 from textual.widgets.tree import TreeNode as UiNode
 
 from csorchestrator.application import presentation
-from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
+from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui.discard import DiscardScreen
@@ -44,6 +44,7 @@ from csorchestrator.application.view_model import (
     Option,
     Refused,
     Request,
+    Reset,
     RunViewModel,
     Started,
     StepRow,
@@ -115,7 +116,7 @@ Keys = tuple[StepKey, ...]
 class ConfirmScreen(ModalScreen[bool]):
     """A yes / no question; no by default (Escape)."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "answer(False)", "no")]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "answer(False)", presentation.NO)]
     DEFAULT_CSS = """
     ConfirmScreen { align: center middle; }
     #dialog { width: 70; height: auto; border: thick $warning; padding: 1 2; background: $surface; }
@@ -131,8 +132,8 @@ class ConfirmScreen(ModalScreen[bool]):
         with Vertical(id="dialog"):
             yield Static(Text(self.question), id="question")
             with Horizontal(id="answers"):
-                yield Button("Yes", variant="error", id="yes")
-                yield Button("No", variant="primary", id="no")
+                yield Button(presentation.YES, variant="error", id="yes")
+                yield Button(presentation.NO, variant="primary", id="no")
 
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:
@@ -145,7 +146,7 @@ class ConfirmScreen(ModalScreen[bool]):
 class NameScreen(ModalScreen[str | None]):
     """A profile name; ``None``: cancelled (Escape)."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "cancel")]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", presentation.KEY_HELP["cancel"])]
     DEFAULT_CSS = """
     NameScreen { align: center middle; }
     #dialog { width: 70; height: auto; border: thick $primary; padding: 1 2; background: $surface; }
@@ -160,10 +161,10 @@ class NameScreen(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield Static(Text(self.prompt))
-            yield Input(placeholder="its name: letters, digits, - and _", id="name")
+            yield Input(placeholder=presentation.NAME_RULE, id="name")
             with Horizontal(id="answers"):
-                yield Button("OK", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+                yield Button(presentation.OK, variant="primary", id="save")
+                yield Button(presentation.CANCEL, id="cancel")
 
     @on(Input.Submitted, "#name")
     @on(Button.Pressed, "#save")
@@ -175,34 +176,37 @@ class NameScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class LeaveScreen(ModalScreen[str | None]):
+class LeaveScreen(ModalScreen[presentation.ProfileAction | None]):
     """Choices not saved in the current profile, before leaving it: ``save`` (one's own profile only), ``save-as``,
     ``discard``; ``None``: stay (Escape)."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "stay", "stay")]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "stay", presentation.KEY_HELP["stay"])]
     DEFAULT_CSS = ConfirmScreen.DEFAULT_CSS.replace("ConfirmScreen", "LeaveScreen")
 
-    def __init__(self, question: str, *, own: bool) -> None:
+    def __init__(self, question: str, answers: tuple[tuple[presentation.ProfileAction, str], ...]) -> None:
         super().__init__()
         self.question = question
-        self.own = own
+        self.answers = answers
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield Static(Text(self.question))
             with Horizontal(id="answers"):
-                if self.own:
-                    yield Button("Save", variant="primary", id="save")
-                yield Button("Save as…", variant="default" if self.own else "primary", id="save-as")
-                yield Button("Discard", variant="error", id="discard")
-                yield Button("Stay", id="stay")
+                for i, (action, label) in enumerate(self.answers):
+                    if i == 0:  # the default answer
+                        yield Button(label, variant="primary", id=action.value)
+                    elif action is presentation.ProfileAction.DISCARD:
+                        yield Button(label, variant="error", id=action.value)
+                    else:
+                        yield Button(label, id=action.value)
+                yield Button(presentation.STAY, id="stay")
 
     def on_mount(self) -> None:
-        self.query_one("#save" if self.own else "#save-as", Button).focus()
+        self.query_one(f"#{self.answers[0][0].value}", Button).focus()
 
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(None if event.button.id == "stay" else event.button.id)
+        self.dismiss(None if event.button.id == "stay" else presentation.ProfileAction(str(event.button.id)))
 
     def action_stay(self) -> None:
         self.dismiss(None)
@@ -218,15 +222,20 @@ class ActionButton(Button):
 
 
 class CsorchestratorTui(App[None]):
-    TITLE = "csorchestrator"
+    TITLE = presentation.APP
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("r", "run", "run"),
-        Binding("s", "stop", "stop"),
-        Binding("t", "retry", "retry selection"),
-        Binding("f", "follow", "follow the run"),
-        Binding("p", "problems", "problems"),
-        Binding("g", "reread", "read the checkouts again"),
-        Binding("q", "quit", "quit"),
+        *(
+            Binding(key, action, presentation.KEY_HELP[action])
+            for key, action in (
+                ("r", "run"),
+                ("s", "stop"),
+                ("t", "retry"),
+                ("f", "follow"),
+                ("p", "problems"),
+                ("g", "reread"),
+                ("q", "quit"),
+            )
+        ),
     ]
     DEFAULT_CSS = """
     #bar { height: auto; padding: 0 1; }
@@ -278,24 +287,26 @@ class CsorchestratorTui(App[None]):
         yield Header()
         with Horizontal(id="bar"):
             yield Select(profiles, value=ALL.name, allow_blank=False, id="profile")
-            yield Button("Run", variant="success", id="run")
-            yield Button("Stop", variant="error", id="stop", disabled=True)
-            yield Select([], prompt="Profile…", id="profile-menu")
+            yield Button(presentation.RUN, variant="success", id="run")
+            yield Button(presentation.STOP, variant="error", id="stop", disabled=True)
+            yield Select([], prompt=presentation.menu(presentation.PROFILE), id="profile-menu")
             yield Select(
-                [(label, value) for value, label, _ in presentation.CLEAN_CHOICES], prompt="Clean…", id="clean"
+                [(label, value) for value, label, _ in presentation.CLEAN_CHOICES],
+                prompt=presentation.menu(presentation.CLEAN),
+                id="clean",
             )
             yield Select(
-                [(f"{label}: every checkout", value) for value, label, _ in presentation.RESETS],
-                prompt="Choices…",
+                [(presentation.every_checkout(label), reset.value) for reset, label, _ in presentation.RESETS],
+                prompt=presentation.menu(presentation.CHOICES),
                 id="every-choice",
             )
-            yield Select([("live run", LIVE)], value=LIVE, allow_blank=False, id="shown")
+            yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, id="shown")
         yield Static(id="run-line")
         with Horizontal():
             yield Tree[Keys](self.session.recipe.name, id="steps")
             with Vertical(id="side"):
                 with VerticalScroll(id="details-box"):
-                    yield Static("select a step", id="details")
+                    yield Static(presentation.SELECT_A_STEP, id="details")
                 yield Horizontal(id="actions")
                 with Horizontal(id="choices"):  # the selected checkouts' choices: kept, shown for checkouts only
                     yield Select(_options([("", None)]), value=AS_SET, allow_blank=False, id="step-mode")
@@ -304,8 +315,8 @@ class CsorchestratorTui(App[None]):
                     yield Input(id="step-ref")
                     yield Input(id="step-path")
                 with Horizontal(id="choices-reset"):
-                    for value, label, tooltip in presentation.RESETS:
-                        yield Button(label, id=f"choices-{value}", tooltip=f"{tooltip}; the selected checkouts")
+                    for reset, label, tooltip in presentation.RESETS:
+                        yield Button(label, id=f"choices-{reset.value}", tooltip=presentation.for_selection(tooltip))
                 yield RichLog(id="log", max_lines=LOG_LINES, wrap=False, markup=False, highlight=False)
         with Vertical(id="problems-box"):  # every problem in view; one selected selects its step
             with Horizontal(id="problems-head"):
@@ -415,7 +426,7 @@ class CsorchestratorTui(App[None]):
         worst = max((presentation.LEVEL_RANK[p.level] for p in found), default=0)
         style = {2: STYLES[Tone.BAD], 1: STYLES[Tone.WARNING]}.get(worst, "")
         count = self.query_one("#problem-count", Static)
-        count.update(Text(f"Problems: {presentation.problem_counts(found)}", style=style or "bold"))
+        count.update(Text(presentation.problems_title(found), style=style or "bold"))
         level = Level(str(self.query_one("#problem-filter", Select).value))
         shown = tuple(presentation.at_least(found, level))
         if not force and shown == self._problems_shown:
@@ -433,7 +444,7 @@ class CsorchestratorTui(App[None]):
                 for problem in step.problems:
                     mark = presentation.PROBLEM_MARKS[problem.level]
                     label = Text(f"{mark} {problem.message}", style=STYLES[presentation.LEVEL_TONES[problem.level]])
-                    label.append(f"  {problem.source.value}" + (f" [{problem.code}]" if problem.code else ""), "dim")
+                    label.append(presentation.problem_where(problem), "dim")
                     node.add_leaf(label, data=step.key)
 
     def problems_text(self) -> str:
@@ -503,9 +514,7 @@ class CsorchestratorTui(App[None]):
             return
         self._runs_shown = ids
         shown = self.query_one("#shown", Select)
-        options = [("live run", LIVE)] + [
-            (f"{r.run_id[:19]} {r.profile} {r.state.value}", r.run_id) for r in state.runs
-        ]
+        options = [(presentation.LIVE_RUN, LIVE)] + [(presentation.run_choice(r), r.run_id) for r in state.runs]
         with shown.prevent(Select.Changed):
             shown.set_options(options)
             shown.value = state.viewing if state.viewing in ids else LIVE
@@ -525,13 +534,12 @@ class CsorchestratorTui(App[None]):
         rows = self._rows()
         self._details_lines = presentation.selection_details(rows)
         if not rows:
-            details.update("select a step")
+            details.update(presentation.SELECT_A_STEP)
             self._draw_step_mode(rows, locked=True)
             return
         details.update(_sections(rows))
         locked = self.vm.running or self.vm.state().read_only
-        what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
-        buttons = [ActionButton("Retry", None, disabled=locked, tooltip=f"run {what} again, the default action")]
+        buttons = [ActionButton(presentation.RETRY, None, disabled=locked, tooltip=presentation.retry_tip(rows))]
         buttons += [
             ActionButton(presentation.action_label(a), a.name, disabled=locked, tooltip=a.description or None)
             for a in presentation.common_extras(rows)
@@ -548,7 +556,7 @@ class CsorchestratorTui(App[None]):
         self.query_one("#choices", Horizontal).display = shown
         self.query_one("#choices-text", Horizontal).display = shown
         self.query_one("#choices-reset", Horizontal).display = shown
-        resets = [self.query_one(f"#choices-{v}", Button) for v, _, _ in presentation.RESETS]
+        resets = [self.query_one(f"#choices-{r.value}", Button) for r, _, _ in presentation.RESETS]
         disabled = locked if form is None else not form.enabled
         for widget in (*self._pickers().values(), *self._texts().values(), *resets):
             widget.disabled = disabled
@@ -635,7 +643,7 @@ class CsorchestratorTui(App[None]):
             with picker.prevent(Select.Changed):
                 picker.value = current
 
-        self._leave_then(f"switching to profile {name}", lambda: self._handle(self.vm.preview(name)), stay)
+        self._leave_then(presentation.switching_to(name), lambda: self._handle(self.vm.preview(name)), stay)
 
     @on(Select.Changed, "#problem-filter")
     def _problem_filter(self) -> None:
@@ -664,7 +672,7 @@ class CsorchestratorTui(App[None]):
     @on(Button.Pressed, "#choices-undo, #choices-recipe")
     def _reset_selected(self, event: Button.Pressed) -> None:
         if self._form() is not None:
-            self._reset_choices(str(event.button.id).removeprefix("choices-"), self.selected)
+            self._reset_choices(Reset(str(event.button.id).removeprefix("choices-")), self.selected)
 
     @on(Select.Changed, "#every-choice")
     def _reset_every(self, event: Select.Changed) -> None:
@@ -672,13 +680,10 @@ class CsorchestratorTui(App[None]):
         if event.value is Select.NULL:  # the menu back to its prompt
             return
         event.select.clear()
-        self._reset_choices(str(event.value), presentation.checkout_keys(self.vm.state().rows.values()))
+        self._reset_choices(Reset(event.value), self.vm.checkout_keys())
 
-    def _reset_choices(self, value: str, keys: Keys) -> None:
-        if value == presentation.TO_RECIPE[0]:
-            self._handle(self.vm.set_to_recipe(EVERY_FIELD, *keys))
-        else:
-            self._handle(self.vm.undo_choices(*keys))
+    def _reset_choices(self, reset: Reset, keys: Keys) -> None:
+        self._handle(self.vm.reset_choices(reset, *keys))
         self._choices_for = None  # the text fields filled again
         self._draw_step_mode(self._rows(), locked=self.vm.running or self.vm.state().read_only)
 
@@ -705,20 +710,22 @@ class CsorchestratorTui(App[None]):
         if event.value is Select.NULL:
             return
         event.select.clear()
-        save_as = "Save the profile and the choices made here, as a new profile named:"
-        match str(event.value):
-            case "save":
+        action = presentation.ProfileAction(str(event.value))
+        match action:
+            case presentation.ProfileAction.SAVE:
                 self._handle(self.vm.overwrite_profile())
-            case "save-as":
-                self._ask_name(save_as, self.vm.save_profile)
-            case "duplicate":
-                self._ask_name("A copy of the profile, as it is saved, named:", self.vm.duplicate_profile)
-            case "rename":
-                self._ask_name("The new name of the profile:", self.vm.rename_profile)
-            case "delete":
+            case presentation.ProfileAction.SAVE_AS:
+                self._ask_name(presentation.NAME_PROMPTS[action], self.vm.save_profile)
+            case presentation.ProfileAction.DUPLICATE:
+                self._ask_name(presentation.NAME_PROMPTS[action], self.vm.duplicate_profile)
+            case presentation.ProfileAction.RENAME:
+                self._ask_name(presentation.NAME_PROMPTS[action], self.vm.rename_profile)
+            case presentation.ProfileAction.DELETE:
                 self._handle(self.vm.delete_profile())
-            case "discard":
+            case presentation.ProfileAction.DISCARD:
                 self._handle(self.vm.discard_choices())
+            case _:  # pragma: no cover - mypy proves every action is matched
+                assert_never(action)
         self._choices_for = None
 
     def _ask_name(self, prompt: str, then: Callable[[str], Request], after: Callable[[], None] | None = None) -> None:
@@ -739,22 +746,23 @@ class CsorchestratorTui(App[None]):
             after()
             return
 
-        def answered(answer: str | None) -> None:
+        def answered(answer: presentation.ProfileAction | None) -> None:
             match answer:
-                case "discard":
+                case presentation.ProfileAction.DISCARD:
                     self._handle(self.vm.discard_choices())
                     after()
-                case "save":
+                case presentation.ProfileAction.SAVE:
                     done = self.vm.overwrite_profile()
                     self._handle(done)
                     (after if isinstance(done, Done) else stay)()
-                case "save-as":
-                    prompt = "Save the profile and the choices made here, as a new profile named:"
+                case presentation.ProfileAction.SAVE_AS:
+                    prompt = presentation.NAME_PROMPTS[presentation.ProfileAction.SAVE_AS]
                     self.call_later(self._ask_name, prompt, self.vm.save_profile, after)
                 case _:
                     stay()
 
-        self.push_screen(LeaveScreen(presentation.leave_question(state, leaving), own=state.own), answered)
+        question = presentation.leave_question(state, leaving)
+        self.push_screen(LeaveScreen(question, presentation.leave_answers(state)), answered)
 
     @on(Select.Changed, "#shown")
     def _shown(self, event: Select.Changed) -> None:
@@ -811,7 +819,7 @@ class CsorchestratorTui(App[None]):
     async def action_quit(self) -> None:
         """Choices not saved: asked what to do with them first. A run going on is stopped first: no process is left
         behind."""
-        self._leave_then("quitting", self._quit, lambda: None)
+        self._leave_then(presentation.QUITTING, self._quit, lambda: None)
 
     def _quit(self) -> None:
         self.vm.stop()

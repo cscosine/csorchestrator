@@ -205,6 +205,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   follows again): the TUI and the GUI move their cursor where it says, and tell it the user's choice.
 - The ref field's suggestions are updated when the checkouts are read again, not only when the selection changes
   (they were missing when the selection came before the read).
+- F1c: every word the TUI and the GUI show comes from `presentation` (labels, tooltips, prompts, the clean and leave
+  dialogs, the TUI's keys), the same in both: the run picker, the Retry tooltip and the leave question's answers no
+  longer differ between them. The profile actions are a `ProfileAction`, the resets a `Reset` applied by
+  `reset_choices`; a test fails on a sentence written in a shell.
 
 ## v0.1.5 (2026-12-02)
 

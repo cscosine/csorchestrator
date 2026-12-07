@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from csorchestrator.application import presentation
-from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
+from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
@@ -61,6 +61,7 @@ from csorchestrator.application.view_model import (
     Option,
     Refused,
     Request,
+    Reset,
     RunViewModel,
     Started,
     StepRow,
@@ -104,7 +105,7 @@ class MainWindow(QMainWindow):
         self._variants: set[StepKey] = set()
         self._groups: dict[StepKey, tuple[QTreeWidgetItem, GroupNode]] = {}  # each step of a group: its group's item
         self._runs_shown: tuple[str, ...] = ()
-        self.setWindowTitle(f"csorchestrator: {session.recipe.name}")
+        self.setWindowTitle(presentation.window_title(session.recipe.name))
         self.resize(1200, 750)
         self._build()
         self._show(self.vm.preview(ALL.name))
@@ -124,29 +125,29 @@ class MainWindow(QMainWindow):
                 self.profile.count() - 1, available.profile.description, Qt.ItemDataRole.ToolTipRole
             )
         self.profile.currentTextChanged.connect(self._profile_changed)
-        bar.addWidget(QLabel(" profile "))
+        bar.addWidget(QLabel(f" {presentation.PROFILE_PICKER} "))
         bar.addWidget(self.profile)
         self.profile_button = QToolButton()
-        self.profile_button.setText("Profile")
-        self.profile_button.setToolTip("save, copy, rename or delete the current profile")
+        self.profile_button.setText(presentation.PROFILE)
+        self.profile_button.setToolTip(presentation.PROFILE_TIP)
         self.profile_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         profile_menu = QMenu(self.profile_button)
-        self.profile_actions: dict[str, QAction] = {}
-        for value, label, tooltip in presentation.PROFILE_ACTIONS:
+        self.profile_actions: dict[presentation.ProfileAction, QAction] = {}
+        for entry, label, tooltip in presentation.PROFILE_ACTIONS:
             action = profile_menu.addAction(label)
             action.setToolTip(tooltip)
-            action.triggered.connect(lambda _=False, value=value: self._profile_action(value))
-            self.profile_actions[value] = action
+            action.triggered.connect(lambda _=False, entry=entry: self._profile_action(entry))
+            self.profile_actions[entry] = action
         profile_menu.setToolTipsVisible(True)
         self.profile_button.setMenu(profile_menu)
         bar.addWidget(self.profile_button)
-        self.run_button = QPushButton("Run")
-        self.stop_button = QPushButton("Stop")
+        self.run_button = QPushButton(presentation.RUN)
+        self.stop_button = QPushButton(presentation.STOP)
         for button, slot in ((self.run_button, self._run), (self.stop_button, self.vm.stop)):
             button.clicked.connect(slot)
             bar.addWidget(button)
         self.clean_button = QToolButton()
-        self.clean_button.setText("Clean")
+        self.clean_button.setText(presentation.CLEAN)
         self.clean_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.clean_button)
         self.clean_actions: dict[str, QAction] = {}
@@ -157,31 +158,31 @@ class MainWindow(QMainWindow):
         self.clean_button.setMenu(menu)
         bar.addWidget(self.clean_button)
         self.choices_button = QToolButton()
-        self.choices_button.setText("Choices")
-        self.choices_button.setToolTip("the choices of every checkout")
+        self.choices_button.setText(presentation.CHOICES)
+        self.choices_button.setToolTip(presentation.CHOICES_TIP)
         self.choices_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         choices_menu = QMenu(self.choices_button)
-        for value, label, tooltip in presentation.RESETS:
-            action = choices_menu.addAction(f"{label}: every checkout")
+        for reset, label, tooltip in presentation.RESETS:
+            action = choices_menu.addAction(presentation.every_checkout(label))
             action.setToolTip(tooltip)
-            action.triggered.connect(lambda _=False, value=value: self._reset_choices(value, every=True))
+            action.triggered.connect(lambda _=False, reset=reset: self._reset_choices(reset, every=True))
         self.choices_button.setMenu(choices_menu)
         bar.addWidget(self.choices_button)
-        self.follow_button = QPushButton("Follow")
+        self.follow_button = QPushButton(presentation.FOLLOW)
         self.follow_button.setCheckable(True)
         self.follow_button.setChecked(True)
-        self.follow_button.setToolTip("the selection follows the running step")
+        self.follow_button.setToolTip(presentation.FOLLOW_TIP)
         self.follow_button.toggled.connect(self._follow_toggled)
         bar.addWidget(self.follow_button)
         self.shown = QComboBox()
         self.shown.setMinimumContentsLength(40)
-        self.shown.addItem("live run", None)
+        self.shown.addItem(presentation.LIVE_RUN, None)
         self.shown.currentIndexChanged.connect(self._shown_changed)
-        bar.addWidget(QLabel("  show "))
+        bar.addWidget(QLabel(f"  {presentation.SHOW} "))
         bar.addWidget(self.shown)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["step", "status", "time"])
+        self.tree.setHeaderLabels(list(presentation.STEP_COLUMNS))
         self.tree.setColumnWidth(0, 260)
         self.tree.currentItemChanged.connect(self._selection_changed)
         root = self.tree.invisibleRootItem()
@@ -204,7 +205,7 @@ class MainWindow(QMainWindow):
         self.details = QTreeWidget()
         self.details.setObjectName("details")
         self.details.setColumnCount(3)
-        self.details.setHeaderLabels(["", "value", "from"])
+        self.details.setHeaderLabels(list(presentation.DETAIL_COLUMNS))
         self.details.setIndentation(12)
         self.details.setRootIsDecorated(False)
         header = self.details.header()
@@ -247,7 +248,7 @@ class MainWindow(QMainWindow):
         column = QVBoxLayout(panel)
         column.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
-        title = QLabel("Problems")
+        title = QLabel(presentation.PROBLEMS)
         title.setFont(QFont(title.font().family(), weight=QFont.Weight.Bold))
         self.problem_filter = QComboBox()
         self.problem_filter.setObjectName("problem-filter")
@@ -259,7 +260,7 @@ class MainWindow(QMainWindow):
         head.addWidget(self.problem_filter)
         self.problems = QTreeWidget()
         self.problems.setObjectName("problems")
-        self.problems.setHeaderLabels(["problem", "seen in", "code"])
+        self.problems.setHeaderLabels(list(presentation.PROBLEM_COLUMNS))
         self.problems.setIndentation(14)
         header = self.problems.header()
         header.setStretchLastSection(False)
@@ -294,13 +295,13 @@ class MainWindow(QMainWindow):
         self._editor_home = QWidget()  # the editors between two drawings of the details (never shown)
         self.step_mode = QComboBox()
         self.step_mode.setObjectName("step-mode")
-        self.step_mode.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
+        self.step_mode.setToolTip(presentation.MODE_TIP)
         self.step_mode.currentIndexChanged.connect(lambda i: self._picked(ChoiceField.MODE, self.step_mode.itemData(i)))
         self.step_depth = QComboBox()
         self.step_depth.setObjectName("step-depth")
         for box in (self.step_mode, self.step_depth):
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.step_depth.setToolTip("the commits fetched for the selected checkouts, over every other choice")
+        self.step_depth.setToolTip(presentation.DEPTH_TIP)
         self.step_depth.currentIndexChanged.connect(
             lambda i: self._picked(ChoiceField.DEPTH, self.step_depth.itemData(i))
         )
@@ -312,14 +313,14 @@ class MainWindow(QMainWindow):
         self.step_path.setObjectName("step-path")
         self.step_path.editingFinished.connect(lambda: self._typed(ChoiceField.PATH))
         self.step_path.textChanged.connect(self._mark_pending)
-        self.step_path_button = QPushButton("Folder…")
-        self.step_path_button.setToolTip("choose the folder of your own checkout of it, used as it is")
+        self.step_path_button = QPushButton(presentation.FOLDER)
+        self.step_path_button.setToolTip(presentation.FOLDER_TIP)
         self.step_path_button.clicked.connect(self._choose_path)
         self.reset_buttons = []
-        for value, label, tooltip in presentation.RESETS:
+        for reset, label, tooltip in presentation.RESETS:
             button = QPushButton(label)
-            button.setToolTip(f"{tooltip}; the selected checkouts")
-            button.clicked.connect(lambda _=False, value=value: self._reset_choices(value, every=False))
+            button.setToolTip(presentation.for_selection(tooltip))
+            button.clicked.connect(lambda _=False, reset=reset: self._reset_choices(reset, every=False))
             self.reset_buttons.append(button)
         for button in self.reset_buttons:
             boxes.addWidget(button)
@@ -499,9 +500,7 @@ class MainWindow(QMainWindow):
                     mark = presentation.PROBLEM_MARKS[problem.level]
                     item = QTreeWidgetItem(step_item, [f"{mark} {problem.message}", problem.source.value, problem.code])
                     item.setData(0, KEY_ROLE, step.key)
-                    item.setToolTip(
-                        0, "\n".join(p for p in (problem.message, problem.hint and f"hint: {problem.hint}") if p)
-                    )
+                    item.setToolTip(0, presentation.problem_tip(problem))
                     colour = COLOURS[presentation.LEVEL_TONES[problem.level]]
                     if colour is not None:
                         item.setForeground(0, QBrush(colour))
@@ -534,9 +533,9 @@ class MainWindow(QMainWindow):
         self._runs_shown = ids
         self.shown.blockSignals(True)
         self.shown.clear()
-        self.shown.addItem("live run", None)
+        self.shown.addItem(presentation.LIVE_RUN, None)
         for run in state.runs:
-            self.shown.addItem(f"{run.run_id[:19]}  {run.profile}  {run.state.value}", run.run_id)
+            self.shown.addItem(presentation.run_choice(run), run.run_id)
         index = self.shown.findData(state.viewing) if state.viewing is not None else 0
         self.shown.setCurrentIndex(max(index, 0))
         self.shown.blockSignals(False)
@@ -568,7 +567,7 @@ class MainWindow(QMainWindow):
         self.details.clear()
         self._details_shape, self._details_items = shape, []
         if not rows:
-            QTreeWidgetItem(self.details, ["select a step"]).setFirstColumnSpanned(True)
+            QTreeWidgetItem(self.details, [presentation.SELECT_A_STEP]).setFirstColumnSpanned(True)
             return
         if form is not None and shared:
             head = QTreeWidgetItem(self.details, [presentation.choices_title(form)])
@@ -627,8 +626,7 @@ class MainWindow(QMainWindow):
         if not rows:
             self.choices.hide()
             return
-        what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
-        self._add_action("Retry", f"run {what} again, the default action", self._retry)
+        self._add_action(presentation.RETRY, presentation.retry_tip(rows), self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
         self.action_row.addStretch(1)
@@ -699,10 +697,10 @@ class MainWindow(QMainWindow):
             case Done(message=message):
                 self.statusBar().showMessage(message, 5000)
             case Refused(diagnostics=diagnostics):
-                QMessageBox.warning(self, "csorchestrator", "\n".join(presentation.diagnostic_lines(diagnostics)))
+                QMessageBox.warning(self, presentation.APP, "\n".join(presentation.diagnostic_lines(diagnostics)))
             case Confirm(question=question, go=go):
                 answer = QMessageBox.question(
-                    self, "csorchestrator", question, defaultButton=QMessageBox.StandardButton.No
+                    self, presentation.APP, question, defaultButton=QMessageBox.StandardButton.No
                 )
                 if answer == QMessageBox.StandardButton.Yes:
                     self._show(go())
@@ -719,7 +717,7 @@ class MainWindow(QMainWindow):
         if not name or self.vm.running or self.vm.state().read_only:
             return
         current = self.vm.state().profile or "all"
-        if name != current and not self._leave(f"switching to profile {name}"):
+        if name != current and not self._leave(presentation.switching_to(name)):
             self.profile.blockSignals(True)  # stay: the picker back on the current profile
             self.profile.setCurrentText(current)
             self.profile.blockSignals(False)
@@ -731,12 +729,9 @@ class MainWindow(QMainWindow):
         if request is not None:
             self._show(request)
 
-    def _reset_choices(self, value: str, *, every: bool) -> None:
-        keys = presentation.checkout_keys(self.vm.state().rows.values()) if every else self.selected
-        if value == presentation.TO_RECIPE[0]:
-            self._show(self.vm.set_to_recipe(EVERY_FIELD, *keys))
-        else:
-            self._show(self.vm.undo_choices(*keys))
+    def _reset_choices(self, reset: Reset, *, every: bool) -> None:
+        keys = self.vm.checkout_keys() if every else self.selected
+        self._show(self.vm.reset_choices(reset, *keys))
         self._choices_for = None  # the text fields filled again
 
     def _typed(self, choice: ChoiceField) -> None:
@@ -755,31 +750,36 @@ class MainWindow(QMainWindow):
             text.setToolTip(presentation.PENDING_TIP if pending else "")
 
     def _choose_path(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Your own checkout", self.step_path.text() or str(Path.home()))
+        folder = QFileDialog.getExistingDirectory(
+            self, presentation.FOLDER_DIALOG, self.step_path.text() or str(Path.home())
+        )
         if folder:
             self.step_path.setText(folder)
             self._typed(ChoiceField.PATH)
 
-    def _profile_action(self, value: str) -> None:
-        match value:
-            case "save":
+    def _profile_action(self, action: presentation.ProfileAction) -> None:
+        match action:
+            case presentation.ProfileAction.SAVE:
                 self._show(self.vm.overwrite_profile())
-            case "save-as":
-                name = self.ask_profile_name("Save the profile and the choices made here, as a new profile named:")
+            case (
+                presentation.ProfileAction.SAVE_AS
+                | presentation.ProfileAction.DUPLICATE
+                | (presentation.ProfileAction.RENAME)
+            ):
+                name = self.ask_profile_name(presentation.NAME_PROMPTS[action])
                 if name:
-                    self._show(self.vm.save_profile(name))
-            case "duplicate":
-                name = self.ask_profile_name("A copy of the profile, as it is saved, named:")
-                if name:
-                    self._show(self.vm.duplicate_profile(name))
-            case "rename":
-                name = self.ask_profile_name("The new name of the profile:")
-                if name:
-                    self._show(self.vm.rename_profile(name))
-            case "delete":
+                    named = {
+                        presentation.ProfileAction.SAVE_AS: self.vm.save_profile,
+                        presentation.ProfileAction.DUPLICATE: self.vm.duplicate_profile,
+                        presentation.ProfileAction.RENAME: self.vm.rename_profile,
+                    }[action]
+                    self._show(named(name))
+            case presentation.ProfileAction.DELETE:
                 self._show(self.vm.delete_profile())
-            case "discard":
+            case presentation.ProfileAction.DISCARD:
                 self._show(self.vm.discard_choices())
+            case _:  # pragma: no cover - mypy proves every action is matched
+                assert_never(action)
         self._choices_for = None  # the text fields filled again
         self._draw_all()
 
@@ -788,37 +788,43 @@ class MainWindow(QMainWindow):
         state = self.vm.state()
         if not state.unsaved:
             return True
-        answer = self.ask_leave(presentation.leave_question(state, leaving), own=state.own)
-        if answer is None:
-            return False
-        if answer == "discard":
-            self._show(self.vm.discard_choices())
-            return True
-        if answer == "save":
-            done = self.vm.overwrite_profile()
-        else:
-            name = self.ask_profile_name("Save the profile and the choices made here, as a new profile named:")
-            if not name:
+        answer = self.ask_leave(presentation.leave_question(state, leaving), presentation.leave_answers(state))
+        match answer:
+            case None:
                 return False
-            done = self.vm.save_profile(name)
+            case presentation.ProfileAction.DISCARD:
+                self._show(self.vm.discard_choices())
+                return True
+            case presentation.ProfileAction.SAVE:
+                done = self.vm.overwrite_profile()
+            case _:
+                name = self.ask_profile_name(presentation.NAME_PROMPTS[presentation.ProfileAction.SAVE_AS])
+                if not name:
+                    return False
+                done = self.vm.save_profile(name)
         self._show(done)
         return isinstance(done, Done)
 
-    def ask_leave(self, question: str, *, own: bool) -> str | None:
-        """``save`` (one's own profile only), ``save-as``, ``discard``; ``None``: stay. (A method: the tests answer
-        it.)"""
-        box = QMessageBox(QMessageBox.Icon.Question, "csorchestrator", question, parent=self)
-        buttons = {}
-        if own:
-            buttons["save"] = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
-        buttons["save-as"] = box.addButton("Save as…", QMessageBox.ButtonRole.AcceptRole)
-        buttons["discard"] = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
-        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(buttons.get("save", buttons["save-as"]))
+    def ask_leave(
+        self, question: str, answers: tuple[tuple[presentation.ProfileAction, str], ...]
+    ) -> presentation.ProfileAction | None:
+        """One of ``answers``; ``None``: stay. (A method: the tests answer it.)"""
+        box = QMessageBox(QMessageBox.Icon.Question, presentation.APP, question, parent=self)
+        buttons = {
+            action: box.addButton(
+                label,
+                QMessageBox.ButtonRole.DestructiveRole
+                if action is presentation.ProfileAction.DISCARD
+                else QMessageBox.ButtonRole.AcceptRole,
+            )
+            for action, label in answers
+        }
+        cancel = box.addButton(presentation.STAY, QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(next(iter(buttons.values())))
         box.exec()
         clicked = box.clickedButton()
         return (
-            next((name for name, button in buttons.items() if button is clicked), None)
+            next((action for action, button in buttons.items() if button is clicked), None)
             if clicked is not cancel
             else None
         )
@@ -831,7 +837,7 @@ class MainWindow(QMainWindow):
 
     def ask_profile_name(self, prompt: str) -> str | None:
         """A profile name; ``None``: cancelled. (A method: the tests answer it.)"""
-        name, ok = QInputDialog.getText(self, "Profile", prompt)
+        name, ok = QInputDialog.getText(self, presentation.PROFILE, prompt)
         return name.strip() if ok and name.strip() else None
 
     def _shown_changed(self, index: int) -> None:
@@ -876,7 +882,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
         """Choices in no profile: asked to save them first. A run going on is stopped first: no process is left
         behind."""
-        if not self._leave("closing"):
+        if not self._leave(presentation.QUITTING):
             event.ignore()
             return
         self.vm.stop()

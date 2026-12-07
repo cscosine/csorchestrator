@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import assert_never
 
@@ -12,6 +12,7 @@ from csorchestrator.application.view_model import (
     FromRecipe,
     GroupNode,
     Option,
+    Reset,
     RunPhase,
     RunView,
     Shown,
@@ -26,6 +27,7 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, Kept
+from csorchestrator.engine.history import RecordedRun
 
 STATUS_MARKS = {
     StepStatus.PENDING: "·",
@@ -149,6 +151,12 @@ def choices_title(form: ChoicesForm) -> str:
 PENDING_TIP = "typed, not applied yet: Enter, or leave the field"
 """A text editor holding a value not applied yet."""
 
+MODE_TIP = "the mode of the selected checkouts in the next runs, over every other choice"
+DEPTH_TIP = "the commits fetched for the selected checkouts, over every other choice"
+FOLDER = "Folder…"
+FOLDER_TIP = "choose the folder of your own checkout of it, used as it is"
+FOLDER_DIALOG = "Your own checkout"
+
 
 def _settings(rows: Sequence[StepRow], name: str, *, defaults: bool) -> list[Setting]:
     views = [(r.checkout.defaults if defaults else r.checkout.view) for r in rows if r.checkout is not None]
@@ -170,33 +178,73 @@ def _recipe_label(rows: Sequence[StepRow], name: str) -> str:
     return f"{name}: {found.pop()} [recipe]" if len(found) == 1 else f"{name}: [recipe] each its own"
 
 
-PROFILE_ACTIONS: tuple[tuple[str, str, str], ...] = (
-    ("save", "Save", "the choices made here saved in the current profile (one of yours)"),
-    ("save-as", "Save as…", "the current profile with the choices made here, as a new profile"),
-    ("duplicate", "Duplicate…", "a copy of the current profile as it is saved, under another name"),
-    ("rename", "Rename…", "another name for the current profile (one of yours)"),
-    ("delete", "Delete…", "the current profile deleted from cs-workspace.local.toml (one of yours)"),
-    ("discard", "Discard the choices", "the choices made here dropped: the profile as it is saved"),
+class ProfileAction(StrEnum):
+    """An entry of the Profile menu; ``SAVE``, ``SAVE_AS`` and ``DISCARD`` are also the answers to the question
+    before leaving a profile with choices not saved."""
+
+    SAVE = "save"
+    SAVE_AS = "save-as"
+    DUPLICATE = "duplicate"
+    RENAME = "rename"
+    DELETE = "delete"
+    DISCARD = "discard"
+
+
+PROFILE_ACTIONS: tuple[tuple[ProfileAction, str, str], ...] = (
+    (ProfileAction.SAVE, "Save", "the choices made here saved in the current profile (one of yours)"),
+    (ProfileAction.SAVE_AS, "Save as…", "the current profile with the choices made here, as a new profile"),
+    (ProfileAction.DUPLICATE, "Duplicate…", "a copy of the current profile as it is saved, under another name"),
+    (ProfileAction.RENAME, "Rename…", "another name for the current profile (one of yours)"),
+    (ProfileAction.DELETE, "Delete…", "the current profile deleted from cs-workspace.local.toml (one of yours)"),
+    (ProfileAction.DISCARD, "Discard the choices", "the choices made here dropped: the profile as it is saved"),
 )
 """The Profile menu: a value, a label, a tooltip."""
 
+NAME_PROMPTS = {
+    ProfileAction.SAVE_AS: "Save the profile and the choices made here, as a new profile named:",
+    ProfileAction.DUPLICATE: "A copy of the profile, as it is saved, named:",
+    ProfileAction.RENAME: "The new name of the profile:",
+}
+"""The question of the actions that need a name."""
 
-def profile_actions(state: ViewState) -> tuple[tuple[str, str, str], ...]:
+NAME_RULE = "its name: letters, digits, - and _"
+
+LEAVE_ANSWERS: tuple[tuple[ProfileAction, str], ...] = (
+    (ProfileAction.SAVE, "Save"),
+    (ProfileAction.SAVE_AS, "Save as…"),
+    (ProfileAction.DISCARD, "Discard"),
+)
+"""The answers to ``leave_question`` (Save: one's own profile only), then ``STAY``."""
+
+
+def profile_actions(state: ViewState) -> tuple[tuple[ProfileAction, str, str], ...]:
     """The Profile menu's entries that apply now: Save, Rename and Delete for one's own profile, Save and Discard
     when there are choices to save."""
     usable = {
-        "save": state.own and state.unsaved,
-        "save-as": True,
-        "duplicate": True,
-        "rename": state.own,
-        "delete": state.own,
-        "discard": state.unsaved,
+        ProfileAction.SAVE: state.own and state.unsaved,
+        ProfileAction.SAVE_AS: True,
+        ProfileAction.DUPLICATE: True,
+        ProfileAction.RENAME: state.own,
+        ProfileAction.DELETE: state.own,
+        ProfileAction.DISCARD: state.unsaved,
     }
     return tuple(a for a in PROFILE_ACTIONS if usable[a[0]])
 
 
+def leave_answers(state: ViewState) -> tuple[tuple[ProfileAction, str], ...]:
+    return tuple(a for a in LEAVE_ANSWERS if state.own or a[0] is not ProfileAction.SAVE)
+
+
+def switching_to(profile: str) -> str:
+    """What a profile picked in the picker leaves for (``leave_question``)."""
+    return f"switching to profile {profile}"
+
+
+QUITTING = "quitting"
+
+
 def leave_question(state: ViewState, leaving: str) -> str:
-    """Before leaving a profile (``leaving``: ``switching to profile x``, ``quitting``) with choices not saved."""
+    """Before leaving a profile (``leaving``: ``switching_to``, ``QUITTING``) with choices not saved."""
     name = state.profile or "all"
     where = "Save keeps them in it, " if state.own else f"{name} is not one of yours: "
     return (
@@ -205,10 +253,22 @@ def leave_question(state: ViewState, leaving: str) -> str:
     )
 
 
-UNDO_HERE = ("undo", "Undo here", "take back the choices made here: as the profile and the developer's file say")
-TO_RECIPE = ("recipe", "Recipe values", "the recipe's ref, depth, mode and folder, over every other choice")
-RESETS = (UNDO_HERE, TO_RECIPE)
+RESETS: tuple[tuple[Reset, str, str], ...] = (
+    (Reset.UNDO, "Undo here", "take back the choices made here: as the profile and the developer's file say"),
+    (Reset.RECIPE, "Recipe values", "the recipe's ref, depth, mode and folder, over every other choice"),
+)
 """The two resets of the choices, for the selection and for every checkout: a value, a label, a tooltip."""
+
+
+def every_checkout(label: str) -> str:
+    """A reset of the Choices menu: for every checkout."""
+    return f"{label}: every checkout"
+
+
+def for_selection(tooltip: str) -> str:
+    """A reset's button under the details: for the selected checkouts."""
+    return f"{tooltip}; the selected checkouts"
+
 
 CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
     ("history", "the run history", None),
@@ -415,11 +475,6 @@ def shown_value(rows: Sequence[StepRow], name: str) -> str:
     return "" if not found else found.pop() if len(found) == 1 else "each its own"
 
 
-def checkout_keys(rows: Iterable[StepRow]) -> tuple[StepKey, ...]:
-    """The checkouts among ``rows``: what the plan-wide choices apply to."""
-    return tuple(r.key for r in rows if r.checkout is not None)
-
-
 def view_line(run: RunView, viewing: str | None) -> str:
     """The run line, saying when a past run is shown (read only)."""
     return f"past run, read only: {run_line(run)}" if viewing is not None else run_line(run)
@@ -597,3 +652,87 @@ def kept_details(kept: Kept, workspace: Path) -> list[str]:
         if len(items) > SHOWN_PATHS:
             lines.append(f"  … and {len(items) - SHOWN_PATHS} more")
     return lines
+
+
+# --- the shells' words: labels, tooltips, titles; the same in the TUI and the GUI ---
+
+APP = "csorchestrator"
+
+
+def window_title(recipe: str) -> str:
+    return f"{APP}: {recipe}"
+
+
+RUN = "Run"
+STOP = "Stop"
+FOLLOW = "Follow"
+FOLLOW_TIP = "the selection follows the running step"
+PROFILE = "Profile"
+PROFILE_TIP = "save, copy, rename or delete the current profile"
+PROFILE_PICKER = "profile"
+CLEAN = "Clean"
+CHOICES = "Choices"
+CHOICES_TIP = "the choices of every checkout"
+SHOW = "show"
+LIVE_RUN = "live run"
+PROBLEMS = "Problems"
+SELECT_A_STEP = "select a step"
+RETRY = "Retry"
+YES, NO, OK, CANCEL, STAY, CLOSE = "Yes", "No", "OK", "Cancel", "Stay", "Close"
+STEP_COLUMNS = ("step", "status", "time")
+DETAIL_COLUMNS = ("", "value", "from")
+PROBLEM_COLUMNS = ("problem", "seen in", "code")
+
+
+def menu(label: str) -> str:
+    """A menu shown as a picker (the TUI): its prompt."""
+    return f"{label}…"
+
+
+def retry_tip(rows: Sequence[StepRow]) -> str:
+    what = "the step" if len(rows) == 1 else f"its {len(rows)} steps"
+    return f"run {what} again, the default action"
+
+
+def run_choice(run: RecordedRun) -> str:
+    """A past run in the run picker."""
+    return f"{run.run_id[:19]}  {run.profile}  {run.state.value}"
+
+
+def problems_title(found: Sequence[Problem]) -> str:
+    return f"{PROBLEMS}: {problem_counts(found)}"
+
+
+def problem_tip(problem: Problem) -> str:
+    """A problem in full: its message, its hint."""
+    return "\n".join(p for p in (problem.message, problem.hint and f"hint: {problem.hint}") if p)
+
+
+def problem_where(problem: Problem) -> str:
+    """After a problem's message: where it is seen, its code."""
+    return f"  {problem.source.value}" + (f" [{problem.code}]" if problem.code else "")
+
+
+KEY_HELP = {
+    "run": "run",
+    "stop": "stop",
+    "retry": "retry selection",
+    "follow": "follow the run",
+    "problems": "problems",
+    "reread": "read the checkouts again",
+    "quit": "quit",
+    "cancel": "cancel",
+    "stay": "stay",
+}
+"""What a key does (the TUI's footer), by its action."""
+
+DISCARD_TITLE = "Local work would be lost"
+KEEP_REST = "Keep them, clean the rest"
+CANCEL_CLEAN = "Cancel the clean"
+DETAILS = "Details…"
+OPEN_FOLDER = "Open folder"
+
+
+def delete_ticked(n: int) -> str:
+    """The button deleting the ticked checkouts too."""
+    return f"Delete the {n} ticked too" if n else "Delete the ticked ones too"

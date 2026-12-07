@@ -8,6 +8,7 @@ from pathlib import Path
 from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tree
 
+from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, LeaveScreen, NameScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
@@ -250,7 +251,8 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
 
             await pilot.press("q")  # choices in no profile: asked first
             await pilot.pause()
-            assert isinstance(app.screen, LeaveScreen) and not app.screen.own  # all: Save as only
+            assert isinstance(app.screen, LeaveScreen)
+            assert [a for a, _ in app.screen.answers] == [ProfileAction.SAVE_AS, ProfileAction.DISCARD]  # all: not own
             await pilot.click("#stay")
             await pilot.pause()
             app.query_one("#profile-menu", Select).value = "save-as"
@@ -271,7 +273,7 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             assert not ref.has_class("pending")
             app.query_one("#profile", Select).value = "all"  # leaving mine: asked first
             await pilot.pause()
-            assert isinstance(app.screen, LeaveScreen) and app.screen.own
+            assert isinstance(app.screen, LeaveScreen) and app.screen.answers[0][0] is ProfileAction.SAVE  # own
             await pilot.click("#discard")
             await _until(pilot, lambda: app.vm.state().profile == "all" and not app.vm.state().unsaved)
             await pilot.press("q")  # nothing unsaved: quits

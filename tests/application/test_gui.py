@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.window import _children  # noqa: E402
+from csorchestrator.application.presentation import ProfileAction  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
@@ -75,7 +76,7 @@ class Answers:
         monkeypatch.setattr(QMessageBox, "warning", self._warning)
         monkeypatch.setattr(MainWindow, "ask_leave", self._leave)
 
-    def _leave(self, question: str, *, own: bool) -> str | None:  # set on the class, called unbound: no window
+    def _leave(self, question: str, answers: object) -> str | None:  # set on the class, called unbound: no window
         self.questions.append(question)
         return self.leave
 
@@ -278,9 +279,10 @@ def test_a_group_of_checkouts_and_their_modes(
     assert answers.questions[-1].startswith("The choices made here are not saved in profile all. all is not")
     window.profile.setCurrentText("happy" if window.profile.findText("happy") >= 0 else "all")
     monkeypatch.setattr(window, "ask_profile_name", lambda prompt: "mine")
-    window.profile_actions["save-as"].trigger()
+    actions = window.profile_actions
+    actions[ProfileAction.SAVE_AS].trigger()
     _until(qt, lambda: window.profile.currentText() == "mine")
-    assert not window.profile_actions["discard"].isEnabled() and window.profile_actions["rename"].isEnabled()
+    assert not actions[ProfileAction.DISCARD].isEnabled() and actions[ProfileAction.RENAME].isEnabled()
     assert not window.vm.state().unsaved and "[profiles.mine]" in (session.project / LOCAL_FILE).read_text()
     asked = len(answers.questions)
     assert window.close()

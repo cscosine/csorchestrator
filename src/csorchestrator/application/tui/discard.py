@@ -37,7 +37,7 @@ class DetailsScreen(ModalScreen[None]):
         with Vertical(id="lists"):
             with VerticalScroll():
                 yield Static(Text("\n".join(self.lines)), id="details-text")
-            yield Button("Close", id="close")
+            yield Button(presentation.CLOSE, id="close")
 
     @on(Button.Pressed, "#close")
     def _close(self) -> None:
@@ -47,7 +47,7 @@ class DetailsScreen(ModalScreen[None]):
 class DiscardScreen(ModalScreen[tuple[Path, ...] | None]):
     """The checkouts to delete too (none: all kept); ``None``: the clean cancelled."""
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "cancel the clean")]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", presentation.CANCEL_CLEAN)]
     DEFAULT_CSS = """
     DiscardScreen { align: center middle; }
     #dialog { width: 90%; height: auto; max-height: 90%; border: thick $error; padding: 1 2; background: $surface; }
@@ -72,11 +72,11 @@ class DiscardScreen(ModalScreen[tuple[Path, ...] | None]):
                     with Horizontal(classes="kept"):
                         label = f"{item.path.as_posix()}  —  {presentation.kept_counts(item)}"
                         yield Checkbox(Text(label), value=False, id=f"kept-{i}")
-                        yield Button("Details", id=f"details-{i}")
+                        yield Button(presentation.DETAILS, id=f"details-{i}")
             with Horizontal(id="answers"):
-                yield Button("Keep them, clean the rest", variant="primary", id="keep")
-                yield Button("Delete the ticked ones too", variant="error", id="discard", disabled=True)
-                yield Button("Cancel the clean", id="cancel")
+                yield Button(presentation.KEEP_REST, variant="primary", id="keep")
+                yield Button(presentation.delete_ticked(0), variant="error", id="discard", disabled=True)
+                yield Button(presentation.CANCEL_CLEAN, id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#keep", Button).focus()
@@ -89,7 +89,7 @@ class DiscardScreen(ModalScreen[tuple[Path, ...] | None]):
         n = len(self.ticked())
         button = self.query_one("#discard", Button)
         button.disabled = n == 0
-        button.label = f"Delete the {n} ticked too" if n else "Delete the ticked ones too"
+        button.label = presentation.delete_ticked(n)
 
     @on(Button.Pressed)
     def _pressed(self, event: Button.Pressed) -> None:

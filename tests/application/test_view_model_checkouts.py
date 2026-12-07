@@ -13,6 +13,7 @@ from csorchestrator.application.view_model import (
     FormPlace,
     GroupNode,
     Refused,
+    Reset,
     RunPhase,
     RunViewModel,
     Started,
@@ -225,6 +226,11 @@ def test_the_choices_form_of_a_selection(tmp_path: Path) -> None:
     assert isinstance(vm.type_choice(ChoiceField.PATH, str(tmp_path), BETA), Done)
     assert vm.choices_form(BETA).path == str(tmp_path)  # type: ignore[union-attr]
     assert isinstance(vm.type_choice(ChoiceField.MODE, "keep", ALPHA), Refused)  # chosen from a list
+
+    assert vm.checkout_keys() == CHECKOUTS
+    assert isinstance(vm.reset_choices(Reset.RECIPE, ALPHA), Done)
+    assert vm.choices_form(ALPHA).ref == "main"  # type: ignore[union-attr]  # the recipe's, chosen over every other
+    assert isinstance(vm.reset_choices(Reset.UNDO, *vm.checkout_keys()), Done) and not vm.state().unsaved
 
     vm.undo_choices(*CHECKOUTS)
     assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
