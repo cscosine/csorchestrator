@@ -60,6 +60,27 @@ def _details(app: CsorchestratorTui) -> str:
     return app.details_text()
 
 
+def test_a_highlight_of_the_apps_own_move_is_never_the_users_choice(tmp_path: Path) -> None:
+    """Following a run, the cursor moves to each step that starts; its highlight comes later, as a message, maybe
+    after the run moved on: it is not taken for the user's choice (the selection and Follow stay)."""
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(smoke_session(tmp_path))
+        async with app.run_test(size=(160, 50)) as pilot:
+            assert app.follow
+            for key in (SHELL, RELEASE):  # two steps started before the app handles the first highlight
+                with app.vm._lock:
+                    app.vm._move_selection(key)
+                app._show_selection()
+            await pilot.pause()
+            assert app.selected == (RELEASE,) and app.follow
+            app.query_one(Tree).move_cursor(app._step_nodes[SHELL])  # the user's own choice still counts
+            await pilot.pause()
+            assert app.selected == (SHELL,) and not app.follow
+
+    asyncio.run(scenario())
+
+
 def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
     session = smoke_session(tmp_path)
 

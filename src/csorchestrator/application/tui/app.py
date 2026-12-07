@@ -9,6 +9,7 @@ The view-model wakes the app from the run's worker by posting a message (thread-
 its own thread and redraws what changed.
 """
 
+from collections import deque
 from collections.abc import Callable, Sequence
 from enum import Enum
 from typing import ClassVar, assert_never
@@ -284,6 +285,7 @@ class CsorchestratorTui(App[None]):
         self.session = session
         self.vm = RunViewModel(session, wake=self._wake)
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
+        self._own_moves: deque[Keys] = deque()  # the cursor moves of the app, their highlights not yet handled
         self._variants: set[StepKey] = set()  # drawn under their step id
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
         self._runs_shown: tuple[str, ...] = ()
@@ -431,9 +433,12 @@ class CsorchestratorTui(App[None]):
     def _show_selection(self) -> None:
         """The tree's cursor on the view-model's selection, when it is one step (the view-model's move: the highlight
         it causes names the selection, and is not taken for the user's choice)."""
-        selected = self.selected
+        selected, tree = self.selected, self.query_one("#steps", Tree)
         if len(selected) == 1 and selected[0] in self._step_nodes:
-            self.query_one("#steps", Tree).move_cursor(self._step_nodes[selected[0]])
+            node = self._step_nodes[selected[0]]
+            if tree.cursor_node is not node:  # a highlight comes later, as a message
+                self._own_moves.append(selected)
+                tree.move_cursor(node)
 
     def _draw_all(self) -> None:
         for key in self._step_nodes:
@@ -828,7 +833,11 @@ class CsorchestratorTui(App[None]):
     @on(Tree.NodeHighlighted, "#steps")
     def _highlighted(self, event: Tree.NodeHighlighted[Keys]) -> None:
         keys = event.node.data
-        if keys is None or keys == self.selected:  # the app's own move, or nothing new
+        if keys in self._own_moves:  # the app's own move, handled after the run moved on: not the user's choice
+            while self._own_moves.popleft() != keys:
+                pass
+            return
+        if keys is None or keys == self.selected:  # nothing new
             return
         self.vm.select(*keys)  # the user chose: the selection stays (f follows the run again)
         self._draw_details()

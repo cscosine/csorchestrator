@@ -226,6 +226,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - V1b: the submodules of a checkout in the workflow: all through `actions/checkout`'s `submodules: recursive` (at
   `fetch-depth`, with the token); some, named by path, by a step of plain git after it (`git submodule update
   --init --recursive [--depth=N] -- <paths>`, the secret sent to github.com as a header for that command only).
+- Fix: a ref, depth, mode or folder chosen just after a run, while the checkouts are read again, is shown (the rows
+  were drawn with the choices of before, on a slow disk); in the TUI, a run followed step by step no longer stops
+  following on its own (the tree's highlight of an earlier step, handled late, was taken for the user's choice).
 
 ## v0.1.5 (2026-12-02)
 

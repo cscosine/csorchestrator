@@ -1,9 +1,13 @@
 """The view-model with checkouts: groups in the tree, the modes chosen in the session, the state on disk."""
 
+import time
+from collections.abc import Sequence
 from pathlib import Path
 
-from csorchestrator.application import presentation
-from csorchestrator.application.checkouts import ChoiceField
+import pytest
+
+from csorchestrator.application import checkouts, presentation, view_model
+from csorchestrator.application.checkouts import CheckoutState, ChoiceField
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
     RECIPE_OPTION,
@@ -22,7 +26,7 @@ from csorchestrator.application.view_model import (
     ViewCode,
     make_tree,
 )
-from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.engine.clean import Area
 from csorchestrator.engine.profiles import LOCAL_FILE
@@ -383,3 +387,31 @@ def test_defaults_take_a_checkout_out_of_the_profile(tmp_path: Path) -> None:
     vm.reset_choices(Reset.DEFAULTS, BETA)
     vm.preview("mine")  # another profile than the one edited: nothing taken out of it
     assert checkout(BETA).ref == "main"
+
+
+def test_a_choice_made_while_the_checkouts_are_read_is_drawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a run the checkouts are read again on its thread (slow on some disks): a ref chosen meanwhile is not
+    drawn over by the rows of the choices before it."""
+    vm = _vm(tmp_path)
+    read = checkouts.checkout_states
+    chosen: list[object] = []
+
+    def slow_read(steps: Sequence[Checkout], workspace: Path) -> list[CheckoutState]:
+        states = read(steps, workspace)
+        if not chosen and len(steps) == len(CHECKOUTS):  # the read after the run: the developer types meanwhile
+            chosen.append(vm.set_checkout_ref("v0.0.1", ALPHA))
+        return states
+
+    monkeypatch.setattr(view_model, "checkout_states", slow_read)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    deadline = time.monotonic() + 30
+    while not chosen and time.monotonic() < deadline:  # the read happens after the run's end
+        time.sleep(0.01)
+    assert isinstance(chosen[0], Done)
+    alpha = vm.state().row(ALPHA).checkout
+    assert (
+        alpha is not None
+        and alpha.chosen_ref == "v0.0.1"
+        and alpha.view is not None
+        and "ref: v0.0.1 (chosen here" in "\n".join(alpha.view.lines())
+    )

@@ -1047,18 +1047,24 @@ class RunViewModel:
     def _refresh_checkouts(self, *, disk: bool, baseline: str | None = None) -> None:
         """Each checkout's row: how the next run does it; ``disk``: also its state on disk read again (git, outside
         the lock). ``baseline``: what the states read now are (``the last run``): a later change on disk is shown as
-        one since then."""
+        one since then. A choice made while the disk is read: the rows drawn again with it (never with the older
+        choices)."""
+        while not self._refresh_once(disk=disk, baseline=baseline):
+            disk, baseline = False, None  # what was read is kept: only the folders the new choices name are read
+
+    def _refresh_once(self, *, disk: bool, baseline: str | None) -> bool:
+        """``_refresh_checkouts`` with the choices of now; False: they changed meanwhile, the rows not drawn."""
         with self._lock:
-            profile = self._edited()
-        steps = self._session.steps(profile, None, self._choices()).value
+            profile, choices = self._edited(), self._choices()
+        steps = self._session.steps(profile, None, choices).value
         if steps is None:  # a choice for no checkout: the plan says it
-            return
+            return True
         checkouts = [s for s in steps if isinstance(s, Checkout)]
         with self._lock:
             unread = [s for s in checkouts if _stale(self._on_disk.get(s.key), s)]
         read = checkout_states(checkouts if disk else unread, self._session.workspace)
         recipe = {s.key: s for s in self._session.recipe.steps if isinstance(s, Checkout)}
-        origins = self._session.origins(profile, None, self._choices())
+        origins = self._session.origins(profile, None, choices)
         below = {s.key: s for s in self._session.steps(profile).value or () if isinstance(s, Checkout)}
         origins_below = self._session.origins(profile)
         with self._lock:
@@ -1066,6 +1072,8 @@ class RunViewModel:
             if baseline is not None:
                 self._baseline = {key: describe_state(state) for key, state in self._on_disk.items()}
                 self._baseline_when = baseline
+            if (self._edited(), self._choices()) != (profile, choices):
+                return False
             for step in checkouts:
                 row = self._rows[step.key]
                 state = dataclasses.replace(self._on_disk[step.key], step=step)
@@ -1092,6 +1100,7 @@ class RunViewModel:
                 )
                 if checkout != row.checkout:
                     self._update(dataclasses.replace(row, checkout=checkout))
+        return True
 
     def _launch(self, planned: Result[Plan]) -> Request:
         plan = planned.value
