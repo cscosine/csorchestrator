@@ -14,13 +14,12 @@ STYLE_WORDS = {"bold", "dim", "italic", "underline", "red", "cyan", "green", "ye
 
 
 def _docstrings(tree: ast.AST) -> set[int]:
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
-            body = node.body
-            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-                found.add(id(body[0].value))
-    return found
+    """Every string standing as a statement: a docstring, of a module, class, function or attribute."""
+    return {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+    }
 
 
 def _is_style(text: str) -> bool:
@@ -58,5 +57,8 @@ def test_the_shells_hold_no_sentence() -> None:
 
 
 def test_a_sentence_is_found() -> None:
-    source = 'def f() -> None:\n    """A docstring."""\n    label("run it again")\n    style("bold cyan", "#a, #b")\n'
+    source = (
+        'def f() -> None:\n    """A docstring."""\n    label("run it again")\n    style("bold cyan", "#a, #b")\n'
+        'WIDTH = 20\n"""An attribute\'s docstring."""\n'
+    )
     assert sentences(source) == [(3, "run it again")]

@@ -209,6 +209,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   dialogs, the TUI's keys), the same in both: the run picker, the Retry tooltip and the leave question's answers no
   longer differ between them. The profile actions are a `ProfileAction`, the resets a `Reset` applied by
   `reset_choices`; a test fails on a sentence written in a shell.
+- F1d: the TUI's checkout choices are on the rows of the values they change, as in the GUI (for several checkouts,
+  in rows of their own under the group's title), with where each value comes from beside it. The options of the mode
+  and depth pickers no longer repeat the row's name (`default (update, recipe)`, not `mode: default (…)`), in both
+  shells. The TUI's pickers show their option again after the selection changes.
 
 ## v0.1.5 (2026-12-02)
 

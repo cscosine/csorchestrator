@@ -69,18 +69,24 @@ LIVE = "live"  # the run picker's value for the live run
 AS_SET = "-"  # a mode picker's value for no mode (Textual's Select has no None value)
 
 
-def _sections(rows: Sequence[StepRow]) -> RenderableType:
+NAME_WIDTH = 20
+"""The column of the field names: the same in the tables and on the rows of the choices, which line up with them."""
+
+
+def _sections(parts_of: Sequence[tuple[str | None, Sequence[presentation.Section]]]) -> RenderableType:
     """The details as tables: each step (its title), its sections, their fields (name, value, where from). Text
     only, never markup: a value may hold ``[debug]``."""
     parts: list[RenderableType] = []
-    for title, sections in presentation.selection_sections(rows):
-        parts.append(Text(title, style="bold"))
+    for title, sections in parts_of:
+        if title is not None:
+            parts.append(Text(title, style="bold"))
         table = Table(box=None, show_header=False, padding=(0, 1, 0, 0), expand=True)
-        table.add_column(no_wrap=True)
+        table.add_column(no_wrap=True, width=NAME_WIDTH - 1)
         table.add_column(ratio=2)
         table.add_column(ratio=1)
         for section in sections:
-            table.add_row(Text(section.title, style="dim underline"))
+            if section.title:
+                table.add_row(Text(section.title, style="dim underline"))
             for f in section.fields:
                 note = STYLES[Tone.CHANGED] if f.tone is Tone.CHANGED else "dim italic"
                 table.add_row(
@@ -90,6 +96,11 @@ def _sections(rows: Sequence[StepRow]) -> RenderableType:
                 )
         parts.append(table)
     return Group(*parts)
+
+
+def _id(choice: ChoiceField) -> str:
+    """The editor of a choice: ``step-mode``."""
+    return f"step-{choice.value}"
 
 
 def _value(option: Option) -> str:
@@ -241,11 +252,14 @@ class CsorchestratorTui(App[None]):
     #bar { height: auto; padding: 0 1; }
     #bar Select { width: 28; }
     #choices { height: auto; }
-    #choices Select { width: 1fr; }
+    .choice-row { height: auto; }
+    .choice-name { width: 20; color: $text-muted; }
+    .choice-row Select, .choice-row Input { width: 2fr; }
+    .choice-note { width: 1fr; padding-left: 1; color: $text-muted; text-style: italic; }
+    .choice-note.changed { color: magenta; text-style: bold; }
     #choices-reset { height: auto; }
     #choices-reset Button { margin-right: 1; }
-    #choices Input { width: 1fr; }
-    Input.pending { border: tall $warning; }
+    Input.pending { background: $warning 40%; }
     #bar #shown { width: 52; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
@@ -306,14 +320,19 @@ class CsorchestratorTui(App[None]):
             yield Tree[Keys](self.session.recipe.name, id="steps")
             with Vertical(id="side"):
                 with VerticalScroll(id="details-box"):
+                    yield Static(id="details-before")
+                    with Vertical(id="choices"):  # a row per choice of the selected checkouts: kept, shown for them
+                        for choice in ChoiceField:
+                            with Horizontal(id=f"row-{choice.value}", classes="choice-row"):
+                                yield Static(classes="choice-name")
+                                if choice in (ChoiceField.MODE, ChoiceField.DEPTH):
+                                    options = _options([("", None)])
+                                    yield Select(options, value=AS_SET, allow_blank=False, compact=True, id=_id(choice))
+                                else:
+                                    yield Input(compact=True, id=_id(choice))
+                                yield Static(classes="choice-note")
                     yield Static(presentation.SELECT_A_STEP, id="details")
                 yield Horizontal(id="actions")
-                with Horizontal(id="choices"):  # the selected checkouts' choices: kept, shown for checkouts only
-                    yield Select(_options([("", None)]), value=AS_SET, allow_blank=False, id="step-mode")
-                    yield Select(_options([("", None)]), value=AS_SET, allow_blank=False, id="step-depth")
-                with Horizontal(id="choices-text"):  # the placeholders are the selection's
-                    yield Input(id="step-ref")
-                    yield Input(id="step-path")
                 with Horizontal(id="choices-reset"):
                     for reset, label, tooltip in presentation.RESETS:
                         yield Button(label, id=f"choices-{reset.value}", tooltip=presentation.for_selection(tooltip))
@@ -531,13 +550,23 @@ class CsorchestratorTui(App[None]):
         details = self.query_one("#details", Static)
         actions = self.query_one("#actions", Horizontal)
         actions.remove_children()
+        before = self.query_one("#details-before", Static)
         rows = self._rows()
         self._details_lines = presentation.selection_details(rows)
+        before.display = False
         if not rows:
             details.update(presentation.SELECT_A_STEP)
             self._draw_step_mode(rows, locked=True)
             return
-        details.update(_sections(rows))
+        form = self._form()
+        if form is None:
+            details.update(_sections(presentation.selection_sections(rows)))
+        else:
+            around = presentation.around_choices(form, rows)
+            before.display = True
+            before.update(_sections(around.before))
+            details.update(_sections(around.after))
+            self._draw_rows(around.rows)
         locked = self.vm.running or self.vm.state().read_only
         buttons = [ActionButton(presentation.RETRY, None, disabled=locked, tooltip=presentation.retry_tip(rows))]
         buttons += [
@@ -553,8 +582,7 @@ class CsorchestratorTui(App[None]):
         while the user types."""
         form = self._form()
         shown = form is not None
-        self.query_one("#choices", Horizontal).display = shown
-        self.query_one("#choices-text", Horizontal).display = shown
+        self.query_one("#choices", Vertical).display = shown
         self.query_one("#choices-reset", Horizontal).display = shown
         resets = [self.query_one(f"#choices-{r.value}", Button) for r, _, _ in presentation.RESETS]
         disabled = locked if form is None else not form.enabled
@@ -562,7 +590,6 @@ class CsorchestratorTui(App[None]):
             widget.disabled = disabled
         if form is None:
             return
-        self._texts()[ChoiceField.PATH].display = ChoiceField.PATH in form.fields
         for choice, box in self._pickers().items():
             options = presentation.choice_options(form, rows, choice)
             with box.prevent(Select.Changed):
@@ -570,6 +597,8 @@ class CsorchestratorTui(App[None]):
                     self._options_shown[box.id] = options
                     box.set_options(_options(options))
                 box.value = _value(form.current(choice))
+                # the label drawn anew (Select does it only for another value); the reactive is the class attribute
+                box.mutate_reactive(Select.value)  # type: ignore[misc]
         for choice, text in self._texts().items():
             text.placeholder = presentation.choice_placeholder(rows, choice)
         if self._choices_for != form.keys:
@@ -579,6 +608,18 @@ class CsorchestratorTui(App[None]):
         if self._refs_shown != form.refs:  # also when the checkouts were read again after the selection
             self._refs_shown = form.refs
             self._texts()[ChoiceField.REF].suggester = SuggestFromList(form.refs, case_sensitive=True)
+
+    def _draw_rows(self, rows: Sequence[tuple[ChoiceField, presentation.Field | None]]) -> None:
+        """A row per choice: its name, its editor, where its value comes from (one checkout); the others hidden."""
+        shown = dict(rows)
+        for choice in ChoiceField:
+            row = self.query_one(f"#row-{choice.value}", Horizontal)
+            row.display = choice in shown
+            field = shown.get(choice)
+            row.query_one(".choice-name", Static).update(Text(field.name if field is not None else choice.value))
+            note = row.query_one(".choice-note", Static)
+            note.update(Text(field.note if field is not None else ""))
+            note.set_class(field is not None and field.tone is Tone.CHANGED, "changed")
 
     def _form(self) -> ChoicesForm | None:
         return self.vm.choices_form(*self.selected)

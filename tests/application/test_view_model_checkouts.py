@@ -310,12 +310,12 @@ def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
     alpha = vm.state().row(ALPHA)
     form = vm.choices_form(ALPHA)
     assert form is not None and presentation.choice_options(form, [alpha], ChoiceField.MODE)[:2] == [
-        ("mode: default (keep, profile mine)", None),
-        ("mode: update [recipe]", RECIPE_OPTION),
+        ("default (keep, profile mine)", None),
+        ("update [recipe]", RECIPE_OPTION),
     ]
     both = [alpha, vm.state().row(GAMMA)]
     assert presentation.choice_options(form, both, ChoiceField.DEPTH)[0] == (
-        "depth: default (the full history, recipe)",
+        "default (the full history, recipe)",
         None,
     )
 
@@ -323,7 +323,7 @@ def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
     alpha = vm.state().row(ALPHA)
     assert alpha.checkout is not None and (alpha.checkout.mode, alpha.checkout.ref) == (CheckoutMode.UPDATE, "dev")
     label = presentation.option_label([alpha], ChoiceField.MODE, None)
-    assert label == "mode: default (keep, profile mine)"  # below the choice
+    assert label == "default (keep, profile mine)"  # below the choice
 
     assert isinstance(vm.set_to_recipe(EVERY_FIELD, *CHECKOUTS), Done)
     for key in CHECKOUTS:

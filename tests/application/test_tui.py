@@ -230,11 +230,13 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             await _until(
                 pilot, lambda: "depth: the last commit (chosen here; recipe: the full history)" in _details(app)
             )
-            assert not app.query_one("#step-path", Input).display  # one folder, one checkout: not a group
+            assert not app.query_one("#row-path").display  # one folder, one checkout: not a group
+            assert app.query_one("#details-before", Static).display  # the group's title, its rows, then the steps
             tree.move_cursor(app._step_nodes[GAMMA])
             await pilot.pause()
             ref = app.query_one("#step-ref", Input)
-            assert app.query_one("#step-path", Input).display and ref.value == ""
+            assert app.query_one("#row-path").display and ref.value == ""
+            assert "ref" in str(app.query_one("#row-ref .choice-name", Static).render())  # on the row of its value
             ref.value = "main"
             await ref.action_submit()
             await _until(pilot, lambda: "ref: main (chosen here; recipe: v0.0.1)" in _details(app))

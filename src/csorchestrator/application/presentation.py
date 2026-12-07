@@ -9,6 +9,7 @@ from typing import assert_never
 from csorchestrator.application.checkouts import ChoiceField, Setting, Verdict, depth_text
 from csorchestrator.application.view_model import (
     ChoicesForm,
+    FormPlace,
     FromRecipe,
     GroupNode,
     Option,
@@ -115,6 +116,7 @@ def choice_options(form: ChoicesForm, rows: Sequence[StepRow], choice: ChoiceFie
 
 
 def option_label(rows: Sequence[StepRow], choice: ChoiceField, option: Option) -> str:
+    """An option as a picker shows it, on the row named by its choice (no ``mode:`` before it)."""
     name = choice.value
     match option:
         case None:
@@ -122,9 +124,9 @@ def option_label(rows: Sequence[StepRow], choice: ChoiceField, option: Option) -
         case FromRecipe():
             return _recipe_label(rows, name)
         case CheckoutMode():
-            return f"{name}: {option.value}"
+            return option.value
         case int():
-            return f"{name}: {depth_text(option or None)}"
+            return depth_text(option or None)
         case _:  # pragma: no cover - mypy proves every option is matched
             assert_never(option)
 
@@ -141,6 +143,34 @@ def choice_placeholder(rows: Sequence[StepRow], choice: ChoiceField) -> str:
             return ""
         case _:  # pragma: no cover - mypy proves every field is matched
             assert_never(choice)
+
+
+@dataclass(frozen=True)
+class AroundChoices:
+    """The details of the selection split around the rows of its choices: what comes before them, a row per
+    choice, what comes after. One checkout: its fields before its first choice, the choices on the rows of the
+    values they change (each with its field), the rest. Several: the group's title, a row per choice (no field),
+    every detail."""
+
+    before: Sequence[tuple[str | None, Sequence[Section]]]
+    rows: Sequence[tuple[ChoiceField, Field | None]]
+    after: Sequence[tuple[str | None, Sequence[Section]]]
+
+
+def around_choices(form: ChoicesForm, rows: Sequence[StepRow]) -> AroundChoices:
+    sections: list[tuple[str | None, list[Section]]] = list(selection_sections(rows))
+    if form.place is FormPlace.GROUP:
+        return AroundChoices([(choices_title(form), [])], [(c, None) for c in form.fields], sections)
+    (title, secs) = sections[0]
+    for i, section in enumerate(secs):
+        at = [j for j, f in enumerate(section.fields) if f.choice is not None and f.choice in form.fields]
+        if at:
+            first, last = at[0], at[-1]
+            before = [*secs[:i], Section(section.title, section.fields[:first])]
+            choices = [(f.choice, f) for f in section.fields[first : last + 1] if f.choice is not None]
+            after = [Section("", section.fields[last + 1 :]), *secs[i + 1 :]]
+            return AroundChoices([(title, before)], choices, [(None, after)])
+    return AroundChoices([(title, secs)], [], [])
 
 
 def choices_title(form: ChoicesForm) -> str:
@@ -164,18 +194,18 @@ def _settings(rows: Sequence[StepRow], name: str, *, defaults: bool) -> list[Set
 
 
 def _default_label(rows: Sequence[StepRow], name: str) -> str:
-    """``mode: default (update, recipe)``: what no choice here gives, and from where; ``(each its own)``."""
+    """``default (update, recipe)``: what no choice here gives, and from where; ``default (each its own)``."""
     found = {(s.value, s.origin.where) for s in _settings(rows, name, defaults=True)}
     if len(found) != 1:
-        return f"{name}: default (each its own)"
+        return "default (each its own)"
     ((value, where),) = found
-    return f"{name}: default ({value}, {where})"
+    return f"default ({value}, {where})"
 
 
 def _recipe_label(rows: Sequence[StepRow], name: str) -> str:
-    """``mode: update [recipe]``; ``[recipe] each its own``."""
+    """``update [recipe]``; ``[recipe] each its own``."""
     found = {s.recipe if s.recipe is not None else s.value for s in _settings(rows, name, defaults=False)}
-    return f"{name}: {found.pop()} [recipe]" if len(found) == 1 else f"{name}: [recipe] each its own"
+    return f"{found.pop()} [recipe]" if len(found) == 1 else "[recipe] each its own"
 
 
 class ProfileAction(StrEnum):

@@ -265,8 +265,8 @@ def test_a_group_of_checkouts_and_their_modes(
     window.step_ref.editingFinished.emit()
     _until(qt, lambda: "ref: main (chosen here; recipe: v0.0.1)" in window.details_text())
     assert window.step_ref.parentWidget() is holder  # drawn again in place: the editor never left its row
-    assert window.step_mode.itemText(0) == "mode: default (update, recipe)"
-    assert window.step_mode.itemText(1) == "mode: update [recipe]"
+    assert window.step_mode.itemText(0) == "default (update, recipe)"
+    assert window.step_mode.itemText(1) == "update [recipe]"
     window.reset_buttons[0].click()  # undo here: gamma's ref
     _until(qt, lambda: "ref: v0.0.1\n" in window.details_text())
     assert window.step_ref.text() == ""  # filled again
