@@ -10,10 +10,10 @@ row, not the tree.
 Questions are the UI's: a command that needs a confirmation (a destructive action) returns a ``Confirm`` with the
 question; the UI asks it and calls ``go()`` on a yes. The view-model never decides for the user.
 
-The tree keeps the recipe's order: the variants of a step id under it, and consecutive steps of one group (more
-than one) under the group. The mode of the checkouts is chosen here for the session, per checkout (a group: all of
-its checkouts), over the profile's and the developer's file; each checkout's row says how the next run does it,
-and how it is on disk (read again after each run).
+The tree is in the order the steps run (``plan.run_order``): the variants of a step id under it, and consecutive
+steps of one group (more than one) under the group. The mode of the checkouts is chosen here for the session, per
+checkout (a group: all of its checkouts), over the profile's and the developer's file; each checkout's row says how
+the next run does it, and how it is on disk (read again after each run).
 
 The selection is the view-model's too: the first step from the start, then the developer's (``select``); while the
 run is followed (``set_follow``, and every ``run``), the step that started last, told to the UI as a change.
@@ -44,6 +44,7 @@ from csorchestrator.application.checkouts import (
     depth_text,
     describe_state,
 )
+from csorchestrator.application.graph import Layout, layout
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -61,7 +62,7 @@ from csorchestrator.domain.events import (
     Stream,
 )
 from csorchestrator.domain.key import StepKey
-from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason
+from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason, run_order
 from csorchestrator.domain.profile import ALL, KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
@@ -291,7 +292,7 @@ class TreeNode:
 
 @dataclass(frozen=True)
 class GroupNode:
-    """Consecutive step ids of one group (at least two), in the recipe's order."""
+    """Consecutive step ids of one group (at least two), in the order they run."""
 
     group: str
     nodes: tuple[TreeNode, ...]
@@ -337,6 +338,7 @@ class ViewState:
 
     run: RunView
     tree: tuple[TreeItem, ...]
+    graph: Layout  # the steps in layers, each below the steps it needs
     rows: Mapping[StepKey, StepRow]
     profiles: tuple[Available, ...]
     history: tuple[Diagnostic, ...]  # runs whose record cannot be read
@@ -447,7 +449,7 @@ class RunViewModel:
         self._session = session
         self._wake = wake
         self._lock = threading.RLock()
-        steps = session.recipe.steps
+        steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
         self._rows: dict[StepKey, StepRow] = {
             s.key: StepRow(key=s.key, title=s.title, tags=s.tags, extras=s.extras) for s in steps
         }
@@ -456,6 +458,7 @@ class RunViewModel:
         for step in steps:
             ids.setdefault(step.id, []).append(step.key)
             groups.setdefault(step.id, step.group)
+        self._graph = layout(steps)
         self._tree = make_tree(tuple((TreeNode(i, tuple(keys)), groups[i]) for i, keys in ids.items()))
         self._logs: dict[StepKey, deque[LogLine]] = {key: deque(maxlen=LOG_LINES) for key in self._rows}
         self._run = RunView()
@@ -488,6 +491,7 @@ class RunViewModel:
             return ViewState(
                 run=viewed.run if viewed is not None else self._run,
                 tree=self._tree,
+                graph=self._graph,
                 rows=dict(viewed.rows if viewed is not None else self._rows),
                 profiles=self._session.available,
                 history=self._history,

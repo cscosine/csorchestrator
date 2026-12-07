@@ -36,9 +36,10 @@ DELETE = Action(
 @dataclass(frozen=True, kw_only=True)
 class Step:
     """One unit of work, identified by its ``key``: its id and its scope (the same id in two variants is two steps).
-    ``needs``: the ids of the steps it depends on, declared before it; in its own scope, else a common step.
-    ``group``: shown together with the steps of the same group just before or after it (the order is the recipe's,
-    never changed); a profile can select a group as a tag.
+    ``needs``: the ids of the steps it depends on, anywhere in the recipe; in its own scope, else a common step. The
+    steps run in the order of these needs (``plan.run_order``: the recipe's wherever they allow it; a cycle is an
+    error). ``group``: shown together with the steps of the same group just before or after it (a group never changes
+    the order); a profile can select a group as a tag.
 
     Nothing is checked here: ``make_plan`` validates the steps and reports every problem as a diagnostic. A kind of
     step adds its own rules by overriding ``validate``, and says what it writes by overriding ``claims``.

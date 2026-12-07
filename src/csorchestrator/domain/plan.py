@@ -1,10 +1,12 @@
 """The plan: what a run does, decided before it starts.
 
 ``make_plan`` validates the whole recipe, like a compiler, whatever the profile selects: each step's generic rules
-and its own (``Step.validate``), the claims of every step against each other, and the plan rules (any check across
-steps, given by the layers above). Then it applies the profile, and steps doing the same work are done once.
+and its own (``Step.validate``), the claims of every step against each other, the graph of ``needs`` (a cycle is an
+error), and the plan rules (any check across steps, given by the layers above). Then it puts the steps in the order
+of the graph (``run_order``), applies the profile, and steps doing the same work are done once.
 """
 
+import heapq
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -37,8 +39,8 @@ class PlanCode(StrEnum):
     STEP_TAG_INVALID = "step.tag.invalid"
     STEP_GROUP_INVALID = "step.group.invalid"
     STEP_ACTION_DUPLICATE = "step.action.duplicate"
-    STEP_NEEDS_ORDER = "step.needs.order"
     STEP_NEEDS_UNKNOWN = "step.needs.unknown"
+    NEEDS_CYCLE = "plan.needs.cycle"
     STEP_VALIDATE_CRASHED = "step.validate.crashed"
     STEP_CLAIMS_CRASHED = "step.claims.crashed"
     RULE_CRASHED = "plan.rule.crashed"
@@ -100,7 +102,7 @@ class PlanEntry:
 
 @dataclass(frozen=True, kw_only=True)
 class Plan:
-    """Every step of the recipe in its order, with what the profile decided for it."""
+    """Every step of the recipe in the order it runs (``run_order``), with what the profile decided for it."""
 
     profile: Profile
     entries: tuple[PlanEntry, ...]
@@ -133,6 +135,60 @@ def resolve_need(need: str, scope: Scope, keys: Iterable[StepKey]) -> StepKey | 
     """The step a ``needs`` entry names: the one of that id in the same scope, else the common one."""
     known = set(keys)
     return next((k for k in (StepKey(need, scope), StepKey(need, COMMON)) if k in known), None)
+
+
+def needed(step: Step, keys: Iterable[StepKey]) -> tuple[StepKey, ...]:
+    """The steps ``step`` needs, among ``keys`` (a need of no step left out: the validation reports it)."""
+    known = set(keys)
+    found = (resolve_need(need, step.scope, known) for need in step.needs)
+    return tuple(dict.fromkeys(k for k in found if k is not None))
+
+
+def run_order(steps: Sequence[Step]) -> Result[tuple[Step, ...]]:
+    """The steps in an order where each comes after the steps it needs: the recipe's order wherever the graph allows
+    it (a recipe already in order is kept as it is). A cycle of ``needs`` is an error naming its steps."""
+    keys = [s.key for s in steps]
+    index = {key: i for i, key in enumerate(keys)}
+    needs = {s.key: needed(s, keys) for s in steps}
+    waiting = {key: len(needs[key]) for key in keys}
+    dependents: dict[StepKey, list[StepKey]] = {key: [] for key in keys}
+    for key, before in needs.items():
+        for need in before:
+            dependents[need].append(key)
+    ready = [index[k] for k in keys if waiting[k] == 0]
+    heapq.heapify(ready)
+    ordered: list[Step] = []
+    while ready:
+        step = steps[heapq.heappop(ready)]
+        ordered.append(step)
+        for dependent in dependents[step.key]:
+            waiting[dependent] -= 1
+            if waiting[dependent] == 0:
+                heapq.heappush(ready, index[dependent])
+    if len(ordered) == len(steps):
+        return Result.success(tuple(ordered))
+    cycle = _a_cycle({k: needs[k] for k in keys if waiting[k] > 0})
+    names = " needs ".join(repr(k.describe()) for k in (*cycle, cycle[0]))
+    return Result.failure(
+        [
+            Diagnostic.error(
+                PlanCode.NEEDS_CYCLE,
+                f"a cycle of needs: {names}",
+                step=cycle[0],
+                hint="a step cannot need, even through others, a step that needs it",
+            )
+        ]
+    )
+
+
+def _a_cycle(left: dict[StepKey, tuple[StepKey, ...]]) -> tuple[StepKey, ...]:
+    """One cycle among ``left``, the steps the order could not place: each needs another of them."""
+    path: list[StepKey] = []
+    key = next(iter(left))
+    while key not in path:
+        path.append(key)
+        key = next(k for k in left[key] if k in left)
+    return tuple(path[path.index(key) :])
 
 
 def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> list[Diagnostic]:
@@ -183,14 +239,14 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
         diagnostics.append(
             Diagnostic.error(PlanCode.STEP_ACTION_DUPLICATE, f"two actions are named {name!r}", step=step.key)
         )
+    keys = [s.key for s in steps]
     for need in step.needs:
-        if resolve_need(need, step.scope, seen) is None:
-            known = any(s.id == need for s in steps)
+        if resolve_need(need, step.scope, keys) is None:
             diagnostics.append(
                 Diagnostic.error(
-                    PlanCode.STEP_NEEDS_ORDER if known else PlanCode.STEP_NEEDS_UNKNOWN,
-                    f"{step.key.describe()!r} needs {need!r}, "
-                    + ("declared after it" if known else "which is not a step of the recipe"),
+                    PlanCode.STEP_NEEDS_UNKNOWN,
+                    f"{step.key.describe()!r} needs {need!r}, which is not a step of the recipe"
+                    + (" in its scope or a common one" if any(s.id == need for s in steps) else ""),
                     step=step.key,
                 )
             )
@@ -220,6 +276,8 @@ def validate(steps: Sequence[Step], rules: Sequence[PlanRule] = ()) -> Result[di
         for claim in claims[step.key]:
             diagnostics += table.add(step.key, claim)
         seen.add(step.key)
+    if not any(d.code in (PlanCode.STEP_NEEDS_UNKNOWN, PlanCode.STEP_ID_DUPLICATE) for d in diagnostics):
+        diagnostics += run_order(steps).diagnostics
     for rule in rules:
         diagnostics += _apply(rule, steps)
     if any(d.level is Level.ERROR for d in diagnostics):
@@ -237,6 +295,7 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
     if resolved.value is None:
         return Result.failure([*validated.diagnostics, *resolved.diagnostics])
     chosen = resolved.value
+    steps = run_order(steps).value or ()  # validated: no cycle
 
     first: dict[tuple[type[Step], frozenset[Claim], tuple[Action, ...]], StepKey] = {}
     entries: list[PlanEntry] = []

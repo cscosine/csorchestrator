@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QToolBar,
     QToolButton,
     QTreeWidget,
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
 from csorchestrator.application import presentation
 from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.gui.discard import DiscardDialog
+from csorchestrator.application.gui.graph import GraphView
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
@@ -228,8 +230,13 @@ class MainWindow(QMainWindow):
         column.addWidget(self.choices)
         column.addWidget(self.log, stretch=2)
 
+        self.graph = GraphView(self.vm.state().graph, COLOURS, self._graph_clicked)
+        self.steps_tabs = QTabWidget()
+        self.steps_tabs.addTab(self.tree, presentation.STEPS_TAB)
+        self.steps_tabs.addTab(self.graph, presentation.GRAPH_TAB)
+        self.steps_tabs.setTabToolTip(1, presentation.GRAPH_TIP)
         splitter = QSplitter()
-        splitter.addWidget(self.tree)
+        splitter.addWidget(self.steps_tabs)
         splitter.addWidget(side)
         splitter.setSizes([450, 750])
         outer = QSplitter(Qt.Orientation.Vertical)
@@ -402,6 +409,7 @@ class MainWindow(QMainWindow):
             and self.tree.currentItem() is not self._items[selected[0]]
         ):
             self.tree.setCurrentItem(self._items[selected[0]])
+        self.graph.show_selection(selected)
 
     def _draw_all(self) -> None:
         for key in self._items:
@@ -424,6 +432,7 @@ class MainWindow(QMainWindow):
         item.setText(1, presentation.status_text(row))
         item.setText(2, presentation.duration(row.duration_s))
         item.setToolTip(0, "\n".join([row.title or row.label, *(s.describe() for s in changed)]))
+        self.graph.draw_step(row)
         colour = COLOURS[presentation.tone(row)]
         for column in range(3):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
@@ -858,6 +867,10 @@ class MainWindow(QMainWindow):
         run_id = self.shown.itemData(index)
         self._show(self.vm.view(run_id if isinstance(run_id, str) else None))
 
+    def _graph_clicked(self, key: StepKey) -> None:
+        """A box of the graph clicked: the step selected, as a click on its row of the tree."""
+        self.tree.setCurrentItem(self._items[key])
+
     def _follow_toggled(self, on: bool) -> None:
         self.vm.set_follow(on)
 
@@ -866,6 +879,7 @@ class MainWindow(QMainWindow):
         if not isinstance(keys, tuple) or keys == self.selected:  # the window's own move, or nothing new
             return
         self.vm.select(*keys)  # the user chose: the selection stays (Follow follows the run again)
+        self.graph.show_selection(self.selected)
         self._draw_follow()
         self._draw_details()
         self._draw_log()

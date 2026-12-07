@@ -81,6 +81,28 @@ def test_a_highlight_of_the_apps_own_move_is_never_the_users_choice(tmp_path: Pa
     asyncio.run(scenario())
 
 
+def test_the_graph_instead_of_the_tree(tmp_path: Path) -> None:
+    """v: the steps in layers instead of the tree, each line clickable; v again: the tree."""
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(smoke_session(tmp_path))
+        async with app.run_test(size=(160, 50)) as pilot:
+            graph, tree = app.query_one("#graph"), app.query_one("#steps", Tree)
+            assert not graph.display and tree.display
+            await pilot.press("v")
+            assert graph.display and not tree.display
+            text = str(app.query_one("#graph-lines", Static).render())
+            assert "build [debug]" in text and "← shell" in text
+            index = app._graph_keys.index(DEBUG)
+            await pilot.click("#graph-lines", offset=(6, index))
+            await pilot.pause()
+            assert app.selected == (DEBUG,) and not app.follow and "build [debug]" in _details(app)
+            await pilot.press("v")
+            assert not graph.display and tree.display and tree.cursor_node is app._step_nodes[DEBUG]
+
+    asyncio.run(scenario())
+
+
 def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
     session = smoke_session(tmp_path)
 

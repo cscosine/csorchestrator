@@ -75,6 +75,39 @@ def test_describe_a_profile(run: Cli) -> None:
     assert run("run", "-p", "nope") == ExitCode.INVALID
 
 
+def test_describe_the_graph(run: Cli) -> None:
+    assert run("describe", "--graph") == ExitCode.OK
+    layers = run.out.getvalue().splitlines()
+    assert layers[0] == "  1  sleep" and "  2  build [debug]        <- shell" in layers
+    assert "     repo/feature-update  <- cases" in layers
+    assert run("describe", "--graph", "mermaid") == ExitCode.OK
+    graph = run.out.getvalue()
+    assert graph.startswith("flowchart TD\n") and '    s1["shell<br/><small>Write a file</small>"]' in graph
+    assert "    s1 --> s3\n" in graph and "classDef" not in graph  # shell before build [debug]; no profile
+    assert run("describe", "--graph", "mermaid", "-p", "faults") == ExitCode.OK
+    assert "    class s0 skipped\n" in run.out.getvalue() and "    class s5 runs\n" in run.out.getvalue()
+
+
+CYCLE = """
+from csorchestrator.api.recipe import Recipe
+from csorchestrator.domain.step import Step
+
+
+def create_recipe() -> Recipe:
+    return Recipe(name="cycle", steps=(Step(id="a", needs=("b",)), Step(id="b", needs=("a",))))
+"""
+
+
+def test_a_cycle_fails_before_the_run(tmp_path: Path) -> None:
+    script = tmp_path / "cycle_project.py"
+    script.write_text(CYCLE, encoding="utf-8")
+    for command in (["describe"], ["describe", "--graph"], ["run"]):
+        err = io.StringIO()
+        assert main(["--recipe", str(script), *command], out=io.StringIO(), err=err) == ExitCode.INVALID
+        assert "a cycle of needs: 'a' needs 'b' needs 'a' [plan.needs.cycle]" in err.getvalue(), command
+    assert not (tmp_path / "_csw" / ".csorchestrator" / "runs").exists()
+
+
 def test_run_the_happy_steps(run: Cli) -> None:
     assert run("run", "-p", "happy") == ExitCode.OK
     assert (run.workspace / smoke_recipe.OUTPUT).read_text() == "smoke"

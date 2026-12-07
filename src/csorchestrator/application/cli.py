@@ -22,12 +22,13 @@ from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
+from csorchestrator.application.graph import layer_lines, layout, mermaid
 from csorchestrator.application.recipe_file import load_recipe
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
-from csorchestrator.domain.plan import Reused, Selected, Skipped
+from csorchestrator.domain.plan import Reused, Selected, Skipped, run_order
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
@@ -111,7 +112,20 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
     console.report(chosen.diagnostics)
     if chosen.value is None:
         return ExitCode.INVALID
-    steps = tuple(e.step for e in plan.entries) if plan is not None else chosen.value
+    if plan is not None:
+        steps = tuple(e.step for e in plan.entries)
+    else:
+        ordered = run_order(chosen.value)
+        console.report(ordered.diagnostics)
+        if ordered.value is None:
+            return ExitCode.INVALID
+        steps = ordered.value
+    if args.graph == "mermaid":
+        print(mermaid(steps, plan), end="", file=console.out, flush=True)
+        return ExitCode.OK
+    if args.graph == "layers":
+        print("\n".join(layer_lines(layout(steps))), file=console.out, flush=True)
+        return ExitCode.OK
     recipe = session.recipe
     lines = [f"recipe {recipe.name}: {len(recipe.steps)} step(s), workspace {session.workspace}"]
     if plan is None:
@@ -305,6 +319,14 @@ def _parser() -> argparse.ArgumentParser:
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
     describe.add_argument("--mode", choices=modes, help=mode_help)
+    describe.add_argument(
+        "--graph",
+        nargs="?",
+        const="layers",
+        choices=("layers", "mermaid"),
+        help="only the graph of the steps: in layers, each step under the ones it needs (default), or a Mermaid "
+        "diagram (with -p: what the profile runs)",
+    )
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
     clean_area = commands.add_parser("clean", help="delete an area of the workspace: the plan first, then asked")
     clean_area.add_argument("area", choices=[a.value for a in Area], help="src: the checkouts; all: the workspace")

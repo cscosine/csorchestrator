@@ -229,6 +229,15 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - Fix: a ref, depth, mode or folder chosen just after a run, while the checkouts are read again, is shown (the rows
   were drawn with the choices of before, on a slow disk); in the TUI, a run followed step by step no longer stops
   following on its own (the tree's highlight of an earlier step, handled late, was taken for the user's choice).
+- S2b: the graph. `needs` may name any step of the recipe, not only one declared before: the steps run after the
+  steps they need, in the recipe's order wherever the needs allow it (a recipe already in order runs as before); a
+  cycle of needs is an error before the run, naming its steps (`plan.needs.cycle`; `step.needs.order` is gone).
+  `describe`, the runs and the TUI / GUI tree follow that order.
+- S2b: the graph drawn. Each step in a layer one below the deepest step it needs. `describe --graph` prints the
+  layers, a step per line with the steps it needs; `describe --graph mermaid` a Mermaid diagram (with `-p`: what
+  the profile runs, skips, or leaves to another step). The GUI has a Graph tab beside the steps: a box per step,
+  coloured by its status, an arrow per need, a click selects the step. The TUI shows the layers instead of the tree
+  with `v`, coloured by status, a click on a line selects its step.
 
 ## v0.1.5 (2026-12-02)
 

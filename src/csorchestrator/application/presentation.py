@@ -622,7 +622,7 @@ def problem_counts(found: Sequence[Problem]) -> str:
 
 
 def problem_groups(state: ViewState, found: Sequence[Problem]) -> list[ProblemGroup]:
-    """The problems by group and step in the recipe's order; the run's own first. A step with none is left out."""
+    """The problems by group and step in the order of the tree; the run's own first. A step with none is left out."""
     by_key: dict[StepKey | None, list[Problem]] = {}
     for problem in found:
         by_key.setdefault(problem.key, []).append(problem)
@@ -721,6 +721,10 @@ YES, NO, OK, CANCEL, STAY, CLOSE = "Yes", "No", "OK", "Cancel", "Stay", "Close"
 STEP_COLUMNS = ("step", "status", "time")
 DETAIL_COLUMNS = ("", "value", "from")
 PROBLEM_COLUMNS = ("problem", "seen in", "code")
+STEPS_TAB = "Steps"
+GRAPH_TAB = "Graph"
+GRAPH_TIP = "each step below the steps it needs; click one to select it"
+NEEDS_ARROW = "←"
 
 
 def menu(label: str) -> str:
@@ -758,6 +762,7 @@ KEY_HELP = {
     "retry": "retry selection",
     "follow": "follow the run",
     "problems": "problems",
+    "graph": "steps / graph",
     "reread": "read the checkouts again",
     "quit": "quit",
     "cancel": "cancel",
@@ -775,3 +780,42 @@ OPEN_FOLDER = "Open folder"
 def delete_ticked(n: int) -> str:
     """The button deleting the ticked checkouts too."""
     return f"Delete the {n} ticked too" if n else "Delete the ticked ones too"
+
+
+def graph_box(row: StepRow) -> tuple[str, str]:
+    """A step in the graph: its name with its marks (as in the tree), then its status and time."""
+    mark = STATUS_MARKS[row.status] if row.status is not None else " "
+    name = f"{decision_mark(row.decision)} {mark} {row.label}" + (f" {CHANGED_MARK}" if changed(row) else "")
+    return name, "  ".join(p for p in (status_text(row), duration(row.duration_s)) if p)
+
+
+@dataclass(frozen=True)
+class GraphLine:
+    """A line of the graph as text (the TUI): the number of its layer on the first one, its step, the steps it
+    needs."""
+
+    layer: str
+    key: StepKey
+    text: str
+    needs: str
+    tone: Tone
+
+
+def graph_lines(state: ViewState) -> list[GraphLine]:
+    """The graph a step per line, under the number of its layer, with the steps it needs."""
+    names = {key: graph_box(state.row(key))[0] for layer in state.graph.layers for key in layer}
+    width = max((len(n) for n in names.values()), default=0)
+    lines: list[GraphLine] = []
+    for number, layer in enumerate(state.graph.layers, start=1):
+        for i, key in enumerate(layer):
+            needs = ", ".join(n.describe() for n in state.graph.needs[key])
+            lines.append(
+                GraphLine(
+                    layer=str(number) if i == 0 else "",
+                    key=key,
+                    text=names[key].ljust(width),
+                    needs=f"{NEEDS_ARROW} {needs}" if needs else "",
+                    tone=tone(state.row(key)),
+                )
+            )
+    return lines

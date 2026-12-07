@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from csorchestrator.api.recipe import Recipe
 from csorchestrator.application import view_model
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
@@ -26,6 +27,7 @@ from csorchestrator.domain.events import RunEvent, StepOutput, Stream
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import Sink
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.history import StepOutcome
@@ -417,3 +419,12 @@ def test_a_bug_starting_a_run_is_refused(ui: Ui, monkeypatch: pytest.MonkeyPatch
     assert isinstance(refused, Refused) and _codes(refused.diagnostics) == ["internal.error"]
     assert ui.vm.state().run.phase is RunPhase.FAILED and not ui.vm.running
     assert ui.vm.wait(0)
+
+
+def test_the_tree_shows_the_steps_in_the_order_they_run(tmp_path: Path) -> None:
+    steps = (Step(id="app", needs=("lib",)), Step(id="lib"), Step(id="other"))
+    session = Session.open(Recipe(name="r", steps=steps), tmp_path, tmp_path / "w").value
+    assert session is not None
+    vm = RunViewModel(session)
+    assert [n.keys for n in vm.state().tree] == [(StepKey("lib"),), (StepKey("app"),), (StepKey("other"),)]
+    assert vm.state().selected == (StepKey("lib"),)  # the first to run

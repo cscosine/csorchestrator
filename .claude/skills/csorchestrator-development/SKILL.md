@@ -66,7 +66,10 @@ foundation    file system, git, hashing, processes
   chosen steps. A kind whose steps do not depend on each other sets `concurrent = True`: the executor groups
   consecutive ones without `needs` between them (`engine.executor.concurrent_groups`).
 - `Step.group` is a view and a selection, never an order: the tree puts consecutive steps of one group (more than one)
-  under it (`view_model.make_tree`); the order stays the recipe's (`needs`).
+  under it (`view_model.make_tree`); the order is the graph's: `needs` may name any step, `domain.plan.run_order`
+  keeps the recipe's order wherever the needs allow it (a cycle fails `make_plan`); runs, `describe` and the tree
+  follow it. The layout in layers is `application.graph.layout` (`ViewState.graph`): `describe --graph` prints it
+  (`--graph mermaid`: a Mermaid diagram), the GUI draws it (`gui/graph.py`, the Graph tab), the TUI lists it (`v`).
 - Deleting: a step's own places come from its claims (`domain.step.DELETE`, done by `LocalBackend.handler_for` for
   every kind: a kind never writes its own delete); an area of the workspace is `engine.clean` (plan, then apply;
   git checkouts with local work kept). Both move a place aside first (`foundation.files.move_aside`), then delete:

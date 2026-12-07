@@ -7,7 +7,7 @@ from csorchestrator.domain.claims import Claim, ClaimCode, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
-from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason, make_plan
+from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason, make_plan, run_order
 from csorchestrator.domain.profile import (
     ALL,
     DEFAULT,
@@ -123,10 +123,26 @@ def test_step_errors_are_all_reported() -> None:
         "step.id.invalid",
         "step.action.invalid",
         "step.action.duplicate",
-        "step.needs.order",
         "step.needs.unknown",
         "step.id.duplicate",
     ]
+
+
+def test_the_steps_run_after_the_steps_they_need() -> None:
+    """The recipe's order wherever the graph allows it; a need declared later moves the step after it."""
+    steps = [Step(id="app", needs=("b",)), Step(id="x"), Step(id="b", needs=("a",)), Step(id="a"), Step(id="y")]
+    plan = make_plan(steps, ALL).value
+    assert plan is not None and [e.step.id for e in plan.entries] == ["x", "a", "b", "app", "y"]
+    in_order = [Step(id="a"), Step(id="b", needs=("a",)), Step(id="c")]
+    assert [s.id for s in run_order(in_order).value or ()] == ["a", "b", "c"]  # kept as it is
+
+
+def test_a_cycle_of_needs_fails_before_the_run() -> None:
+    steps = [Step(id="x"), Step(id="a", needs=("c",)), Step(id="b", needs=("a",)), Step(id="c", needs=("b",))]
+    result = make_plan(steps, ALL)
+    assert _codes(result.errors) == [PlanCode.NEEDS_CYCLE]
+    assert result.errors[0].message == "a cycle of needs: 'a' needs 'c' needs 'b' needs 'a'"
+    assert _codes(make_plan([Step(id="self", needs=("self",))], ALL).errors) == [PlanCode.NEEDS_CYCLE]
 
 
 @dataclass(frozen=True, kw_only=True)

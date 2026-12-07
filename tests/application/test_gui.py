@@ -11,6 +11,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QComboBox,
@@ -166,6 +167,28 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     window.clean_actions["history"].trigger()
     qt.processEvents()
     assert window.vm.state().row(SHELL).last is None
+    window.close()
+
+
+def test_the_graph_beside_the_tree(qt: QApplication, tmp_path: Path) -> None:
+    """A box per step, an arrow per need; the boxes drawn as the steps run; a click on one selects its step."""
+    window = MainWindow(smoke_session(tmp_path))
+    window.show()
+    window.steps_tabs.setCurrentWidget(window.graph)
+    boxes = window.graph.boxes
+    assert set(boxes) == set(window._items)
+    assert boxes[DEBUG].rect().left() > boxes[SHELL].rect().right()  # a layer to the right of the step it needs
+    assert boxes[SLEEP].pen().widthF() == 3.0  # the selection outlined
+    window.profile.setCurrentText("happy")
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    _until(qt, lambda: window.graph._names[RELEASE].text().startswith("+ ✔ build [release]"))
+    window.graph.viewport().update()
+    point = window.graph.mapFromScene(boxes[SHELL].rect().center())
+    QTest.mouseClick(window.graph.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert window.selected == (SHELL,) and not window.vm.state().follow
+    assert window.tree.currentItem() is window._items[SHELL]  # as a click on its row
+    assert boxes[SHELL].pen().widthF() == 3.0 and boxes[SLEEP].pen().widthF() == 1.0
     window.close()
 
 

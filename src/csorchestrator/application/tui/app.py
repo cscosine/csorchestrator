@@ -15,6 +15,7 @@ from enum import Enum
 from typing import ClassVar, assert_never
 
 from rich.console import Group, RenderableType
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 from textual import events, on
@@ -244,6 +245,7 @@ class CsorchestratorTui(App[None]):
                 ("t", "retry"),
                 ("f", "follow"),
                 ("p", "problems"),
+                ("v", "graph"),
                 ("g", "reread"),
                 ("q", "quit"),
             )
@@ -266,6 +268,7 @@ class CsorchestratorTui(App[None]):
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
     #steps { width: 45%; border: round $primary; }
+    #graph { width: 45%; border: round $primary; display: none; }
     #side { width: 55%; }
     #details-box { height: auto; max-height: 20; border: round $secondary; padding: 0 1; }
     #actions { height: auto; }
@@ -296,6 +299,7 @@ class CsorchestratorTui(App[None]):
         self._profile_menu: tuple[tuple[str, str], ...] = ()
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
         self._options_shown: dict[str | None, list[tuple[str, Option]]] = {}
+        self._graph_keys: list[StepKey] = []  # the step of each line of the graph
 
     # --- layout ---
 
@@ -321,6 +325,8 @@ class CsorchestratorTui(App[None]):
         yield Static(id="run-line")
         with Horizontal():
             yield Tree[Keys](self.session.recipe.name, id="steps")
+            with VerticalScroll(id="graph"):  # the steps in layers, instead of the tree (v)
+                yield Static(id="graph-lines")
             with Vertical(id="side"):
                 with VerticalScroll(id="details-box"):
                     yield Static(id="details-before")
@@ -439,6 +445,7 @@ class CsorchestratorTui(App[None]):
             if tree.cursor_node is not node:  # a highlight comes later, as a message
                 self._own_moves.append(selected)
                 tree.move_cursor(node)
+        self._draw_graph()
 
     def _draw_all(self) -> None:
         for key in self._step_nodes:
@@ -496,6 +503,7 @@ class CsorchestratorTui(App[None]):
         label = Text(line, style=STYLES[presentation.tone(row)])
         label.highlight_words([presentation.CHANGED_MARK], STYLES[Tone.CHANGED])
         self._step_nodes[key].set_label(label)
+        self._draw_graph()
         if key in self._groups:
             node, group = self._groups[key]
             node.set_label(Text(presentation.group_line(group, [state.row(k) for k in group.keys]), style="bold"))
@@ -710,6 +718,39 @@ class CsorchestratorTui(App[None]):
         if key is not None and key in self._step_nodes:
             self.query_one("#steps", Tree).move_cursor(self._step_nodes[key])
 
+    def action_graph(self) -> None:
+        """The steps as a graph instead of the tree, or back."""
+        graph = self.query_one("#graph", VerticalScroll)
+        graph.display = not graph.display
+        self.query_one("#steps", Tree).display = not graph.display
+        self._draw_graph()
+
+    @on(events.Click, "#graph-lines")
+    def _graph_clicked(self, event: events.Click) -> None:
+        """A line of the graph clicked: its step selected, as in the tree."""
+        if not 0 <= event.y < len(self._graph_keys):
+            return
+        self.vm.select(self._graph_keys[event.y])
+        self._show_selection()
+        self._draw_details()
+        self._draw_log()
+        self._draw_graph()
+
+    def _draw_graph(self) -> None:
+        """Drawn when shown: a step per line under the number of its layer (a click on a line selects its step)."""
+        if not self.query_one("#graph", VerticalScroll).display:
+            return
+        lines = presentation.graph_lines(self.vm.state())
+        self._graph_keys = [line.key for line in lines]
+        selected = set(self.selected)
+        text = Text()
+        for line in lines:
+            style = Style.parse(STYLES[line.tone] or "none") + Style(reverse=line.key in selected)
+            text.append(f"{line.layer:>2}  ")
+            text.append(line.text, style=style)
+            text.append(f"  {line.needs}".rstrip() + "\n", style=STYLES[Tone.MUTED])
+        self.query_one("#graph-lines", Static).update(text)
+
     def action_problems(self) -> None:
         box = self.query_one("#problems-box", Vertical)
         box.display = not box.display
@@ -840,6 +881,7 @@ class CsorchestratorTui(App[None]):
         if keys is None or keys == self.selected:  # nothing new
             return
         self.vm.select(*keys)  # the user chose: the selection stays (f follows the run again)
+        self._draw_graph()
         self._draw_details()
         self._draw_log()
 
