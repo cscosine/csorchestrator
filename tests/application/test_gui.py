@@ -252,7 +252,9 @@ def test_a_group_of_checkouts_and_their_modes(
     ]
     window.tree.setCurrentItem(window._items[GAMMA])
     qt.processEvents()
-    assert not window.step_path.isHidden() and "v0.0.1" in window.step_ref.completer().model().stringList()  # type: ignore[attr-defined]
+    assert not window.step_path.isHidden()
+    # the tags as the checkouts are read after the run (slower than the run's end on some runners)
+    _until(qt, lambda: "v0.0.1" in window.step_ref.completer().model().stringList())  # type: ignore[attr-defined]
     holder = window.step_ref.parentWidget()  # one checkout: each choice on the row of its value
     (checkout,) = [s for s in _children(window.details.topLevelItem(0)) if s.text(0) == "checkout"]  # type: ignore[arg-type]
     rows = {r.text(0): r for r in _children(checkout)}

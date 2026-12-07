@@ -342,6 +342,7 @@ class MainWindow(QMainWindow):
         self._details_items: list[tuple[QTreeWidgetItem, presentation.Field]] = []
         self.choices.hide()
         self._choices_for: tuple[StepKey, ...] | None = None
+        self._refs_shown: tuple[str, ...] | None = None
 
     def _item(self, parent: QTreeWidgetItem, key: StepKey) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent)
@@ -652,6 +653,8 @@ class MainWindow(QMainWindow):
             self._choices_for = form.keys
             for choice, text in self._texts.items():
                 text.setText(form.text(choice))
+        if self._refs_shown != form.refs:  # also when the checkouts were read again after the selection
+            self._refs_shown = form.refs
             self.step_ref.setCompleter(QCompleter(list(form.refs), self.step_ref))
 
     def _form(self) -> ChoicesForm | None:

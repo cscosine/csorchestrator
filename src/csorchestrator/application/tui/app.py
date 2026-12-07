@@ -265,6 +265,7 @@ class CsorchestratorTui(App[None]):
         self._runs_shown: tuple[str, ...] = ()
         self._profiles_shown: tuple[str, ...] = ()
         self._choices_for: Keys | None = None  # the selection the text fields were filled for
+        self._refs_shown: tuple[str, ...] | None = None
         self._details_lines: list[str] = []
         self._profile_menu: tuple[tuple[str, str], ...] = ()
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
@@ -567,6 +568,8 @@ class CsorchestratorTui(App[None]):
             self._choices_for = form.keys
             for choice, text in self._texts().items():
                 text.value = form.text(choice)
+        if self._refs_shown != form.refs:  # also when the checkouts were read again after the selection
+            self._refs_shown = form.refs
             self._texts()[ChoiceField.REF].suggester = SuggestFromList(form.refs, case_sensitive=True)
 
     def _form(self) -> ChoicesForm | None:
