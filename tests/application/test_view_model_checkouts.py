@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from csorchestrator.application import presentation
-from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
+from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
     RECIPE_OPTION,
+    CheckoutRow,
     Confirm,
     Discard,
     Done,
@@ -228,8 +229,8 @@ def test_the_choices_form_of_a_selection(tmp_path: Path) -> None:
     assert isinstance(vm.type_choice(ChoiceField.MODE, "keep", ALPHA), Refused)  # chosen from a list
 
     assert vm.checkout_keys() == CHECKOUTS
-    assert isinstance(vm.reset_choices(Reset.RECIPE, ALPHA), Done)
-    assert vm.choices_form(ALPHA).ref == "main"  # type: ignore[union-attr]  # the recipe's, chosen over every other
+    assert isinstance(vm.reset_choices(Reset.DEFAULTS, ALPHA), Done)
+    assert vm.choices_form(ALPHA).ref == ""  # type: ignore[union-attr]  # nothing chosen here
     assert isinstance(vm.reset_choices(Reset.UNDO, *vm.checkout_keys()), Done) and not vm.state().unsaved
 
     vm.undo_choices(*CHECKOUTS)
@@ -325,21 +326,60 @@ def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
     label = presentation.option_label([alpha], ChoiceField.MODE, None)
     assert label == "default (keep, profile mine)"  # below the choice
 
-    assert isinstance(vm.set_to_recipe(EVERY_FIELD, *CHECKOUTS), Done)
-    for key in CHECKOUTS:
-        assert not presentation.changed(vm.state().row(key)), key  # exactly the recipe
-    beta = vm.state().row(BETA).checkout
-    assert beta is not None and beta.local_path is None and beta.mode is CheckoutMode.UPDATE
-
-    done = vm.save_profile("recipe-again")
-    assert isinstance(done, Done)
-    text = (opened.project / LOCAL_FILE).read_text(encoding="utf-8")
-    assert "recipe_folder" not in text and str(mine.as_posix()) in text  # mine kept; the new one has no path
-    assert text.count("path =") == 1
-
-    vm.preview("mine")
     vm.set_checkout_ref("v0.0.1", BETA)
     assert isinstance(vm.undo_choices(*CHECKOUTS), Done)
     assert not vm.state().unsaved
     beta = vm.state().row(BETA).checkout
     assert beta is not None and beta.local_path == mine  # the profile's again
+
+
+def test_defaults_take_a_checkout_out_of_the_profile(tmp_path: Path) -> None:
+    """The scenario agreed for F2 (user, 2026-12-07): a profile edits alpha and beta; beta is also one's own checkout
+    in the developer's [repos], which is over every profile."""
+    session, _ = checkout_session(tmp_path)
+    mine = tmp_path / "mine"
+    (session.project / LOCAL_FILE).write_text(
+        f"[repos.beta]\npath = {str(mine.as_posix())!r}\n"
+        "[profiles.mine]\nselect = [{ all = true }]\n"
+        '[profiles.mine.repos.alpha]\nref = "dev"\nmode = "keep"\n'
+        '[profiles.mine.repos.beta]\nref = "main"\n',
+        encoding="utf-8",
+    )
+    opened = Session.open(session.recipe, session.project, session.workspace).value
+    assert opened is not None
+    vm = RunViewModel(opened)
+    vm.preview("mine")
+
+    def checkout(key: StepKey) -> CheckoutRow:
+        found = vm.state().row(key).checkout
+        assert found is not None
+        return found
+
+    assert (checkout(ALPHA).ref, checkout(ALPHA).mode) == ("dev", CheckoutMode.KEEP)
+    assert isinstance(vm.reset_choices(Reset.DEFAULTS, ALPHA), Done)
+    assert (checkout(ALPHA).ref, checkout(ALPHA).mode) == ("main", CheckoutMode.UPDATE)  # the recipe's
+    assert not presentation.changed(vm.state().row(ALPHA)) and vm.state().unsaved  # mine still names alpha
+    assert isinstance(vm.overwrite_profile(), Done) and not vm.state().unsaved
+    text = (opened.project / LOCAL_FILE).read_text(encoding="utf-8")
+    assert "[profiles.mine.repos.alpha]" not in text and "[profiles.mine.repos.beta]" in text
+    assert checkout(ALPHA).ref == "main"  # saved: the profile no longer names it
+
+    assert isinstance(vm.reset_choices(Reset.DEFAULTS, BETA), Done)
+    assert checkout(BETA).ref == "dev" and checkout(BETA).local_path == mine  # the recipe's ref; [repos] applies
+    assert isinstance(vm.reset_choices(Reset.UNDO, BETA), Done)
+    assert checkout(BETA).ref == "main" and not vm.state().unsaved  # in the profile again
+
+    assert isinstance(vm.set_checkout_workspace(True, BETA), Done)
+    assert checkout(BETA).local_path is None and vm.choices_form(BETA).workspace  # type: ignore[union-attr]
+    assert not vm.state().unsaved  # the session's only: no profile can say it
+    vm.set_checkout_depth(1, ALPHA)
+    assert isinstance(vm.save_profile("other"), Done)
+    text = (opened.project / LOCAL_FILE).read_text(encoding="utf-8")
+    assert "[profiles.other.repos.alpha]" in text and "[profiles.other.repos.beta]" in text
+    assert text.count("path =") == 1  # [repos.beta]'s: the workspace's folder is not saved
+    assert checkout(BETA).local_path is None  # and stays chosen for the session
+    assert isinstance(vm.set_checkout_workspace(False, BETA), Done) and checkout(BETA).local_path == mine
+
+    vm.reset_choices(Reset.DEFAULTS, BETA)
+    vm.preview("mine")  # another profile than the one edited: nothing taken out of it
+    assert checkout(BETA).ref == "main"

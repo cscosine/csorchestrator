@@ -23,7 +23,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList
-from textual.widgets import Button, Footer, Header, Input, RichLog, Select, Static, Tree
+from textual.widgets import Button, Checkbox, Footer, Header, Input, RichLog, Select, Static, Tree
 from textual.widgets.tree import TreeNode as UiNode
 
 from csorchestrator.application import presentation
@@ -255,6 +255,7 @@ class CsorchestratorTui(App[None]):
     .choice-row { height: auto; }
     .choice-name { width: 20; color: $text-muted; }
     .choice-row Select, .choice-row Input { width: 2fr; }
+    .choice-row Checkbox { width: auto; margin-left: 1; }
     .choice-note { width: 1fr; padding-left: 1; color: $text-muted; text-style: italic; }
     .choice-note.changed { color: magenta; text-style: bold; }
     #choices-reset { height: auto; }
@@ -330,6 +331,11 @@ class CsorchestratorTui(App[None]):
                                     yield Select(options, value=AS_SET, allow_blank=False, compact=True, id=_id(choice))
                                 else:
                                     yield Input(compact=True, id=_id(choice))
+                                if choice is ChoiceField.PATH:
+                                    tip = presentation.WORKSPACE_TIP
+                                    yield Checkbox(
+                                        presentation.WORKSPACE, compact=True, id="step-workspace", tooltip=tip
+                                    )
                                 yield Static(classes="choice-note")
                     yield Static(presentation.SELECT_A_STEP, id="details")
                 yield Horizontal(id="actions")
@@ -586,10 +592,13 @@ class CsorchestratorTui(App[None]):
         self.query_one("#choices-reset", Horizontal).display = shown
         resets = [self.query_one(f"#choices-{r.value}", Button) for r, _, _ in presentation.RESETS]
         disabled = locked if form is None else not form.enabled
-        for widget in (*self._pickers().values(), *self._texts().values(), *resets):
+        workspace = self.query_one("#step-workspace", Checkbox)
+        for widget in (*self._pickers().values(), *self._texts().values(), *resets, workspace):
             widget.disabled = disabled
         if form is None:
             return
+        with workspace.prevent(Checkbox.Changed):
+            workspace.value = form.workspace
         for choice, box in self._pickers().items():
             options = presentation.choice_options(form, rows, choice)
             with box.prevent(Select.Changed):
@@ -710,7 +719,14 @@ class CsorchestratorTui(App[None]):
         if request is not None:
             self._handle(request)
 
-    @on(Button.Pressed, "#choices-undo, #choices-recipe")
+    @on(Checkbox.Changed, "#step-workspace")
+    def _workspace(self, event: Checkbox.Changed) -> None:
+        form = self._form()
+        if form is not None and event.value != form.workspace:
+            self._handle(self.vm.set_checkout_workspace(event.value, *self.selected))
+            self._choices_for = None  # the folder field filled again: one's own checkout is no longer chosen
+
+    @on(Button.Pressed, "#choices-undo, #choices-defaults")
     def _reset_selected(self, event: Button.Pressed) -> None:
         if self._form() is not None:
             self._reset_choices(Reset(str(event.button.id).removeprefix("choices-")), self.selected)

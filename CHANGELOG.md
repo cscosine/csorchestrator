@@ -213,6 +213,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   in rows of their own under the group's title), with where each value comes from beside it. The options of the mode
   and depth pickers no longer repeat the row's name (`default (update, recipe)`, not `mode: default (…)`), in both
   shells. The TUI's pickers show their option again after the selection changes.
+- F2: Defaults replaces Recipe values: the selected checkouts are no longer edited, their choices made here taken
+  back and their entries taken out of the profile being edited (a Save writes it without them), so they follow the
+  recipe, then the developer's `[repos.<id>]`. Recipe values wrote the recipe's values as choices, so a saved profile
+  pinned copies of them. The folder row has "workspace folder": the workspace's folder over one's own checkout of
+  `[repos.<id>]`, for the session only (`[repos]` is over every profile, so no profile can say it; a Save keeps it).
 
 ## v0.1.5 (2026-12-02)
 

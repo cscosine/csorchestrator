@@ -19,6 +19,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QCompleter,
     QDialog,
@@ -328,8 +329,13 @@ class MainWindow(QMainWindow):
         self.path_editor = QWidget()
         path_row = QHBoxLayout(self.path_editor)
         path_row.setContentsMargins(0, 0, 0, 0)
+        self.step_workspace = QCheckBox(presentation.WORKSPACE)
+        self.step_workspace.setObjectName("step-workspace")
+        self.step_workspace.setToolTip(presentation.WORKSPACE_TIP)
+        self.step_workspace.toggled.connect(self._workspace_toggled)
         path_row.addWidget(self.step_path, stretch=1)
         path_row.addWidget(self.step_path_button)
+        path_row.addWidget(self.step_workspace)
         self._editors: dict[ChoiceField, QWidget] = {
             ChoiceField.REF: self.step_ref,
             ChoiceField.DEPTH: self.step_depth,
@@ -643,6 +649,10 @@ class MainWindow(QMainWindow):
         own = ChoiceField.PATH in form.fields
         self.step_path.setVisible(own)
         self.step_path_button.setVisible(own)
+        self.step_workspace.setVisible(own)
+        self.step_workspace.blockSignals(True)
+        self.step_workspace.setChecked(form.workspace)
+        self.step_workspace.blockSignals(False)
         for choice, text in self._texts.items():
             text.setPlaceholderText(presentation.choice_placeholder(rows, choice))
         for choice, box in ((ChoiceField.MODE, self.step_mode), (ChoiceField.DEPTH, self.step_depth)):
@@ -733,6 +743,10 @@ class MainWindow(QMainWindow):
         keys = self.vm.checkout_keys() if every else self.selected
         self._show(self.vm.reset_choices(reset, *keys))
         self._choices_for = None  # the text fields filled again
+
+    def _workspace_toggled(self, on: bool) -> None:
+        self._show(self.vm.set_checkout_workspace(on, *self.selected))
+        self._choices_for = None  # the folder field filled again: one's own checkout is no longer chosen
 
     def _typed(self, choice: ChoiceField) -> None:
         """Enter, or the editor left: the value typed applied (the view-model knows when it changed)."""

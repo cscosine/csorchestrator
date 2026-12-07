@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any, assert_never
 
 from csorchestrator.application.checkouts import (
-    EVERY_FIELD,
     CheckoutState,
     CheckoutView,
     ChoiceField,
@@ -77,7 +76,7 @@ from csorchestrator.engine.history import (
     RunState,
     StepOutcome,
 )
-from csorchestrator.engine.profiles import LOCAL_FILE, Available
+from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile
 
 LOG_LINES = 10_000
 """The lines of a step's log kept in memory; the whole log is in the run folder."""
@@ -106,8 +105,9 @@ class Reset(Enum):
 
     UNDO = "undo"
     """The choices made here taken back: as the profile and the developer's file say."""
-    RECIPE = "recipe"
-    """The recipe's values, over every other choice."""
+    DEFAULTS = "defaults"
+    """The step no longer edited: its choices made here taken back and its entry taken out of the profile being
+    edited (saved with it); the recipe, then the developer's file (``[repos.<id>]``)."""
 
 
 class FormPlace(Enum):
@@ -138,6 +138,9 @@ class ChoicesForm:
     """The ref chosen here for every selected checkout, when it is the same for all; else empty."""
     path: str
     """One's own checkout chosen here, for one checkout; else empty."""
+    workspace: bool = False
+    """The workspace's folder chosen here for every selected checkout, over one's own checkout (session only: the
+    developer's file is over every profile)."""
     refs: tuple[str, ...]
     """The branches and tags the selected checkouts know: what the ref editor suggests."""
 
@@ -241,6 +244,7 @@ class CheckoutRow:
     chosen_depth: int | None = None  # the depth chosen for it here (0: the full history)
     chosen_ref: str | None = None  # the ref chosen for it here
     chosen_path: Path | None = None  # one's own checkout chosen for it here
+    chosen_workspace: bool = False  # the workspace's folder chosen for it here, over one's own checkout
     known_refs: tuple[str, ...] = ()  # the branches and tags its clone knows: what a ref field suggests
     local_path: Path | None
     on_disk: str
@@ -463,6 +467,7 @@ class RunViewModel:
         self._runs: tuple[RecordedRun, ...] = ()
         self._viewed: _Viewed | None = None
         self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
+        self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
@@ -489,7 +494,7 @@ class RunViewModel:
                 runs=self._runs,
                 viewing=viewed.record.run_id if viewed is not None else None,
                 profile=self._profile.name if self._profile is not None else None,
-                unsaved=bool(self._chosen),
+                unsaved=self._unsaved(),
                 planned=self._planned if viewed is None else (),
                 own=self._session.own((self._profile or ALL).name),
                 selected=self._selected,
@@ -523,10 +528,10 @@ class RunViewModel:
                 return self._read_only()
             if self._run.phase.active:
                 return self._busy()
-            planned = self._session.plan(profile_name, None, self._choices())
-            if planned.value is None:
+            saved, planned = self._plan(profile_name)
+            if saved is None or planned.value is None:
                 return Refused(planned.diagnostics)
-            self._profile = planned.value.profile
+            self._profile = saved
             self._planned = planned.diagnostics
             self._apply_plan(planned.value, status=False)
         self._refresh_checkouts(disk=False)
@@ -564,11 +569,34 @@ class RunViewModel:
         with self._lock:
             self._follow = True
             self._pending.run = True  # the Follow button drawn again
-        planned = self._session.plan(profile_name, None, self._choices())
-        if planned.value is not None:
+        saved, planned = self._plan(profile_name)
+        if saved is not None and planned.value is not None:
             with self._lock:
-                self._profile = planned.value.profile
+                self._profile = saved
         return self._launch(planned)
+
+    def _plan(self, profile_name: str) -> tuple[Profile | None, Result[Plan]]:
+        """The profile as saved, and the plan of it as edited here (the checkouts taken out of it, the choices made
+        here). Another profile than the current one: nothing is taken out of it."""
+        found = find_profile(self._session.available, profile_name)
+        if found.value is None:
+            return None, Result.failure(found.diagnostics)
+        with self._lock:
+            if self._profile is None or self._profile.name != profile_name:
+                self._dropped.clear()
+            edited = _without(found.value, self._dropped)
+        return found.value, self._session.plan_for(edited, None, self._choices())
+
+    def _edited(self) -> Profile | None:
+        """The current profile as edited here: the checkouts taken out of it (Defaults) gone. Under the lock."""
+        return _without(self._profile, self._dropped) if self._profile is not None else None
+
+    def _unsaved(self) -> bool:
+        """Choices made here that a Save would keep (the workspace's folder alone is the session's), or a checkout
+        taken out of a profile that names it. Under the lock."""
+        named = {i for i, _ in self._profile.checkouts} if self._profile is not None else set()
+        kept = any(dataclasses.replace(c, recipe_folder=False) != CheckoutChoice() for c in self._chosen.values())
+        return kept or bool(self._dropped & named)
 
     def retry(self, *keys: StepKey) -> Request:
         """Run steps again (a step, or every variant of a step id), their default action alone."""
@@ -649,6 +677,7 @@ class RunViewModel:
             depth=depths.pop() if len(depths) == 1 else None,
             ref=(refs.pop() or "") if len(refs) == 1 else "",
             path=str(path) if path is not None else "",
+            workspace=all(c.chosen_workspace for c in checkouts),
             refs=tuple(sorted({ref for c in checkouts for ref in c.known_refs})),
         )
 
@@ -689,14 +718,32 @@ class RunViewModel:
         match reset:
             case Reset.UNDO:
                 return self.undo_choices(*keys)
-            case Reset.RECIPE:
-                return self.set_to_recipe(EVERY_FIELD, *keys)
+            case Reset.DEFAULTS:
+                return self.set_defaults(*keys)
             case _:  # pragma: no cover - mypy proves every reset is matched
                 assert_never(reset)
 
+    def set_checkout_workspace(self, on: bool, *keys: StepKey) -> Request:
+        """The workspace's folder for these checkouts, over one's own checkout (``[repos.<id>]``'s path); for this
+        session only: the developer's file is over every profile, so no profile can say it."""
+        said = "the workspace's folder" if on else "no folder chosen here"
+        return self._choose(keys, lambda c, _: dataclasses.replace(c, local_path=None, recipe_folder=on), said)
+
     def undo_choices(self, *keys: StepKey) -> Request:
-        """Take back every choice made here for these checkouts: as the profile and the developer's file say."""
+        """Take back every choice made here for these checkouts: as the profile and the developer's file say (a
+        checkout taken out of the profile by Defaults is in it again)."""
+        with self._lock:
+            self._dropped -= {k.id for k in keys}
         return self._choose(keys, lambda _, __: CheckoutChoice(), "no choice here")
+
+    def set_defaults(self, *keys: StepKey) -> Request:
+        """These checkouts no longer edited: the choices made here taken back and their entries taken out of the
+        profile being edited (a Save writes it without them): the recipe, then the developer's file."""
+        with self._lock:
+            known = all(k in self._rows and self._rows[k].checkout is not None for k in keys)
+            if known and keys and self._viewed is None:
+                self._dropped |= {k.id for k in keys}
+        return self._choose(keys, lambda _, __: CheckoutChoice(), "the defaults")
 
     def refresh_checkouts(self, *, background: bool = False) -> None:
         """Read the checkouts on disk again (the window got the focus: the developer may have changed them); not
@@ -773,6 +820,7 @@ class RunViewModel:
             return Refused(edited.diagnostics)
         with self._lock:
             self._session = edited.value
+            self._profile = renamed  # the same profile: what was taken out of it stays out
             self._pending.everything = True
         return self.preview(name)
 
@@ -797,15 +845,16 @@ class RunViewModel:
         """The choices made here dropped: the current profile as it is saved."""
         with self._lock:
             self._chosen.clear()
+            self._dropped.clear()
         self._refresh_checkouts(disk=False)
         self._notify()
         return Done("the choices made here dropped")
 
     def _with_choices(self) -> Profile:
-        """The current profile with the choices made here over its own (the recipe's folder: no path saved, only the
-        recipe is below a profile)."""
+        """The current profile as edited here, with the choices made here over its own (the workspace's folder: no
+        path saved; the developer's file is over every profile)."""
         with self._lock:
-            base = self._profile or ALL
+            base = self._edited() or ALL
             chosen = dict(self._chosen)
         own = dict(base.checkouts)
         merged = {
@@ -823,7 +872,9 @@ class RunViewModel:
             return Refused(saved.diagnostics)
         with self._lock:
             self._session = saved.value
-            self._chosen.clear()
+            # saved: the choices are in the profile now; the workspace's folder stays, the session's only
+            self._chosen = {i: CheckoutChoice(recipe_folder=True) for i, c in self._chosen.items() if c.recipe_folder}
+            self._dropped.clear()
             self._pending.everything = True
         return self.preview(current)
 
@@ -989,7 +1040,8 @@ class RunViewModel:
     def _with_modes(self, profile: Profile) -> Profile:
         """A retry or an extra keeps the checkout modes of the profile previewed or run."""
         with self._lock:
-            checkouts = self._profile.checkouts if self._profile is not None else ()
+            edited = self._edited()
+            checkouts = edited.checkouts if edited is not None else ()
         return dataclasses.replace(profile, checkouts=checkouts)
 
     def _refresh_checkouts(self, *, disk: bool, baseline: str | None = None) -> None:
@@ -997,7 +1049,7 @@ class RunViewModel:
         the lock). ``baseline``: what the states read now are (``the last run``): a later change on disk is shown as
         one since then."""
         with self._lock:
-            profile = self._profile
+            profile = self._edited()
         steps = self._session.steps(profile, None, self._choices()).value
         if steps is None:  # a choice for no checkout: the plan says it
             return
@@ -1026,6 +1078,7 @@ class RunViewModel:
                     chosen_depth=chosen.depth,
                     chosen_ref=chosen.ref,
                     chosen_path=chosen.local_path,
+                    chosen_workspace=chosen.recipe_folder,
                     known_refs=state.known_refs,
                     local_path=step.local_path,
                     on_disk=describe_state(state),
@@ -1340,3 +1393,8 @@ def _ran_with(step: Step, origins: Mapping[str, Origin]) -> tuple[RecordedSettin
 
 def _saved_on() -> str:
     return "saved by csorchestrator on " + datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _without(profile: Profile, dropped: Collection[str]) -> Profile:
+    """``profile`` without its choices for the checkouts ``dropped``."""
+    return dataclasses.replace(profile, checkouts=tuple((i, c) for i, c in profile.checkouts if i not in dropped))

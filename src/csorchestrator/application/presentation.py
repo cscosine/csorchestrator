@@ -186,6 +186,11 @@ DEPTH_TIP = "the commits fetched for the selected checkouts, over every other ch
 FOLDER = "Folder…"
 FOLDER_TIP = "choose the folder of your own checkout of it, used as it is"
 FOLDER_DIALOG = "Your own checkout"
+WORKSPACE = "workspace folder"
+WORKSPACE_TIP = (
+    "the workspace's folder, not your own checkout of cs-workspace.local.toml's [repos]: for this session only, "
+    "no profile can say it ([repos] is over every profile)"
+)
 
 
 def _settings(rows: Sequence[StepRow], name: str, *, defaults: bool) -> list[Setting]:
@@ -285,7 +290,11 @@ def leave_question(state: ViewState, leaving: str) -> str:
 
 RESETS: tuple[tuple[Reset, str, str], ...] = (
     (Reset.UNDO, "Undo here", "take back the choices made here: as the profile and the developer's file say"),
-    (Reset.RECIPE, "Recipe values", "the recipe's ref, depth, mode and folder, over every other choice"),
+    (
+        Reset.DEFAULTS,
+        "Defaults",
+        "no longer edited, here or by the profile (saved with it): the recipe, then cs-workspace.local.toml's [repos]",
+    ),
 )
 """The two resets of the choices, for the selection and for every checkout: a value, a label, a tooltip."""
 

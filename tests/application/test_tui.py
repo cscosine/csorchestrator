@@ -240,9 +240,9 @@ def test_a_group_of_checkouts_and_their_modes(tmp_path: Path) -> None:
             ref.value = "main"
             await ref.action_submit()
             await _until(pilot, lambda: "ref: main (chosen here; recipe: v0.0.1)" in _details(app))
-            await pilot.click("#choices-recipe")  # the recipe's values: gamma's ref
-            await _until(pilot, lambda: "ref: v0.0.1 (chosen here)\n" in _details(app))
-            assert ref.value == "v0.0.1"  # filled again: the recipe's, chosen here
+            await pilot.click("#choices-defaults")  # no longer edited: the recipe's ref
+            await _until(pilot, lambda: "ref: v0.0.1\n" in _details(app))
+            assert ref.value == ""  # filled again: nothing chosen here
             every = app.query_one("#every-choice", Select)
             every.value = "undo"  # every checkout: no choice here
             await _until(pilot, lambda: not app.vm.state().unsaved)
