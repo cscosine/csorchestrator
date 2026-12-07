@@ -15,6 +15,9 @@ than one) under the group. The mode of the checkouts is chosen here for the sess
 its checkouts), over the profile's and the developer's file; each checkout's row says how the next run does it,
 and how it is on disk (read again after each run).
 
+The selection is the view-model's too: the first step from the start, then the developer's (``select``); while the
+run is followed (``set_follow``, and every ``run``), the step that started last, told to the UI as a change.
+
 The last outcome of each step comes from the history of the runs: display only, never used to decide (B17). A past
 run can be shown instead of the live one (``view``): its steps, diagnostics and logs, read from its run folder; every
 command is refused meanwhile (read only), the live run goes on behind it.
@@ -329,6 +332,8 @@ class ViewState:
     unsaved: bool = False  # choices made here, in no profile yet (save_profile)
     planned: tuple[Diagnostic, ...] = ()  # the warnings of the plan previewed or run last
     own: bool = False  # the current profile is one of the developer's: it can be saved over, renamed, deleted
+    selected: tuple[StepKey, ...] = ()  # what the details show and the step commands act on
+    follow: bool = True  # the selection follows the running step, until the developer selects one
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
@@ -347,11 +352,12 @@ class Changes:
     run: bool = False
     steps: frozenset[StepKey] = frozenset()
     lines: Mapping[StepKey, tuple[LogLine, ...]] = field(default_factory=dict)
-    started: tuple[StepKey, ...] = ()  # the steps that started, in order: a UI following the run goes to the last
+    started: tuple[StepKey, ...] = ()  # the steps that started, in order
+    selection: bool = False  # the view-model moved the selection (following the run): the UI shows it
 
     @property
     def empty(self) -> bool:
-        return not (self.everything or self.run or self.steps or self.lines)
+        return not (self.everything or self.run or self.steps or self.lines or self.selection)
 
 
 @dataclass(frozen=True)
@@ -401,11 +407,12 @@ class _Pending:
         self.steps: set[StepKey] = set()
         self.lines: dict[StepKey, deque[LogLine]] = {}
         self.started: list[StepKey] = []
+        self.selection = False
         self.woken = False  # the UI was woken for these changes
 
     @property
     def empty(self) -> bool:
-        return not (self.everything or self.run or self.steps or self.lines)
+        return not (self.everything or self.run or self.steps or self.lines or self.selection)
 
     def take(self) -> Changes:
         changes = Changes(
@@ -414,8 +421,9 @@ class _Pending:
             steps=frozenset(self.steps),
             lines={key: tuple(lines) for key, lines in self.lines.items()},
             started=tuple(self.started),
+            selection=self.selection,
         )
-        self.everything, self.run, self.woken = False, False, False
+        self.everything, self.run, self.woken, self.selection = False, False, False, False
         self.steps, self.lines, self.started = set(), {}, []
         return changes
 
@@ -450,6 +458,9 @@ class RunViewModel:
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
         self._baseline_when = ""
         self._refreshing = False
+        first = next(iter(self._rows), None)
+        self._selected: tuple[StepKey, ...] = (first,) if first is not None else ()  # the first step, from the start
+        self._follow = True
         self._load_last()
         self._refresh_checkouts(disk=True, baseline="the window opened")
         self._pending = _Pending()  # the first state is drawn whole: nothing changed yet
@@ -471,6 +482,8 @@ class RunViewModel:
                 unsaved=bool(self._chosen),
                 planned=self._planned if viewed is None else (),
                 own=self._session.own((self._profile or ALL).name),
+                selected=self._selected,
+                follow=self._follow,
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -510,10 +523,37 @@ class RunViewModel:
         self._notify()
         return Done(f"profile {profile_name}: {len(planned.value.selected)} step(s) would run")
 
+    def select(self, *keys: StepKey) -> None:
+        """The developer selects steps (a step, the variants of a step id, a group): the selection stays there,
+        the run is no longer followed. The UI draws it at once: no change is told for it."""
+        with self._lock:
+            known = tuple(k for k in keys if k in self._rows)
+            if known and known != self._selected:
+                self._selected, self._follow = known, False
+
+    def set_follow(self, on: bool) -> None:
+        """Follow the run (the selection on the step that started last; at once on the one running), or not."""
+        with self._lock:
+            self._follow = on
+            running = next((k for k, r in self._rows.items() if r.status is StepStatus.RUNNING), None)
+            if on and running is not None and self._viewed is None:
+                self._move_selection(running)
+        self._notify()
+
+    def _move_selection(self, key: StepKey) -> None:
+        """Following the run (under the lock): the selection on ``key``, told to the UI."""
+        if self._selected != (key,):
+            self._selected = (key,)
+            self._pending.selection = True
+
     def run(self, profile_name: str) -> Request:
+        """Run a profile; the run is followed again."""
         refused = self._refused()
         if refused is not None:
             return refused
+        with self._lock:
+            self._follow = True
+            self._pending.run = True  # the Follow button drawn again
         planned = self._session.plan(profile_name, None, self._choices())
         if planned.value is not None:
             with self._lock:
@@ -1092,6 +1132,8 @@ class RunViewModel:
             case StepStarted(step=step, action=action):
                 self._update(dataclasses.replace(self._rows[step], status=StepStatus.RUNNING, action=action))
                 self._pending.started.append(step)
+                if self._follow and self._viewed is None:  # even when it ends at once: a fast step is still shown
+                    self._move_selection(step)
             case StepOutput(step=step, line=line, stream=stream):
                 row = self._rows[step]
                 logged = LogLine(action=row.action or "", text=line, stream=stream)

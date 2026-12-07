@@ -111,6 +111,31 @@ def test_preview_a_profile(ui: Ui) -> None:
     assert isinstance(refused, Refused) and _codes(refused.diagnostics) == ["profile.unknown"]
 
 
+def test_the_selection_follows_the_run_until_one_is_chosen(ui: Ui) -> None:
+    state = ui.vm.state()
+    assert state.selected == (SLEEP,) and state.follow  # the first step, from the start
+    ui.vm.select(StepKey("nope"))  # not a step: nothing changes
+    assert ui.vm.state().selected == (SLEEP,) and ui.vm.state().follow
+    ui.vm.select(SHELL)
+    assert ui.vm.state().selected == (SHELL,) and not ui.vm.state().follow
+    assert ui.vm.take_changes().empty  # the user's choice: the UI draws it at once
+
+    release = StepKey("build", PerVariant(Variant("release")))
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS  # a run is followed again
+    assert ui.vm.state().follow and ui.vm.state().selected == (release,)  # the last step that started
+    assert ui.vm.take_changes().selection
+
+    ui.vm.select(DEBUG, release)  # the variants of a step id
+    ui.vm.set_follow(True)  # nothing running: the selection stays
+    assert ui.vm.state().selected == (DEBUG, release) and ui.vm.state().follow
+    ui.vm.set_follow(False)
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    ui.vm.select(SLEEP)
+    ui.vm.view(ui.vm.state().runs[0].run_id)  # a past run shown: the live run is not followed
+    ui.vm.set_follow(True)
+    assert ui.vm.state().selected == (SLEEP,)
+
+
 def test_a_happy_run(ui: Ui) -> None:
     assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
     assert ui.wakes == 1  # 2000 lines and many steps: one wake until the UI takes the changes

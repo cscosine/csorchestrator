@@ -201,6 +201,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - F1a: the choices of the selected checkouts are the view-model's (`choices_form`: which editors, where, their
   values, whether a typed value is pending; `pick_choice`, `type_choice` apply them); the TUI and the GUI only draw
   it, with the same placeholders. A past run shown has no choices, only its details.
+- F1b: the selection and Follow are the view-model's (`ViewState.selected`, `follow`; `select`, `set_follow`; a run
+  follows again): the TUI and the GUI move their cursor where it says, and tell it the user's choice.
 
 ## v0.1.5 (2026-12-02)
 

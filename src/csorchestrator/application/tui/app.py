@@ -47,7 +47,6 @@ from csorchestrator.application.view_model import (
     RunViewModel,
     Started,
     StepRow,
-    StepStatus,
     TreeNode,
 )
 from csorchestrator.domain.diagnostic import Level
@@ -260,8 +259,6 @@ class CsorchestratorTui(App[None]):
         super().__init__()
         self.session = session
         self.vm = RunViewModel(session, wake=self._wake)
-        self.selected: Keys = ()
-        self.follow = True  # the selection follows the running step, until the user selects one
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
         self._variants: set[StepKey] = set()  # drawn under their step id
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
@@ -337,9 +334,7 @@ class CsorchestratorTui(App[None]):
                 case _:  # pragma: no cover - mypy proves every item is matched
                     assert_never(item)
         self._handle(self.vm.preview(ALL.name))
-        first = next(iter(self._step_nodes), None)
-        if first is not None:  # the cursor starts on the first step: it is the selection
-            self._select(first)
+        self._show_selection()  # the view-model's first step
         self._draw_all()
 
     def _add_node(self, parent: UiNode[Keys], node: TreeNode) -> None:
@@ -361,9 +356,20 @@ class CsorchestratorTui(App[None]):
     def _take(self) -> None:
         self._draw(self.vm.take_changes())
 
+    @property
+    def selected(self) -> Keys:
+        return self.vm.state().selected
+
+    @property
+    def follow(self) -> bool:
+        return self.vm.state().follow
+
     def _draw(self, changes: Changes) -> None:
-        followed = self._follow(changes.started)
-        if changes.everything or followed:  # the whole log is drawn from the view-model: the new lines are in it
+        if changes.selection:
+            self._show_selection()
+        if (
+            changes.everything or changes.selection
+        ):  # the whole log is drawn from the view-model: the new lines are in it
             if changes.everything:
                 self._draw_all()
                 return
@@ -385,19 +391,12 @@ class CsorchestratorTui(App[None]):
         for row in rows:
             self._write_log(changes.lines.get(row.key, ()), presentation.log_prefix(row, rows))
 
-    def _follow(self, started: tuple[StepKey, ...]) -> bool:
-        """Following the run: select the last step that started (even when it has ended since: a fast step is still
-        shown); True when the selection moved."""
-        if not self.follow or self.vm.state().read_only or not started or (started[-1],) == self.selected:
-            return False
-        self._select(started[-1])
-        return True
-
-    def _select(self, key: StepKey) -> None:
-        """Select a step from the app (following the run). The selection is set first: the highlight the cursor's move
-        causes names it, and is not taken for the user's choice."""
-        self.selected = (key,)
-        self.query_one("#steps", Tree).move_cursor(self._step_nodes[key])
+    def _show_selection(self) -> None:
+        """The tree's cursor on the view-model's selection, when it is one step (the view-model's move: the highlight
+        it causes names the selection, and is not taken for the user's choice)."""
+        selected = self.selected
+        if len(selected) == 1 and selected[0] in self._step_nodes:
+            self.query_one("#steps", Tree).move_cursor(self._step_nodes[selected[0]])
 
     def _draw_all(self) -> None:
         for key in self._step_nodes:
@@ -763,14 +762,12 @@ class CsorchestratorTui(App[None]):
         keys = event.node.data
         if keys is None or keys == self.selected:  # the app's own move, or nothing new
             return
-        self.follow = False  # the user chose: the selection stays (f follows the run again)
-        self.selected = keys
+        self.vm.select(*keys)  # the user chose: the selection stays (f follows the run again)
         self._draw_details()
         self._draw_log()
 
     @on(Button.Pressed, "#run")
     def action_run(self) -> None:
-        self.follow = True
         self._handle(self.vm.run(str(self.query_one("#profile", Select).value)))
 
     @on(Button.Pressed, "#stop")
@@ -785,12 +782,7 @@ class CsorchestratorTui(App[None]):
         self.vm.refresh_checkouts(background=True)
 
     def action_follow(self) -> None:
-        self.follow = True
-        running = [k for k, r in self.vm.state().rows.items() if r.status is StepStatus.RUNNING]
-        if running:
-            self._select(running[0])
-            self._draw_details()
-            self._draw_log()
+        self.vm.set_follow(True)
 
     @on(Select.Changed, "#clean")
     def _clean(self, event: Select.Changed) -> None:
