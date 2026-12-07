@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from csorchestrator.domain.checkout import Checkout, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutMode, Submodules, describe_submodules
 from csorchestrator.domain.step import Step
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.git import Git, GitFailed, RepoState, is_shallow
@@ -226,6 +226,11 @@ def checkout_view(checkout: CheckoutState, recipe: Checkout, origins: Origins | 
             Setting("repository", step.url),
             setting("ref", step.ref, recipe.ref, ChoiceField.REF),
             setting("depth", depth_text(step.depth), depth_text(recipe.depth), ChoiceField.DEPTH),
+            *(
+                (Setting("submodules", describe_submodules(step.submodules)),)
+                if step.submodules is not Submodules.NONE
+                else ()
+            ),
             setting("mode", step.mode.value, recipe.mode.value, ChoiceField.MODE),
             folder,
         ),

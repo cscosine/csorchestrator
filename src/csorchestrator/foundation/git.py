@@ -259,6 +259,27 @@ class Git:
                 return done
         return None
 
+    def submodules_update(
+        self, folder: Path, paths: Sequence[str], *, depth: int | None = None, force: bool = False
+    ) -> None | GitError:
+        """The submodules at ``paths`` (none named: all of them), each with its own, at the commits the checkout pins:
+        their URLs synced from ``.gitmodules``, cloned or fetched (``depth``: shallow), checked out (``force``: local
+        changes dropped). The credential of the checkout goes to them too (same host)."""
+        pathspec = ["--", *paths] if paths else []
+        update = ["submodule", "update", "--init", "--recursive", "--progress"]
+        update += [*(["--force"] if force else []), *([f"--depth={depth}"] if depth is not None else []), *pathspec]
+        for args in (["submodule", "sync", "--recursive", "--quiet", *pathspec], update):
+            done = self.run(args, folder)
+            if isinstance(done, GitFailed | Stopped):
+                return done
+        return None
+
+    def submodules_reset(self, folder: Path) -> None | GitError:
+        """In every submodule checked out (recursively): the files as its commit, no untracked or ignored file."""
+        command = "git reset --hard --quiet && git clean -xdff --quiet"
+        done = self.run(["submodule", "foreach", "--recursive", "--quiet", command], folder)
+        return done if isinstance(done, GitFailed | Stopped) else None
+
     def set_upstream(self, folder: Path, branch: str, upstream: str) -> None | GitError:
         done = self._query(["branch", "--quiet", f"--set-upstream-to={upstream}", branch], folder)
         return done if isinstance(done, GitFailed | Stopped) else None

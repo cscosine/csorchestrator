@@ -13,7 +13,7 @@ from csorchestrator.application.checkouts import (
     depth_text,
     next_run,
 )
-from csorchestrator.domain.checkout import Checkout, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutMode, Submodules
 from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 FOLDER = PurePosixPath("src/repo")
@@ -95,3 +95,13 @@ def test_the_preview_shows_the_recipes_values_a_choice_changed(tmp_path: Path, r
     here = checkout_view(state, recipe, {"mode": Origin(Source.HERE, "chosen here")})
     assert here.lines()[3] == "mode: keep (chosen here; recipe: update)"
     assert depth_text(3) == "the last 3 commits"
+
+
+def test_the_preview_names_the_submodules_a_checkout_brings(tmp_path: Path, repo: TestRepo) -> None:
+    step = _step(repo, submodules=(PurePosixPath("ext/a"), PurePosixPath("ext/b")))
+    (state,) = checkout_states([step], tmp_path)
+    assert checkout_view(state, step).lines()[3] == "submodules: ext/a, ext/b"
+    (state,) = checkout_states([_step(repo, submodules=Submodules.ALL)], tmp_path)
+    assert "submodules: all" in checkout_view(state, state.step).lines()
+    (state,) = checkout_states([_step(repo)], tmp_path)
+    assert not any(line.startswith("submodules") for line in checkout_view(state, state.step).lines())

@@ -9,6 +9,7 @@ from csorchestrator.domain.checkout import (
     CheckoutChoice,
     CheckoutCode,
     CheckoutMode,
+    Submodules,
     choose_checkouts,
 )
 from csorchestrator.domain.claims import ClaimCode
@@ -36,11 +37,26 @@ def _checkout(step_id: str = "core", **fields: object) -> Checkout:
         ({"folder": PurePosixPath("src/../..")}, CheckoutCode.FOLDER),
         ({"folder": PurePosixPath(".")}, CheckoutCode.FOLDER),
         ({"depth": 0}, CheckoutCode.DEPTH),
+        ({"submodules": ()}, CheckoutCode.SUBMODULES),
+        ({"submodules": (PurePosixPath("/ext/a"),)}, CheckoutCode.SUBMODULES),
+        ({"submodules": (PurePosixPath("ext/../../a"),)}, CheckoutCode.SUBMODULES),
+        ({"submodules": (PurePosixPath("."),)}, CheckoutCode.SUBMODULES),
     ],
 )
 def test_the_rules_of_a_checkout(fields: dict[str, object], code: CheckoutCode) -> None:
     assert [d.code for d in _checkout("core", **fields).validate()] == [code]
     assert _checkout().validate() == ()
+
+
+def test_the_submodules_of_a_checkout_are_in_its_settings_and_its_claim() -> None:
+    assert [k for k, _ in _checkout().settings()] == ["repository", "ref", "depth", "mode", "folder"]
+    some = _checkout(submodules=(PurePosixPath("ext/a"), PurePosixPath("ext/b")))
+    assert some.validate() == ()
+    assert some.settings()[-1] == ("submodules", "ext/a, ext/b")
+    assert _checkout(submodules=Submodules.ALL).settings()[-1] == ("submodules", "all")
+    assert "submodules all" in _checkout(submodules=Submodules.ALL).claims()[0].content
+    result = make_plan([_checkout("a"), _checkout("b", submodules=Submodules.ALL)], ALL)
+    assert [d.code for d in result.errors] == [ClaimCode.CONFLICT]
 
 
 def test_the_same_repository_in_ssh_and_https_is_the_same_work() -> None:

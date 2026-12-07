@@ -7,7 +7,7 @@ from csorchestrator.backends.builtin import LOCAL
 from csorchestrator.backends.local import LocalBackend, LocalCode
 from csorchestrator.backends.local_checkout import CheckoutRunCode, _Checkout, run_checkout
 from csorchestrator.backends.local_delete import DeleteCode
-from csorchestrator.domain.checkout import DIFF, RESET, STATUS, Checkout, CheckoutMode
+from csorchestrator.domain.checkout import DIFF, RESET, STATUS, Checkout, CheckoutMode, Submodules
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.events import RunEvent, StepOutput
@@ -337,6 +337,105 @@ def test_the_read_only_extras_of_a_missing_checkout_warn(tmp_path: Path, repo: T
 
 
 # --- the token of a private repository ---
+
+
+# --- submodules ---
+
+
+class SuperRepo:
+    """A bare ``origin`` whose ``main`` pins two submodules, ``ext/a`` and ``ext/b`` (each with ``FILE.txt``,
+    ``a1`` / ``b1``); ``pin`` moves one to a new commit of its own."""
+
+    def __init__(self, root: Path) -> None:
+        self.subs: dict[str, Path] = {}
+        for name in ("a", "b"):
+            sub = make_test_repo(root / name)
+            git(sub.work, "checkout", "--quiet", "main")
+            commit_file(sub.work, "FILE.txt", f"{name}1", f"{name}1")
+            git(sub.work, "push", "--quiet", "origin", "main")
+            self.subs[name] = sub.work
+        self.origin = make_test_repo(root / "super-remote")
+        self.work = self.origin.work
+        git(self.work, "checkout", "--quiet", "main")
+        for name in ("a", "b"):
+            git(self.work, "submodule", "--quiet", "add", str(root / name / "origin.git"), f"ext/{name}")
+        git(self.work, "commit", "--quiet", "-m", "submodules")
+        git(self.work, "push", "--quiet", "origin", "main")
+
+    def pin(self, name: str, text: str) -> None:
+        commit_file(self.subs[name], "FILE.txt", text, text)
+        git(self.subs[name], "push", "--quiet", "origin", "main")
+        module = self.work / "ext" / name
+        git(module, "pull", "--quiet", "origin", "main")
+        git(self.work, "commit", "--quiet", "-am", f"pin {text}")
+        git(self.work, "push", "--quiet", "origin", "main")
+
+
+@pytest.fixture
+def modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SuperRepo:
+    for key, value in {"COUNT": "1", "KEY_0": "protocol.file.allow", "VALUE_0": "always"}.items():
+        monkeypatch.setenv(f"GIT_CONFIG_{key}", value)  # submodules from local paths (git 2.38.1 and later)
+    return SuperRepo(tmp_path / "remotes")
+
+
+def _module(workspace: Path, name: str) -> str | None:
+    file = workspace / FOLDER / "ext" / name / "FILE.txt"
+    return file.read_text(encoding="utf-8") if file.exists() else None
+
+
+def _with_modules(modules: SuperRepo, **fields: object) -> Checkout:
+    return Checkout(id="repo", url=modules.origin.url, ref="main", folder=FOLDER, **fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("submodules", "seen"),
+    [
+        (Submodules.NONE, (None, None)),
+        (Submodules.ALL, ("a1", "b1")),
+        ((PurePosixPath("ext/b"),), (None, "b1")),
+    ],
+)
+def test_a_clone_brings_the_chosen_submodules_at_their_pins(
+    tmp_path: Path, modules: SuperRepo, submodules: object, seen: tuple[str | None, str | None]
+) -> None:
+    workspace = tmp_path / "w"
+    run = Run(workspace, _with_modules(modules, submodules=submodules, depth=1))
+    assert run.result.ok, run.result.diagnostics
+    assert (_module(workspace, "a"), _module(workspace, "b")) == seen
+    assert any(line.startswith("submodules ") for line in run.log) is (submodules is not Submodules.NONE)
+
+
+def test_update_moves_the_submodules_to_their_new_pins(tmp_path: Path, modules: SuperRepo) -> None:
+    workspace = tmp_path / "w"
+    assert Run(workspace, _with_modules(modules, submodules=Submodules.ALL)).result.ok
+    modules.pin("a", "a2")
+    assert Run(workspace, _with_modules(modules, submodules=Submodules.ALL)).result.ok
+    assert (_module(workspace, "a"), _module(workspace, "b")) == ("a2", "b1")
+
+
+def test_a_dirty_submodule_is_local_work(tmp_path: Path, modules: SuperRepo) -> None:
+    workspace = tmp_path / "w"
+    assert Run(workspace, _with_modules(modules, submodules=Submodules.ALL)).result.ok
+    (workspace / FOLDER / "ext" / "a" / "FILE.txt").write_text("mine", encoding="utf-8")
+    modules.pin("a", "a2")
+    assert Run(workspace, _with_modules(modules, submodules=Submodules.ALL)).codes == [CheckoutRunCode.DIRTY]
+    kept = Run(workspace, _with_modules(modules, submodules=Submodules.ALL, mode=CheckoutMode.KEEP))
+    assert kept.result.ok and _module(workspace, "a") == "mine"
+
+
+def test_reset_drops_the_local_work_of_the_submodules(tmp_path: Path, modules: SuperRepo) -> None:
+    workspace = tmp_path / "w"
+    assert Run(workspace, _with_modules(modules, submodules=Submodules.ALL)).result.ok
+    module = workspace / FOLDER / "ext" / "a"
+    (module / "FILE.txt").write_text("mine", encoding="utf-8")
+    (module / "untracked.txt").write_text("mine", encoding="utf-8")
+    git(module, "checkout", "--quiet", "-b", "feature/x")
+    modules.pin("b", "b2")
+    run = Run(workspace, _with_modules(modules, submodules=Submodules.ALL), action=RESET)
+    assert run.result.ok, run.result.diagnostics
+    assert (_module(workspace, "a"), _module(workspace, "b")) == ("a1", "b2")
+    assert not (module / "untracked.txt").exists()
+    assert git(workspace / FOLDER, "status", "--porcelain") == ""
 
 
 def _auth(tmp_path: Path, url: str, secret: str | None) -> HttpToken | None:

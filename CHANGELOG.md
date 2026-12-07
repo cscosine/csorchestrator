@@ -218,6 +218,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   recipe, then the developer's `[repos.<id>]`. Recipe values wrote the recipe's values as choices, so a saved profile
   pinned copies of them. The folder row has "workspace folder": the workspace's folder over one's own checkout of
   `[repos.<id>]`, for the session only (`[repos]` is over every profile, so no profile can say it; a Save keeps it).
+- V1a: a checkout brings its submodules when asked: `Checkout.submodules` is `Submodules.NONE` (the default),
+  `Submodules.ALL` or the paths of some, each with its own submodules, at the commits the ref pins and at the
+  checkout's depth. Locally a clone brings them before it is put in place; `update` moves them to the new pins;
+  `reset` also drops their local work; `keep` leaves them as they are; a dirty submodule is local work. In
+  `describe`, the details of the TUI and GUI, the claims and the run record (`submodules`).
 
 ## v0.1.5 (2026-12-02)
 

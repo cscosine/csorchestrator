@@ -37,11 +37,32 @@ class CheckoutMode(Enum):
     RESET = "reset"
 
 
+class Submodules(Enum):
+    """Which submodules a checkout brings, besides its own files: ``NONE`` (the default) or ``ALL``; a tuple of
+    paths names some (``Checkout.submodules``)."""
+
+    NONE = "none"
+    ALL = "all"
+
+
+SubmoduleChoice = Submodules | tuple[PurePosixPath, ...]
+"""``Checkout.submodules``: ``Submodules.NONE``, ``Submodules.ALL``, or the paths of some (relative to the
+checkout, each with its own submodules)."""
+
+
+def describe_submodules(submodules: SubmoduleChoice) -> str:
+    """``none``, ``all``, or the paths (``ext/robin_map, ext/x``)."""
+    if isinstance(submodules, Submodules):
+        return submodules.value
+    return ", ".join(str(p) for p in submodules)
+
+
 class CheckoutCode(StrEnum):
     URL = "checkout.url"
     REF = "checkout.ref"
     FOLDER = "checkout.folder"
     DEPTH = "checkout.depth"
+    SUBMODULES = "checkout.submodules"
     LOCAL_PATH = "checkout.local-path"
     CHOICE_UNKNOWN = "checkout.choice.unknown"
 
@@ -67,8 +88,10 @@ RESET = Action(
 class Checkout(Step):
     """``url``: SSH, HTTPS, ``file://`` or a local path. ``ref``: a branch, a tag (``refs/heads/…`` / ``refs/tags/…``
     when a name is both) or a full commit id. ``folder``: where, relative to the workspace. ``depth``: a shallow
-    clone of that many commits. ``secret``: the name of the token for a private repository over HTTPS (on GitHub
-    the secret, locally the environment variable of that name; never in the URL). ``local_path``: a checkout of the
+    clone of that many commits (its submodules too). ``submodules``: which submodules it brings, at the commits the
+    ref pins (``update`` and ``reset`` move them there; ``keep`` leaves them as they are). ``secret``: the name of
+    the token for a private repository over HTTPS (on GitHub the secret, locally the environment variable of that
+    name; never in the URL; its submodules on the same host get it too). ``local_path``: a checkout of the
     developer's (absolute), used instead of ``folder`` as it is: mode ``keep``, never cloned, reset or deleted."""
 
     url: str
@@ -76,6 +99,7 @@ class Checkout(Step):
     folder: PurePosixPath
     mode: CheckoutMode = CheckoutMode.UPDATE
     depth: int | None = None
+    submodules: SubmoduleChoice = Submodules.NONE
     secret: str | None = None
     local_path: Path | None = None
     group: str | None = "checkout"
@@ -118,14 +142,38 @@ class Checkout(Step):
             )
         if self.depth is not None and self.depth < 1:
             problems.append(Diagnostic.error(CheckoutCode.DEPTH, f"depth {self.depth}: at least 1", step=self.key))
+        if isinstance(self.submodules, tuple):
+            wrong = [
+                p
+                for p in self.submodules
+                if p.is_absolute() or ".." in p.parts or p in (PurePosixPath(), PurePosixPath("."))
+            ]
+            if not self.submodules or wrong:
+                problems.append(
+                    Diagnostic.error(
+                        CheckoutCode.SUBMODULES,
+                        f"submodules {', '.join(map(str, wrong)) or '()'}: paths inside the checkout",
+                        step=self.key,
+                        hint="Submodules.ALL, or relative paths without '..', e.g. ext/robin_map",
+                    )
+                )
         return tuple(problems)
 
     def settings(self) -> tuple[tuple[str, str], ...]:
         """``repository``, ``ref``, ``depth`` (``full`` or a number), ``mode``, then ``folder`` or ``path`` (one's
-        own checkout)."""
+        own checkout); ``submodules`` when it brings some."""
         where = ("path", str(self.local_path)) if self.local_path is not None else ("folder", str(self.folder))
         depth = "full" if self.depth is None else str(self.depth)
-        return (("repository", self.url), ("ref", self.ref), ("depth", depth), ("mode", self.mode.value), where)
+        settings: tuple[tuple[str, str], ...] = (
+            ("repository", self.url),
+            ("ref", self.ref),
+            ("depth", depth),
+            ("mode", self.mode.value),
+            where,
+        )
+        if self.submodules is not Submodules.NONE:
+            settings += (("submodules", describe_submodules(self.submodules)),)
+        return settings
 
     def claims(self) -> tuple[Claim, ...]:
         """The same repository, ref, mode and depth in one folder is the same work (done once); anything else there
@@ -133,7 +181,8 @@ class Checkout(Step):
         if self.local_path is not None:
             return ()
         depth = "full" if self.depth is None else f"depth {self.depth}"
-        what = f"git {normalise_url(self.url).describe()}@{self.ref} ({self.mode.value}, {depth})"
+        modules = "" if self.submodules is Submodules.NONE else f", submodules {describe_submodules(self.submodules)}"
+        what = f"git {normalise_url(self.url).describe()}@{self.ref} ({self.mode.value}, {depth}{modules})"
         return (Claim(Folder(self.folder), what),)
 
 

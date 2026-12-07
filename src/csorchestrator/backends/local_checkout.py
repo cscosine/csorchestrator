@@ -16,7 +16,15 @@ from typing import assert_never
 from urllib.parse import urlsplit
 
 from csorchestrator.backends.local import LocalCode, LocalContext
-from csorchestrator.domain.checkout import DIFF, RESET, STATUS, Checkout, CheckoutMode
+from csorchestrator.domain.checkout import (
+    DIFF,
+    RESET,
+    STATUS,
+    Checkout,
+    CheckoutMode,
+    Submodules,
+    describe_submodules,
+)
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.files import remove_tree, replace_folder
@@ -206,6 +214,9 @@ class _Checkout:
         done = self.git.reset_hard(self.path)
         if done is not None:
             return self._git_failed(done)
+        modules = self.submodules(self.path, force=True)
+        if modules is not None:
+            return modules
         self.context.output(f"reset to {target.kind.value} {target.name} @ {_short_id(target.commit)}")
         return self.report(target)
 
@@ -230,7 +241,7 @@ class _Checkout:
         for done in (self.git.init(folder), self.git.remote_add(folder, self.step.url)):
             if done is not None:
                 return self._git_failed(done)
-        return self.fetch_and_checkout(folder, target)
+        return self.fetch_and_checkout(folder, target) or self.submodules(folder)
 
     def fetch_and_checkout(self, folder: Path, target: RemoteRef) -> None | _Failed:
         fetched = self.git.fetch(folder, _refspec(target), depth=self.step.depth)
@@ -247,6 +258,26 @@ class _Checkout:
         else:
             done = self.git.checkout(folder, target.commit, force=force)
         return self._git_failed(done) if done is not None else None
+
+    def submodules(self, folder: Path, *, force: bool = False) -> None | _Failed:
+        """The step's submodules at the commits the checkout pins (none chosen: nothing done); ``force``: their local
+        work dropped, as the checkout's (mode reset)."""
+        match self.step.submodules:
+            case Submodules.NONE:
+                return None
+            case Submodules.ALL:
+                paths: tuple[str, ...] = ()
+            case tuple():
+                paths = tuple(str(p) for p in self.step.submodules)
+            case _:  # pragma: no cover - mypy proves every choice is matched
+                assert_never(self.step.submodules)
+        done = self.git.submodules_update(folder, paths, depth=self.step.depth, force=force)
+        if done is None and force:
+            done = self.git.submodules_reset(folder)
+        if done is not None:
+            return self._git_failed(done)
+        self.context.output(f"submodules {describe_submodules(self.step.submodules)}: at the commits the ref pins")
+        return None
 
     def other_remote(self) -> Diagnostic | None | _Failed:
         """A warning when ``origin`` is not the recipe's repository."""
@@ -336,6 +367,9 @@ class _Checkout:
             if moved is not None:
                 return moved
             self.context.output(f"moved from {_short_id(state.commit)} to {_short_id(target.commit)}")
+        modules = self.submodules(self.path)
+        if modules is not None:
+            return modules
         return self.report(target)
 
     def _other_branch(self, state: RepoState, wanted: str) -> _Failed:
