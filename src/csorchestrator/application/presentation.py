@@ -6,9 +6,12 @@ from enum import Enum
 from pathlib import Path
 from typing import assert_never
 
-from csorchestrator.application.checkouts import Setting, Verdict
+from csorchestrator.application.checkouts import ChoiceField, Setting, Verdict, depth_text
 from csorchestrator.application.view_model import (
+    ChoicesForm,
+    FromRecipe,
     GroupNode,
+    Option,
     RunPhase,
     RunView,
     Shown,
@@ -90,6 +93,8 @@ class Field:
     """Where the value comes from and the recipe's value, when it is not the recipe's; a hint."""
     under: bool = False
     """It belongs to the field before it (a hint under its error)."""
+    choice: ChoiceField | None = None
+    """The choice that changes it: where a UI puts that choice's editor."""
 
     def line(self) -> str:
         return ("  " if self.under else "") + f"{self.name}: {self.value}" + (f" ({self.note})" if self.note else "")
@@ -101,26 +106,48 @@ class Section:
     fields: tuple[Field, ...]
 
 
-RECIPE_VALUE = "recipe"
-"""An option's value: the recipe's value of each selected checkout, over every other choice."""
-
-Option = CheckoutMode | int | str | None
-"""A choice of the mode or depth boxes: a value, ``RECIPE_VALUE``, or ``None`` (the default: no choice here)."""
-
-STEP_MODES: tuple[tuple[str, CheckoutMode], ...] = tuple((f"mode: {m.value}", m) for m in CheckoutMode)
-STEP_DEPTHS: tuple[tuple[str, int], ...] = (("depth: the full history", 0), ("depth: the last commit", 1))
-"""The values the boxes offer after the default and the recipe's (depth ``0``: the full history)."""
+def choice_options(form: ChoicesForm, rows: Sequence[StepRow], choice: ChoiceField) -> list[tuple[str, Option]]:
+    """A picker's options, labelled: the default (what no choice here gives, and from where), the recipe's, then
+    each value."""
+    return [(option_label(rows, choice, option), option) for option in form.options(choice)]
 
 
-def mode_options(rows: Sequence[StepRow]) -> list[tuple[str, Option]]:
-    """The mode box of the selected checkouts: the default (no choice here: as the profile, the developer's file or
-    the recipe say), the recipe's, then each mode, over every other choice."""
-    return [(_default_label(rows, "mode"), None), (_recipe_label(rows, "mode"), RECIPE_VALUE), *STEP_MODES]
+def option_label(rows: Sequence[StepRow], choice: ChoiceField, option: Option) -> str:
+    name = choice.value
+    match option:
+        case None:
+            return _default_label(rows, name)
+        case FromRecipe():
+            return _recipe_label(rows, name)
+        case CheckoutMode():
+            return f"{name}: {option.value}"
+        case int():
+            return f"{name}: {depth_text(option or None)}"
+        case _:  # pragma: no cover - mypy proves every option is matched
+            assert_never(option)
 
 
-def depth_options(rows: Sequence[StepRow]) -> list[tuple[str, Option]]:
-    """The depth box, as ``mode_options``."""
-    return [(_default_label(rows, "depth"), None), (_recipe_label(rows, "depth"), RECIPE_VALUE), *STEP_DEPTHS]
+def choice_placeholder(rows: Sequence[StepRow], choice: ChoiceField) -> str:
+    """What an empty text editor shows: the value the next run uses, and what to type."""
+    match choice:
+        case ChoiceField.REF:
+            return f"{shown_value(rows, 'ref')}  (a branch, tag or commit; Enter)"
+        case ChoiceField.PATH:
+            own = shown_value(rows, "your own checkout")
+            return own or f"folder {shown_value(rows, 'folder')}; or the folder of your own checkout (Enter)"
+        case ChoiceField.MODE | ChoiceField.DEPTH:
+            return ""
+        case _:  # pragma: no cover - mypy proves every field is matched
+            assert_never(choice)
+
+
+def choices_title(form: ChoicesForm) -> str:
+    """The group of the choices of several checkouts."""
+    return f"the {len(form.keys)} selected checkouts"
+
+
+PENDING_TIP = "typed, not applied yet: Enter, or leave the field"
+"""A text editor holding a value not applied yet."""
 
 
 def _settings(rows: Sequence[StepRow], name: str, *, defaults: bool) -> list[Setting]:
@@ -319,7 +346,8 @@ def step_sections(row: StepRow) -> list[Section]:
 
 
 def _setting(setting: Setting) -> Field:
-    return Field(setting.name, setting.value, Tone.CHANGED if setting.changed else Tone.NEUTRAL, setting.note())
+    tone = Tone.CHANGED if setting.changed else Tone.NEUTRAL
+    return Field(setting.name, setting.value, tone, setting.note(), choice=setting.choice)
 
 
 def step_details(row: StepRow) -> list[str]:
@@ -380,35 +408,6 @@ def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
     )
 
 
-def chosen_mode(rows: Sequence[StepRow]) -> CheckoutMode | None:
-    """The mode chosen here for every selected checkout, when it is the same for all."""
-    chosen = {r.checkout.chosen for r in rows if r.checkout is not None}
-    return chosen.pop() if len(chosen) == 1 else None
-
-
-def chosen_depth(rows: Sequence[StepRow]) -> int | None:
-    """The depth chosen here for every selected checkout, when it is the same for all."""
-    chosen = {r.checkout.chosen_depth for r in rows if r.checkout is not None}
-    return chosen.pop() if len(chosen) == 1 else None
-
-
-def chosen_ref(rows: Sequence[StepRow]) -> str:
-    """The ref chosen here for every selected checkout, when it is the same for all; else empty."""
-    chosen = {r.checkout.chosen_ref for r in rows if r.checkout is not None}
-    return (chosen.pop() or "") if len(chosen) == 1 else ""
-
-
-def chosen_path(rows: Sequence[StepRow]) -> str:
-    """One's own checkout chosen here, for the one selected checkout; else empty (one folder is one checkout)."""
-    if len(rows) != 1 or rows[0].checkout is None or rows[0].checkout.chosen_path is None:
-        return ""
-    return str(rows[0].checkout.chosen_path)
-
-
-CHOICE_FIELDS = {"ref": "ref", "depth": "depth", "mode": "mode", "folder": "path", "your own checkout": "path"}
-"""The checkout fields a UI edits where they are shown, and the choice each one is."""
-
-
 def shown_value(rows: Sequence[StepRow], name: str) -> str:
     """The value of a checkout setting (as the next run does it) the selected checkouts share; ``each its own``; empty
     when none has it."""
@@ -416,18 +415,9 @@ def shown_value(rows: Sequence[StepRow], name: str) -> str:
     return "" if not found else found.pop() if len(found) == 1 else "each its own"
 
 
-def known_refs(rows: Sequence[StepRow]) -> tuple[str, ...]:
-    """The branches and tags the selected checkouts know: what the ref field suggests."""
-    return tuple(sorted({ref for r in rows if r.checkout is not None for ref in r.checkout.known_refs}))
-
-
 def checkout_keys(rows: Iterable[StepRow]) -> tuple[StepKey, ...]:
     """The checkouts among ``rows``: what the plan-wide choices apply to."""
     return tuple(r.key for r in rows if r.checkout is not None)
-
-
-def all_checkouts(rows: Sequence[StepRow]) -> bool:
-    return bool(rows) and all(r.checkout is not None for r in rows)
 
 
 def view_line(run: RunView, viewing: str | None) -> str:

@@ -198,6 +198,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - GUI: the checkout choices (ref, depth, mode, one's own checkout) are on the rows of the values they change, in the
   details; for several checkouts, in a row group of their own above them. The details are drawn again in place when
   only their values change: a field being typed in keeps its text and its focus.
+- F1a: the choices of the selected checkouts are the view-model's (`choices_form`: which editors, where, their
+  values, whether a typed value is pending; `pick_choice`, `type_choice` apply them); the TUI and the GUI only draw
+  it, with the same placeholders. A past run shown has no choices, only its details.
 
 ## v0.1.5 (2026-12-02)
 

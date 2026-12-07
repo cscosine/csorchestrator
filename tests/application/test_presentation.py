@@ -119,9 +119,6 @@ def test_a_checkout_a_group_and_the_logs_of_several_steps() -> None:
     lie = StepRow(**{**lie.__dict__, "checkout": dataclasses.replace(checkout, chosen=None)})
     group = GroupNode("checkout", (TreeNode("core", (core.key,)), TreeNode("lie", (lie.key,))))
     assert presentation.group_line(group, [core, lie]) == "checkout  2 steps  1 ✔  2 changed ◆"
-    assert presentation.chosen_mode([core]) is CheckoutMode.KEEP and presentation.chosen_mode([core, lie]) is None
-    assert presentation.all_checkouts([core, lie]) and not presentation.all_checkouts([_row()])
-    assert not presentation.all_checkouts([])
     assert presentation.log_prefix(core, [core]) == "" and presentation.log_prefix(core, [core, lie]) == "[core] "
     release = _row(key=StepKey("build", PerVariant(Variant("release"))))
     assert presentation.log_prefix(release, [_row(), release]) == "[variant release] "

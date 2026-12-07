@@ -150,6 +150,18 @@ Origins = Mapping[str, Origin]
 """Per value of a checkout (``ref``, ``depth``, ``mode``, ``path``): where it comes from; absent: the recipe."""
 
 
+class ChoiceField(Enum):
+    """A value of a checkout the developer chooses."""
+
+    REF = "ref"
+    DEPTH = "depth"
+    MODE = "mode"
+    PATH = "path"
+
+
+EVERY_FIELD = frozenset(ChoiceField)
+
+
 @dataclass(frozen=True)
 class Setting:
     """One value of a checkout as the next run does it."""
@@ -159,6 +171,8 @@ class Setting:
     origin: Origin = RECIPE
     recipe: str | None = None
     """The recipe's value, when the run's differs from it."""
+    choice: ChoiceField | None = None
+    """The choice that changes it; ``None``: no choice does."""
 
     @property
     def changed(self) -> bool:
@@ -197,22 +211,22 @@ def checkout_view(checkout: CheckoutState, recipe: Checkout, origins: Origins | 
     """``checkout`` as the run does it (its step with the choices applied) beside ``recipe``'s step."""
     step, origins = checkout.step, origins or {}
 
-    def setting(name: str, value: str, recipes: str, key: str | None = None) -> Setting:
-        origin = origins.get(key or name, RECIPE)
-        return Setting(name, value, origin, recipes if value != recipes else None)
+    def setting(name: str, value: str, recipes: str, choice: ChoiceField) -> Setting:
+        origin = origins.get(choice.value, RECIPE)
+        return Setting(name, value, origin, recipes if value != recipes else None, choice)
 
     own = str(step.local_path) if step.local_path is not None else ""
     folder = (
-        setting("your own checkout", own, f"folder {recipe.folder}", "path")
+        setting("your own checkout", own, f"folder {recipe.folder}", ChoiceField.PATH)
         if step.local_path is not None
-        else Setting("folder", str(step.folder))
+        else Setting("folder", str(step.folder), choice=ChoiceField.PATH)
     )
     return CheckoutView(
         settings=(
             Setting("repository", step.url),
-            setting("ref", step.ref, recipe.ref),
-            setting("depth", depth_text(step.depth), depth_text(recipe.depth)),
-            setting("mode", step.mode.value, recipe.mode.value),
+            setting("ref", step.ref, recipe.ref, ChoiceField.REF),
+            setting("depth", depth_text(step.depth), depth_text(recipe.depth), ChoiceField.DEPTH),
+            setting("mode", step.mode.value, recipe.mode.value, ChoiceField.MODE),
             folder,
         ),
         on_disk=describe_state(checkout),

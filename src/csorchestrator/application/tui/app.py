@@ -10,7 +10,7 @@ its own thread and redraws what changed.
 """
 
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from enum import Enum
 from typing import ClassVar, assert_never
 
 from rich.console import Group, RenderableType
@@ -27,19 +27,21 @@ from textual.widgets import Button, Footer, Header, Input, RichLog, Select, Stat
 from textual.widgets.tree import TreeNode as UiNode
 
 from csorchestrator.application import presentation
+from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.view_model import (
-    EVERY_FIELD,
     LOG_LINES,
+    RECIPE_OPTION,
     Changes,
-    ChoiceField,
+    ChoicesForm,
     Confirm,
     Discard,
     Done,
     GroupNode,
     LogLine,
+    Option,
     Refused,
     Request,
     RunViewModel,
@@ -48,7 +50,6 @@ from csorchestrator.application.view_model import (
     StepStatus,
     TreeNode,
 )
-from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
@@ -91,24 +92,22 @@ def _sections(rows: Sequence[StepRow]) -> RenderableType:
     return Group(*parts)
 
 
-def _value(option: presentation.Option) -> str:
+def _value(option: Option) -> str:
     """A choice box's value as a Select holds it: a string."""
     if option is None:
         return AS_SET
-    return option.value if isinstance(option, CheckoutMode) else str(option)
+    return str(option.value) if isinstance(option, Enum) else str(option)
 
 
-def _options(options: Sequence[tuple[str, presentation.Option]]) -> list[tuple[Text, str]]:
+def _options(options: Sequence[tuple[str, Option]]) -> list[tuple[Text, str]]:
     """Text, never markup (``[recipe]``); the recipe's in its colour."""
     recipe = STYLES[Tone.RECIPE]
-    return [
-        (Text(label, style=recipe if value == presentation.RECIPE_VALUE else ""), _value(value))
-        for label, value in options
-    ]
+    return [(Text(label, style=recipe if value is RECIPE_OPTION else ""), _value(value)) for label, value in options]
 
 
-def _mode_of(value: object) -> CheckoutMode | None:
-    return CheckoutMode(value) if isinstance(value, str) and value != AS_SET else None
+def _option_of(form: ChoicesForm, choice: ChoiceField, value: object) -> Option:
+    """The option a Select's value stands for."""
+    return next((o for o in form.options(choice) if _value(o) == value), None)
 
 
 Keys = tuple[StepKey, ...]
@@ -272,7 +271,7 @@ class CsorchestratorTui(App[None]):
         self._details_lines: list[str] = []
         self._profile_menu: tuple[tuple[str, str], ...] = ()
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
-        self._options_shown: dict[str | None, list[tuple[str, presentation.Option]]] = {}
+        self._options_shown: dict[str | None, list[tuple[str, Option]]] = {}
 
     # --- layout ---
 
@@ -301,15 +300,11 @@ class CsorchestratorTui(App[None]):
                     yield Static("select a step", id="details")
                 yield Horizontal(id="actions")
                 with Horizontal(id="choices"):  # the selected checkouts' choices: kept, shown for checkouts only
-                    yield Select(
-                        _options(presentation.mode_options(())), value=AS_SET, allow_blank=False, id="step-mode"
-                    )
-                    yield Select(
-                        _options(presentation.depth_options(())), value=AS_SET, allow_blank=False, id="step-depth"
-                    )
-                with Horizontal(id="choices-text"):
-                    yield Input(placeholder="ref: as set (a branch, tag or commit; Enter)", id="step-ref")
-                    yield Input(placeholder="your own checkout: its absolute path (Enter)", id="step-path")
+                    yield Select(_options([("", None)]), value=AS_SET, allow_blank=False, id="step-mode")
+                    yield Select(_options([("", None)]), value=AS_SET, allow_blank=False, id="step-depth")
+                with Horizontal(id="choices-text"):  # the placeholders are the selection's
+                    yield Input(id="step-ref")
+                    yield Input(id="step-path")
                 with Horizontal(id="choices-reset"):
                     for value, label, tooltip in presentation.RESETS:
                         yield Button(label, id=f"choices-{value}", tooltip=f"{tooltip}; the selected checkouts")
@@ -545,35 +540,50 @@ class CsorchestratorTui(App[None]):
         self._draw_step_mode(rows, locked)
 
     def _draw_step_mode(self, rows: tuple[StepRow, ...], locked: bool) -> None:
-        """The choices of the selected checkouts (mode, depth, ref; one's own path for a single one): there for
-        checkouts only (kept, not drawn anew: a widget removed while it changes breaks). The text fields are filled
-        when the selection changes, never while the user types."""
-        shown = presentation.all_checkouts(rows)
+        """The choices of the selected checkouts (the view-model's form): there for checkouts only (kept, not drawn
+        anew: a widget removed while it changes breaks). The text fields are filled when the selection changes, never
+        while the user types."""
+        form = self._form()
+        shown = form is not None
         self.query_one("#choices", Horizontal).display = shown
         self.query_one("#choices-text", Horizontal).display = shown
         self.query_one("#choices-reset", Horizontal).display = shown
-        mode, depth = self.query_one("#step-mode", Select), self.query_one("#step-depth", Select)
-        ref, path = self.query_one("#step-ref", Input), self.query_one("#step-path", Input)
         resets = [self.query_one(f"#choices-{v}", Button) for v, _, _ in presentation.RESETS]
-        for widget in (mode, depth, ref, path, *resets):
-            widget.disabled = locked
-        path.display = len({r.key.id for r in rows}) == 1
-        if not shown:
+        disabled = locked if form is None else not form.enabled
+        for widget in (*self._pickers().values(), *self._texts().values(), *resets):
+            widget.disabled = disabled
+        if form is None:
             return
-        for box, options, chosen in (
-            (mode, presentation.mode_options(rows), presentation.chosen_mode(rows)),
-            (depth, presentation.depth_options(rows), presentation.chosen_depth(rows)),
-        ):
+        self._texts()[ChoiceField.PATH].display = ChoiceField.PATH in form.fields
+        for choice, box in self._pickers().items():
+            options = presentation.choice_options(form, rows, choice)
             with box.prevent(Select.Changed):
                 if self._options_shown.get(box.id) != options:  # labels anew only when they change
                     self._options_shown[box.id] = options
                     box.set_options(_options(options))
-                box.value = _value(chosen)
-        if self._choices_for != self.selected:
-            self._choices_for = self.selected
-            ref.value = presentation.chosen_ref(rows)
-            ref.suggester = SuggestFromList(presentation.known_refs(rows), case_sensitive=True)
-            path.value = presentation.chosen_path(rows)
+                box.value = _value(form.current(choice))
+        for choice, text in self._texts().items():
+            text.placeholder = presentation.choice_placeholder(rows, choice)
+        if self._choices_for != form.keys:
+            self._choices_for = form.keys
+            for choice, text in self._texts().items():
+                text.value = form.text(choice)
+            self._texts()[ChoiceField.REF].suggester = SuggestFromList(form.refs, case_sensitive=True)
+
+    def _form(self) -> ChoicesForm | None:
+        return self.vm.choices_form(*self.selected)
+
+    def _pickers(self) -> dict[ChoiceField, Select[str]]:
+        return {
+            ChoiceField.MODE: self.query_one("#step-mode", Select),
+            ChoiceField.DEPTH: self.query_one("#step-depth", Select),
+        }
+
+    def _texts(self) -> dict[ChoiceField, Input]:
+        return {
+            ChoiceField.REF: self.query_one("#step-ref", Input),
+            ChoiceField.PATH: self.query_one("#step-path", Input),
+        }
 
     def _draw_log(self) -> None:
         self.query_one("#log", RichLog).clear()
@@ -639,31 +649,19 @@ class CsorchestratorTui(App[None]):
         box = self.query_one("#problems-box", Vertical)
         box.display = not box.display
 
-    @on(Select.Changed, "#step-mode")
-    def _step_mode(self, event: Select.Changed) -> None:
-        rows = self._rows()
-        if not presentation.all_checkouts(rows):
+    @on(Select.Changed, "#step-mode, #step-depth")
+    def _picked(self, event: Select.Changed) -> None:
+        form = self._form()
+        if form is None:
             return
-        if event.value == presentation.RECIPE_VALUE:
-            self._handle(self.vm.set_to_recipe({ChoiceField.MODE}, *self.selected))
-        elif _mode_of(event.value) != presentation.chosen_mode(rows):
-            self._handle(self.vm.set_checkout_mode(_mode_of(event.value), *self.selected))
-
-    @on(Select.Changed, "#step-depth")
-    def _step_depth(self, event: Select.Changed) -> None:
-        rows = self._rows()
-        if not presentation.all_checkouts(rows):
-            return
-        if event.value == presentation.RECIPE_VALUE:
-            self._handle(self.vm.set_to_recipe({ChoiceField.DEPTH}, *self.selected))
-            return
-        depth = int(event.value) if isinstance(event.value, str) and event.value != AS_SET else None
-        if depth != presentation.chosen_depth(rows):
-            self._handle(self.vm.set_checkout_depth(depth, *self.selected))
+        choice = ChoiceField.MODE if event.select.id == "step-mode" else ChoiceField.DEPTH
+        request = self.vm.pick_choice(choice, _option_of(form, choice, event.value), *self.selected)
+        if request is not None:
+            self._handle(request)
 
     @on(Button.Pressed, "#choices-undo, #choices-recipe")
     def _reset_selected(self, event: Button.Pressed) -> None:
-        if presentation.all_checkouts(self._rows()):
+        if self._form() is not None:
             self._reset_choices(str(event.button.id).removeprefix("choices-"), self.selected)
 
     @on(Select.Changed, "#every-choice")
@@ -682,35 +680,22 @@ class CsorchestratorTui(App[None]):
         self._choices_for = None  # the text fields filled again
         self._draw_step_mode(self._rows(), locked=self.vm.running or self.vm.state().read_only)
 
-    @on(Input.Submitted, "#step-ref")
-    @on(Input.Blurred, "#step-ref")
-    def _step_ref(self) -> None:
-        """Enter, or the field left: the ref applied (when it changed)."""
-        rows = self._rows()
-        value = self.query_one("#step-ref", Input).value
-        if presentation.all_checkouts(rows) and value.strip() != presentation.chosen_ref(rows):
-            self._handle(self.vm.set_checkout_ref(value, *self.selected))
-        self._mark_pending()
-
-    @on(Input.Submitted, "#step-path")
-    @on(Input.Blurred, "#step-path")
-    def _step_path(self) -> None:
-        rows = self._rows()
-        value = self.query_one("#step-path", Input).value.strip()
-        if presentation.all_checkouts(rows) and value != presentation.chosen_path(rows):
-            self._handle(self.vm.set_checkout_path(Path(value).expanduser() if value else None, *self.selected))
+    @on(Input.Submitted, "#step-ref, #step-path")
+    @on(Input.Blurred, "#step-ref, #step-path")
+    def _typed(self, event: Input.Submitted | Input.Blurred) -> None:
+        """Enter, or the field left: the value typed applied (the view-model knows when it changed)."""
+        choice = ChoiceField.REF if event.input.id == "step-ref" else ChoiceField.PATH
+        request = self.vm.type_choice(choice, event.value, *self.selected)
+        if request is not None:
+            self._handle(request)
         self._mark_pending()
 
     @on(Input.Changed, "#step-ref, #step-path")
     def _mark_pending(self) -> None:
         """A value typed and not applied yet: marked, until Enter or the field is left."""
-        rows = self._rows()
-        for field, chosen in (
-            ("#step-ref", presentation.chosen_ref(rows)),
-            ("#step-path", presentation.chosen_path(rows)),
-        ):
-            widget = self.query_one(field, Input)
-            widget.set_class(widget.value.strip() != chosen, "pending")
+        form = self._form()
+        for choice, text in self._texts().items():
+            text.set_class(form is not None and form.pending(choice, text.value), "pending")
 
     @on(Select.Changed, "#profile-menu")
     def _profile_menu_chosen(self, event: Select.Changed) -> None:

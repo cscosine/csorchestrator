@@ -43,19 +43,22 @@ from PySide6.QtWidgets import (
 )
 
 from csorchestrator.application import presentation
+from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
-    EVERY_FIELD,
     LOG_LINES,
+    RECIPE_OPTION,
     Changes,
-    ChoiceField,
+    ChoicesForm,
     Confirm,
     Discard,
     Done,
+    FormPlace,
     GroupNode,
     LogLine,
+    Option,
     Refused,
     Request,
     RunViewModel,
@@ -64,7 +67,6 @@ from csorchestrator.application.view_model import (
     StepStatus,
     TreeNode,
 )
-from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.engine.clean import Area, Kept
@@ -298,20 +300,22 @@ class MainWindow(QMainWindow):
         self.step_mode = QComboBox()
         self.step_mode.setObjectName("step-mode")
         self.step_mode.setToolTip("the mode of the selected checkouts in the next runs, over every other choice")
-        self.step_mode.currentIndexChanged.connect(lambda i: self._step_mode_changed(self.step_mode.itemData(i)))
+        self.step_mode.currentIndexChanged.connect(lambda i: self._picked(ChoiceField.MODE, self.step_mode.itemData(i)))
         self.step_depth = QComboBox()
         self.step_depth.setObjectName("step-depth")
         for box in (self.step_mode, self.step_depth):
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.step_depth.setToolTip("the commits fetched for the selected checkouts, over every other choice")
-        self.step_depth.currentIndexChanged.connect(lambda i: self._step_depth_changed(self.step_depth.itemData(i)))
+        self.step_depth.currentIndexChanged.connect(
+            lambda i: self._picked(ChoiceField.DEPTH, self.step_depth.itemData(i))
+        )
         self.step_ref = QLineEdit()
         self.step_ref.setObjectName("step-ref")
-        self.step_ref.editingFinished.connect(self._step_ref_entered)  # Enter, or the field left
+        self.step_ref.editingFinished.connect(lambda: self._typed(ChoiceField.REF))  # Enter, or the field left
         self.step_ref.textChanged.connect(self._mark_pending)
         self.step_path = QLineEdit()
         self.step_path.setObjectName("step-path")
-        self.step_path.editingFinished.connect(self._step_path_entered)
+        self.step_path.editingFinished.connect(lambda: self._typed(ChoiceField.PATH))
         self.step_path.textChanged.connect(self._mark_pending)
         self.step_path_button = QPushButton("Folder…")
         self.step_path_button.setToolTip("choose the folder of your own checkout of it, used as it is")
@@ -330,12 +334,13 @@ class MainWindow(QMainWindow):
         path_row.setContentsMargins(0, 0, 0, 0)
         path_row.addWidget(self.step_path, stretch=1)
         path_row.addWidget(self.step_path_button)
-        self._editors: dict[str, QWidget] = {
-            "ref": self.step_ref,
-            "depth": self.step_depth,
-            "mode": self.step_mode,
-            "path": self.path_editor,
+        self._editors: dict[ChoiceField, QWidget] = {
+            ChoiceField.REF: self.step_ref,
+            ChoiceField.DEPTH: self.step_depth,
+            ChoiceField.MODE: self.step_mode,
+            ChoiceField.PATH: self.path_editor,
         }
+        self._texts = {ChoiceField.REF: self.step_ref, ChoiceField.PATH: self.step_path}
         for editor in self._editors.values():
             editor.setParent(self._editor_home)
         self._details_shape: object = None
@@ -535,10 +540,9 @@ class MainWindow(QMainWindow):
         choices of the selected checkouts on the rows of the values they change. Drawn again in place when only the
         values changed: a field being typed in keeps its text and its focus."""
         sections = presentation.selection_sections(rows)
-        editable = presentation.all_checkouts(rows) and not self.vm.state().read_only
-        one = len({r.key.id for r in rows}) == 1
-        inline = editable and len(rows) == 1
-        shared = ("ref", "depth", "mode", *(("path",) if one else ())) if editable and not inline else ()
+        form = self._form()
+        inline = form is not None and form.place is FormPlace.ROWS
+        shared = form.fields if form is not None and form.place is FormPlace.GROUP else ()
         shape = (
             tuple(
                 (title, tuple((sec.title, tuple(f.name for f in sec.fields)) for sec in secs))
@@ -560,12 +564,12 @@ class MainWindow(QMainWindow):
         if not rows:
             QTreeWidgetItem(self.details, ["select a step"]).setFirstColumnSpanned(True)
             return
-        if shared:
-            head = QTreeWidgetItem(self.details, [f"the {len(rows)} selected checkouts"])
+        if form is not None and shared:
+            head = QTreeWidgetItem(self.details, [presentation.choices_title(form)])
             head.setFirstColumnSpanned(True)
             _bold(head, 0)
-            for name in shared:
-                self._place_editor(QTreeWidgetItem(head, [name]), name)
+            for choice in shared:
+                self._place_editor(QTreeWidgetItem(head, [choice.value]), choice)
         for title, secs in sections:
             step = QTreeWidgetItem(self.details, [title])
             step.setData(0, LINE_ROLE, title)
@@ -579,19 +583,18 @@ class MainWindow(QMainWindow):
                     item = QTreeWidgetItem(head)
                     _fill_field(item, f)
                     self._details_items.append((item, f))
-                    choice = presentation.CHOICE_FIELDS.get(f.name)
-                    if inline and section.title == "checkout" and choice is not None:
-                        self._place_editor(item, choice)
+                    if inline and form is not None and f.choice is not None and f.choice in form.fields:
+                        self._place_editor(item, f.choice)
         self.details.expandAll()
 
-    def _place_editor(self, item: QTreeWidgetItem, choice: str) -> None:
+    def _place_editor(self, item: QTreeWidgetItem, choice: ChoiceField) -> None:
         """A choice's editor in the value cell of ``item`` (in a holder of the row: the editor outlives the row)."""
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         editor = self._editors[choice]
         row.addWidget(editor)
-        if choice in ("depth", "mode"):
+        if choice in (ChoiceField.DEPTH, ChoiceField.MODE):
             row.addStretch(1)
         editor.show()
         item.setText(1, "")
@@ -626,31 +629,28 @@ class MainWindow(QMainWindow):
         self._draw_choices(rows)
 
     def _draw_choices(self, rows: tuple[StepRow, ...]) -> None:
-        shown = presentation.all_checkouts(rows)
-        self.choices.setVisible(shown)
-        if not shown:
+        form = self._form()
+        self.choices.setVisible(form is not None)
+        if form is None:
             return
-        enabled = not self.vm.running and not self.vm.state().read_only
-        self.choices.setEnabled(enabled)
+        self.choices.setEnabled(form.enabled)
         for editor in self._editors.values():
-            editor.setEnabled(enabled)
-        one = len({r.key.id for r in rows}) == 1
-        self.step_path.setVisible(one)
-        self.step_path_button.setVisible(one)
-        self.step_ref.setPlaceholderText(f"{presentation.shown_value(rows, 'ref')}  (a branch, tag or commit; Enter)")
-        own = presentation.shown_value(rows, "your own checkout")
-        folder = presentation.shown_value(rows, "folder")
-        self.step_path.setPlaceholderText(own or f"folder {folder}; or the folder of your own checkout (Enter)")
-        for box, options, value in (
-            (self.step_mode, presentation.mode_options(rows), presentation.chosen_mode(rows)),
-            (self.step_depth, presentation.depth_options(rows), presentation.chosen_depth(rows)),
-        ):
-            _fill(box, options, value)
-        if self._choices_for != self.selected:
-            self._choices_for = self.selected
-            self.step_ref.setText(presentation.chosen_ref(rows))
-            self.step_ref.setCompleter(QCompleter(list(presentation.known_refs(rows)), self.step_ref))
-            self.step_path.setText(presentation.chosen_path(rows))
+            editor.setEnabled(form.enabled)
+        own = ChoiceField.PATH in form.fields
+        self.step_path.setVisible(own)
+        self.step_path_button.setVisible(own)
+        for choice, text in self._texts.items():
+            text.setPlaceholderText(presentation.choice_placeholder(rows, choice))
+        for choice, box in ((ChoiceField.MODE, self.step_mode), (ChoiceField.DEPTH, self.step_depth)):
+            _fill(box, presentation.choice_options(form, rows, choice), form.current(choice))
+        if self._choices_for != form.keys:
+            self._choices_for = form.keys
+            for choice, text in self._texts.items():
+                text.setText(form.text(choice))
+            self.step_ref.setCompleter(QCompleter(list(form.refs), self.step_ref))
+
+    def _form(self) -> ChoicesForm | None:
+        return self.vm.choices_form(*self.selected)
 
     def _rows(self) -> tuple[StepRow, ...]:
         state = self.vm.state()
@@ -718,21 +718,10 @@ class MainWindow(QMainWindow):
             return
         self._show(self.vm.preview(name))
 
-    def _step_mode_changed(self, mode: object) -> None:
-        if not self.selected:
-            return
-        if mode == presentation.RECIPE_VALUE:
-            self._show(self.vm.set_to_recipe({ChoiceField.MODE}, *self.selected))
-        else:
-            self._show(self.vm.set_checkout_mode(mode if isinstance(mode, CheckoutMode) else None, *self.selected))
-
-    def _step_depth_changed(self, depth: object) -> None:
-        if not self.selected:
-            return
-        if depth == presentation.RECIPE_VALUE:
-            self._show(self.vm.set_to_recipe({ChoiceField.DEPTH}, *self.selected))
-        else:
-            self._show(self.vm.set_checkout_depth(depth if isinstance(depth, int) else None, *self.selected))
+    def _picked(self, choice: ChoiceField, option: Option) -> None:
+        request = self.vm.pick_choice(choice, option, *self.selected)
+        if request is not None:
+            self._show(request)
 
     def _reset_choices(self, value: str, *, every: bool) -> None:
         keys = presentation.checkout_keys(self.vm.state().rows.values()) if every else self.selected
@@ -742,35 +731,26 @@ class MainWindow(QMainWindow):
             self._show(self.vm.undo_choices(*keys))
         self._choices_for = None  # the text fields filled again
 
-    def _step_ref_entered(self) -> None:
-        rows = self._rows()
-        if presentation.all_checkouts(rows) and self.step_ref.text().strip() != presentation.chosen_ref(rows):
-            self._show(self.vm.set_checkout_ref(self.step_ref.text(), *self.selected))
-        self._mark_pending()
-
-    def _step_path_entered(self) -> None:
-        rows = self._rows()
-        text = self.step_path.text().strip()
-        if presentation.all_checkouts(rows) and text != presentation.chosen_path(rows):
-            self._show(self.vm.set_checkout_path(Path(text).expanduser() if text else None, *self.selected))
+    def _typed(self, choice: ChoiceField) -> None:
+        """Enter, or the editor left: the value typed applied (the view-model knows when it changed)."""
+        request = self.vm.type_choice(choice, self._texts[choice].text(), *self.selected)
+        if request is not None:
+            self._show(request)
         self._mark_pending()
 
     def _mark_pending(self) -> None:
         """A value typed and not applied yet: marked, until Enter or the field is left."""
-        rows = self._rows()
-        for field, chosen in (
-            (self.step_ref, presentation.chosen_ref(rows)),
-            (self.step_path, presentation.chosen_path(rows)),
-        ):
-            pending = field.text().strip() != chosen
-            field.setStyleSheet("border: 2px solid #d68910;" if pending else "")
-            field.setToolTip("typed, not applied yet: Enter, or leave the field" if pending else "")
+        form = self._form()
+        for choice, text in self._texts.items():
+            pending = form is not None and form.pending(choice, text.text())
+            text.setStyleSheet("border: 2px solid #d68910;" if pending else "")
+            text.setToolTip(presentation.PENDING_TIP if pending else "")
 
     def _choose_path(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Your own checkout", self.step_path.text() or str(Path.home()))
         if folder:
             self.step_path.setText(folder)
-            self._step_path_entered()
+            self._typed(ChoiceField.PATH)
 
     def _profile_action(self, value: str) -> None:
         match value:
@@ -942,14 +922,14 @@ def _children(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
     return [c for c in (item.child(i) for i in range(item.childCount())) if c is not None]
 
 
-def _fill(box: QComboBox, options: Sequence[tuple[str, presentation.Option]], current: presentation.Option) -> None:
+def _fill(box: QComboBox, options: Sequence[tuple[str, Option]], current: Option) -> None:
     """The options of a choice box (their labels say the default and the recipe's value of the selection), the
     current one selected; the recipe's in its colour. No signal: only the user's change is a choice."""
     box.blockSignals(True)
     box.clear()
     for label, value in options:
         box.addItem(label, value)
-    recipe = box.findData(presentation.RECIPE_VALUE)
+    recipe = box.findData(RECIPE_OPTION)
     box.setItemData(recipe, QBrush(COLOURS[Tone.RECIPE]), Qt.ItemDataRole.ForegroundRole)
     box.setCurrentIndex(max(box.findData(current), 0) if current is not None else 0)
     box.blockSignals(False)

@@ -34,6 +34,7 @@ from typing import Any, assert_never
 from csorchestrator.application.checkouts import (
     CheckoutState,
     CheckoutView,
+    ChoiceField,
     Origin,
     checkout_states,
     checkout_view,
@@ -80,16 +81,76 @@ LOG_LINES = 10_000
 Wake = Callable[[], None]
 
 
-class ChoiceField(Enum):
-    """A value of a checkout the developer chooses."""
+class FromRecipe(Enum):
+    """An option of a choice: the recipe's value of each selected checkout, over every other choice."""
 
-    REF = "ref"
-    DEPTH = "depth"
-    MODE = "mode"
-    PATH = "path"
+    VALUE = "recipe"
 
 
-EVERY_FIELD = frozenset(ChoiceField)
+RECIPE_OPTION = FromRecipe.VALUE
+
+Option = CheckoutMode | int | FromRecipe | None
+"""An option of the mode or depth of the selected checkouts: a value, ``RECIPE_OPTION``, or ``None`` (no choice
+here: as the profile, the developer's file or the recipe say)."""
+
+DEPTHS = (0, 1)
+"""The depths offered after the default and the recipe's (``0``: the full history)."""
+
+
+class FormPlace(Enum):
+    """Where the choices of the selection are shown."""
+
+    ROWS = "rows"
+    """One checkout: each editor on the row of the value it changes."""
+    GROUP = "group"
+    """Several: the editors in a group of their own, before the steps."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChoicesForm:
+    """The choices of the selected checkouts, as both UIs show them: which editors, where, their current values.
+    A text editor (ref, path) is filled with ``text`` when the selection changes, never while typed in."""
+
+    keys: tuple[StepKey, ...]
+    place: FormPlace
+    fields: tuple[ChoiceField, ...]
+    """The editors, in this order; one's own folder only for one step id (one folder is one checkout)."""
+    enabled: bool
+    """False while a run goes on."""
+    mode: CheckoutMode | None
+    """The mode chosen here for every selected checkout, when it is the same for all."""
+    depth: int | None
+    """The same for the depth."""
+    ref: str
+    """The ref chosen here for every selected checkout, when it is the same for all; else empty."""
+    path: str
+    """One's own checkout chosen here, for one checkout; else empty."""
+    refs: tuple[str, ...]
+    """The branches and tags the selected checkouts know: what the ref editor suggests."""
+
+    def options(self, choice: ChoiceField) -> tuple[Option, ...]:
+        """A picker's options: the default, the recipe's, then each value, over every other choice."""
+        match choice:
+            case ChoiceField.MODE:
+                return (None, RECIPE_OPTION, *CheckoutMode)
+            case ChoiceField.DEPTH:
+                return (None, RECIPE_OPTION, *DEPTHS)
+            case ChoiceField.REF | ChoiceField.PATH:
+                return ()
+            case _:  # pragma: no cover - mypy proves every field is matched
+                assert_never(choice)
+
+    def current(self, choice: ChoiceField) -> Option:
+        """A picker's current option (``None``: the default)."""
+        return self.mode if choice is ChoiceField.MODE else self.depth if choice is ChoiceField.DEPTH else None
+
+    def text(self, choice: ChoiceField) -> str:
+        """A text editor's value when nothing is typed in it."""
+        return self.ref if choice is ChoiceField.REF else self.path if choice is ChoiceField.PATH else ""
+
+    def pending(self, choice: ChoiceField, typed: str) -> bool:
+        """A value typed and not applied yet (Enter, or the editor left, applies it)."""
+        return typed.strip() != self.text(choice)
 
 
 class ViewCode(StrEnum):
@@ -101,6 +162,7 @@ class ViewCode(StrEnum):
     NOT_A_CHECKOUT = "view.not-a-checkout"
     PATH_RELATIVE = "view.path.relative"
     PATH_SHARED = "view.path.shared"
+    OPTION_UNKNOWN = "view.option.unknown"
     NOT_OWN = "view.profile.not-own"
 
 
@@ -514,6 +576,59 @@ class RunViewModel:
 
         said = ", ".join(f.value for f in ChoiceField if f in fields)
         return self._choose(keys, recipe, f"the recipe's {said}")
+
+    def choices_form(self, *keys: StepKey) -> ChoicesForm | None:
+        """The choices of these steps; ``None`` unless they are all checkouts of the live run (a past run shown: its
+        details only)."""
+        state = self.state()
+        rows = [state.rows.get(k) for k in keys]
+        checkouts = [r.checkout for r in rows if r is not None and r.checkout is not None]
+        if not keys or len(checkouts) != len(keys) or state.read_only:
+            return None
+        one = len({k.id for k in keys}) == 1
+        modes = {c.chosen for c in checkouts}
+        depths = {c.chosen_depth for c in checkouts}
+        refs = {c.chosen_ref for c in checkouts}
+        path = checkouts[0].chosen_path if len(checkouts) == 1 else None
+        return ChoicesForm(
+            keys=keys,
+            place=FormPlace.ROWS if len(keys) == 1 else FormPlace.GROUP,
+            fields=(ChoiceField.REF, ChoiceField.DEPTH, ChoiceField.MODE, *((ChoiceField.PATH,) if one else ())),
+            enabled=not self.running,
+            mode=modes.pop() if len(modes) == 1 else None,
+            depth=depths.pop() if len(depths) == 1 else None,
+            ref=(refs.pop() or "") if len(refs) == 1 else "",
+            path=str(path) if path is not None else "",
+            refs=tuple(sorted({ref for c in checkouts for ref in c.known_refs})),
+        )
+
+    def pick_choice(self, choice: ChoiceField, option: Option, *keys: StepKey) -> Request | None:
+        """An option of a picker (mode, depth) for these checkouts; ``None``: it is the current one, nothing to do."""
+        form = self.choices_form(*keys)
+        if form is not None and option is not RECIPE_OPTION and option == form.current(choice):
+            return None
+        if option is RECIPE_OPTION:
+            return self.set_to_recipe({choice}, *keys)
+        match choice:
+            case ChoiceField.MODE if option is None or isinstance(option, CheckoutMode):
+                return self.set_checkout_mode(option, *keys)
+            case ChoiceField.DEPTH if option is None or (isinstance(option, int) and option >= 0):
+                return self.set_checkout_depth(option, *keys)
+        return Refused((Diagnostic.error(ViewCode.OPTION_UNKNOWN, f"{choice.value}: no option {option!r}"),))
+
+    def type_choice(self, choice: ChoiceField, typed: str, *keys: StepKey) -> Request | None:
+        """A value typed in a text editor (ref, path), applied when Enter is pressed or the editor left; ``None``: it
+        is the current one, nothing to do."""
+        form = self.choices_form(*keys)
+        if form is not None and not form.pending(choice, typed):
+            return None
+        text = typed.strip()
+        match choice:
+            case ChoiceField.REF:
+                return self.set_checkout_ref(text, *keys)
+            case ChoiceField.PATH:
+                return self.set_checkout_path(Path(text).expanduser() if text else None, *keys)
+        return Refused((Diagnostic.error(ViewCode.OPTION_UNKNOWN, f"{choice.value}: chosen from a list, not typed"),))
 
     def undo_choices(self, *keys: StepKey) -> Request:
         """Take back every choice made here for these checkouts: as the profile and the developer's file say."""

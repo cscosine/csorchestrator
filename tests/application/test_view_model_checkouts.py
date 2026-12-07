@@ -3,13 +3,14 @@
 from pathlib import Path
 
 from csorchestrator.application import presentation
+from csorchestrator.application.checkouts import EVERY_FIELD, ChoiceField
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
-    EVERY_FIELD,
-    ChoiceField,
+    RECIPE_OPTION,
     Confirm,
     Discard,
     Done,
+    FormPlace,
     GroupNode,
     Refused,
     RunPhase,
@@ -191,6 +192,46 @@ def test_depth_ref_and_path_chosen_here(tmp_path: Path) -> None:
     assert not vm.state().unsaved  # every choice taken back
 
 
+def test_the_choices_form_of_a_selection(tmp_path: Path) -> None:
+    vm = _vm(tmp_path)
+    assert vm.choices_form() is None and vm.choices_form(ALPHA, StepKey("sleep")) is None  # checkouts only
+    one = vm.choices_form(ALPHA)
+    assert one is not None and one.place is FormPlace.ROWS and one.enabled
+    assert one.fields == (ChoiceField.REF, ChoiceField.DEPTH, ChoiceField.MODE, ChoiceField.PATH)
+    assert one.options(ChoiceField.MODE) == (None, RECIPE_OPTION, *CheckoutMode)
+    assert one.options(ChoiceField.DEPTH) == (None, RECIPE_OPTION, 0, 1) and one.options(ChoiceField.REF) == ()
+    group = vm.choices_form(*CHECKOUTS)
+    assert group is not None and group.place is FormPlace.GROUP
+    assert ChoiceField.PATH not in group.fields  # one folder is one checkout
+
+    assert vm.pick_choice(ChoiceField.MODE, None, *CHECKOUTS) is None  # the current option: nothing to do
+    assert isinstance(vm.pick_choice(ChoiceField.MODE, CheckoutMode.KEEP, *CHECKOUTS), Done)
+    assert isinstance(vm.pick_choice(ChoiceField.DEPTH, 1, ALPHA), Done)
+    form = vm.choices_form(*CHECKOUTS)
+    assert form is not None and form.mode is CheckoutMode.KEEP and form.depth is None  # alpha's alone: not shared
+    assert isinstance(vm.pick_choice(ChoiceField.MODE, RECIPE_OPTION, ALPHA), Done)
+    assert vm.choices_form(ALPHA).mode is CheckoutMode.UPDATE  # type: ignore[union-attr]
+    wrong = vm.pick_choice(ChoiceField.DEPTH, CheckoutMode.KEEP, ALPHA)
+    assert isinstance(wrong, Refused) and [d.code for d in wrong.diagnostics] == [ViewCode.OPTION_UNKNOWN]
+
+    assert one.pending(ChoiceField.REF, " dev ") and not one.pending(ChoiceField.REF, "  ")
+    assert vm.type_choice(ChoiceField.REF, "  ", ALPHA) is None  # nothing typed: nothing to do
+    assert isinstance(vm.type_choice(ChoiceField.REF, " dev ", ALPHA), Done)
+    form = vm.choices_form(ALPHA)
+    assert form is not None and form.text(ChoiceField.REF) == "dev" and not form.pending(ChoiceField.REF, "dev")
+    assert vm.type_choice(ChoiceField.REF, "dev", ALPHA) is None
+    relative = vm.type_choice(ChoiceField.PATH, "relative", BETA)
+    assert isinstance(relative, Refused) and [d.code for d in relative.diagnostics] == [ViewCode.PATH_RELATIVE]
+    assert isinstance(vm.type_choice(ChoiceField.PATH, str(tmp_path), BETA), Done)
+    assert vm.choices_form(BETA).path == str(tmp_path)  # type: ignore[union-attr]
+    assert isinstance(vm.type_choice(ChoiceField.MODE, "keep", ALPHA), Refused)  # chosen from a list
+
+    vm.undo_choices(*CHECKOUTS)
+    assert _finish(vm, vm.run("all")) is RunPhase.SUCCESS
+    vm.view(vm.state().runs[0].run_id)
+    assert vm.choices_form(ALPHA) is None  # a past run shown: no choices
+
+
 def test_save_the_choices_as_a_profile(tmp_path: Path) -> None:
     vm = _vm(tmp_path)
     vm.preview("all")
@@ -261,11 +302,13 @@ def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
     vm = RunViewModel(opened)
     vm.preview("mine")
     alpha = vm.state().row(ALPHA)
-    assert presentation.mode_options([alpha])[:2] == [
+    form = vm.choices_form(ALPHA)
+    assert form is not None and presentation.choice_options(form, [alpha], ChoiceField.MODE)[:2] == [
         ("mode: default (keep, profile mine)", None),
-        ("mode: update [recipe]", presentation.RECIPE_VALUE),
+        ("mode: update [recipe]", RECIPE_OPTION),
     ]
-    assert presentation.depth_options([alpha, vm.state().row(GAMMA)])[0] == (
+    both = [alpha, vm.state().row(GAMMA)]
+    assert presentation.choice_options(form, both, ChoiceField.DEPTH)[0] == (
         "depth: default (the full history, recipe)",
         None,
     )
@@ -273,7 +316,8 @@ def test_the_recipes_values_and_undo_over_a_profile(tmp_path: Path) -> None:
     assert isinstance(vm.set_to_recipe({ChoiceField.MODE}, ALPHA), Done)
     alpha = vm.state().row(ALPHA)
     assert alpha.checkout is not None and (alpha.checkout.mode, alpha.checkout.ref) == (CheckoutMode.UPDATE, "dev")
-    assert presentation.mode_options([alpha])[0][0] == "mode: default (keep, profile mine)"  # below the choice
+    label = presentation.option_label([alpha], ChoiceField.MODE, None)
+    assert label == "mode: default (keep, profile mine)"  # below the choice
 
     assert isinstance(vm.set_to_recipe(EVERY_FIELD, *CHECKOUTS), Done)
     for key in CHECKOUTS:
