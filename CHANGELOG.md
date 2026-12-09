@@ -310,6 +310,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   picked selection out, whole; picking one highlights its steps on the left and shows its actions, configurations
   and variants as checkboxes. Save or Save as…; Cancel drops it all (asked first). The checkout choices stay with
   the main window. It replaces S2e-2's menu entries (Add / Remove the selection, Save the selection as…).
+- S2f-1: the workspace on another disk. `workspace = "/mnt/big/<project>"` in `cs-workspace.local.toml` (relative:
+  to the project folder; `~` expanded) makes `<project>/_csw` a link to that folder (a symlink; a junction on
+  Windows), made before any command; the commands keep using `<project>/_csw` (csCMake's presets, `open-code` need
+  nothing). A link to another folder is moved (said, the old folder left as it is); an empty `_csw` is replaced; a
+  `_csw` with content is refused (hint: move its content there). `--workspace` still names a folder of its own, no
+  link. A `.gitignore` must say `/_csw` (`_csw/` misses a link): the project template's.
 
 ## v0.1.5 (2026-12-02)
 

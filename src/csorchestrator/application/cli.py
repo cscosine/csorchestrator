@@ -4,7 +4,8 @@
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
 ``.csorchestrator/``), by default ``<project>/_csw``; a workspace that is or contains the project folder is refused,
-so the sources are never written to.
+so the sources are never written to. The developer's file may place it on another disk: ``workspace = "<folder>"``
+makes ``<project>/_csw`` a link to it (``engine.workspace_link``).
 
 A project script can also call ``main(recipe=create_recipe())`` itself. Every command is guarded (B19): an
 unexpected exception is a bug report and the exit code ``INTERNAL``, never a traceback.
@@ -37,7 +38,9 @@ from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
+from csorchestrator.engine.profiles import load_local
 from csorchestrator.engine.run_record import StepOutcome
+from csorchestrator.engine.workspace_link import link_workspace
 
 Confirm = Callable[[str], bool]
 WORKSPACE = STANDALONE_WORKSPACE  # the default workspace in the project folder: csCMake's standalone layout
@@ -313,11 +316,29 @@ def _shell(name: str, session: Session, err: TextIO) -> ExitCode:
     return ExitCode.OK if code == 0 else ExitCode.FAILED
 
 
+def _placed_workspace(project: Path, err: TextIO) -> Path | None:
+    """``<project>/_csw``: a link to the folder the developer's file names, if it names one (B14); the link's path
+    either way, never resolved (csCMake's presets see the same one). ``None``: told on ``err``."""
+    local = load_local(project)
+    if local.value is None:
+        print("\n".join(diagnostic_lines(local.diagnostics)), file=err)
+        return None
+    if local.value.workspace is None:
+        return project / WORKSPACE
+    linked = link_workspace(project, local.value.workspace)
+    if linked.diagnostics:
+        print("\n".join(diagnostic_lines(linked.diagnostics)), file=err)
+    return linked.value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
     parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
     parser.add_argument(
-        "--workspace", type=Path, help=f"where everything is written (default: {WORKSPACE} next to the project script)"
+        "--workspace",
+        type=Path,
+        help=f"where everything is written (default: {WORKSPACE} next to the project script, a link to the folder"
+        " of `workspace` in cs-workspace.local.toml if it says one)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run the steps a profile selects")
@@ -383,7 +404,13 @@ def main(
     script = args.recipe or script
     # absolute: commands run inside the workspace, a relative path would be read from there a second time
     project = (script.parent if script is not None else Path.cwd()).resolve()
-    workspace: Path = (args.workspace or project / WORKSPACE).resolve()
+    if args.workspace is not None:
+        workspace: Path = args.workspace.resolve()
+    else:
+        placed = _placed_workspace(project, err)
+        if placed is None:
+            return ExitCode.INVALID
+        workspace = placed
     if workspace == project or workspace in project.parents:
         print(
             f"error: the workspace {workspace} is or contains the project folder {project}: it would write into the"

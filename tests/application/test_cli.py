@@ -9,6 +9,7 @@ from csorchestrator.application import cli, session
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.profiles import LOCAL_FILE
+from csorchestrator.engine.workspace_link import is_link, remove_link
 from tests.smoke import smoke_recipe
 
 SMOKE = Path(smoke_recipe.__file__)
@@ -157,7 +158,7 @@ def test_ctrl_c_stops_the_run(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_nothing_runs_when_the_input_is_wrong(run: Cli, tmp_path: Path) -> None:
     run.local("[other]\n")
-    assert run("run") == ExitCode.INVALID and "unknown table 'other'" in run.err.getvalue()
+    assert run("run") == ExitCode.INVALID and "unknown key 'other'" in run.err.getvalue()
     err = io.StringIO()
     assert main(["run"], err=err) == ExitCode.INVALID and "no project script" in err.getvalue()
     assert main(["--recipe", str(tmp_path / "none.py"), "run"], err=err) == ExitCode.INVALID
@@ -324,3 +325,20 @@ def test_a_shell_without_its_extra(run: Cli, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setitem(sys.modules, "csorchestrator.application.gui", None)  # import fails: as without PySide6
     assert run("gui") == ExitCode.INVALID
     assert 'pip install "csorchestrator[gui]"' in run.err.getvalue()
+
+
+def test_the_workspace_on_another_disk(run: Cli, tmp_path: Path) -> None:
+    """``workspace = …`` in the developer's file: ``_csw`` a link to it, everything written there."""
+    big = tmp_path / "big"
+    run.local(f'workspace = "{big.as_posix()}"\n')
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert is_link(run.workspace) and "info: workspace" in run.err.getvalue()
+    assert (big / ".csorchestrator").is_dir()  # the run record, through the link
+    assert run("describe") == ExitCode.OK and "info: workspace" not in run.err.getvalue()  # already there
+    assert f"workspace {run.workspace}" in run.out.getvalue()  # the logical path, not the link's target
+    assert {p.name for p in big.iterdir()} > {".csorchestrator"}  # the steps' work, through the link
+    assert run("clean", "all", "--yes") == ExitCode.OK
+    assert is_link(run.workspace) and {p.name for p in big.iterdir()} == {".csorchestrator"}  # emptied, a link
+    remove_link(run.workspace)
+    (run.workspace / "build").mkdir(parents=True)
+    assert run("describe") == ExitCode.INVALID and "is a folder with content" in run.err.getvalue()

@@ -70,6 +70,13 @@ class Table(StrEnum):
     REPOS = "repos"
 
 
+class LocalKey(StrEnum):
+    """The keys of the developer's file outside its tables."""
+
+    WORKSPACE = "workspace"
+    """Where the workspace really is: ``<project>/_csw`` becomes a link to it (B14)."""
+
+
 class ProfileKey(StrEnum):
     """The keys of a ``[profiles.<name>]`` table."""
 
@@ -129,10 +136,12 @@ class Available:
 
 @dataclass(frozen=True, kw_only=True)
 class LocalFile:
-    """What ``cs-workspace.local.toml`` holds: the developer's profiles, and their choices per checkout."""
+    """What ``cs-workspace.local.toml`` holds: the developer's profiles, their choices per checkout, where the
+    workspace really is (none: in the project folder)."""
 
     profiles: tuple[Profile, ...] = ()
     repos: dict[str, CheckoutChoice]
+    workspace: Path | None = None
 
 
 def _unknown_keys(table: dict[str, Any], known: set[str], where: str) -> list[Diagnostic]:
@@ -321,11 +330,18 @@ def parse_local(text: str, path: Path) -> Result[LocalFile]:
     errors = [
         Diagnostic.error(
             ProfilesCode.KEY_UNKNOWN,
-            f"{path.name}: unknown table {key!r}",
-            hint="known: " + ", ".join(sorted(_names(Table))),
+            f"{path.name}: unknown key {key!r}",
+            hint="known: " + ", ".join(sorted(_names(Table) | _names(LocalKey))),
         )
-        for key in sorted(set(data) - _names(Table))
+        for key in sorted(set(data) - _names(Table) - _names(LocalKey))
     ]
+    workspace = None
+    if LocalKey.WORKSPACE in data:
+        value = data[LocalKey.WORKSPACE]
+        if isinstance(value, str) and value:
+            workspace = (path.parent / Path(value).expanduser()).resolve()  # relative: to the project folder
+        else:
+            errors.append(_invalid(path.name, f"{LocalKey.WORKSPACE} is not a folder"))
     profiles: list[Profile] = []
     tables = data.get(Table.PROFILES, {})
     if not isinstance(tables, dict):
@@ -340,7 +356,7 @@ def parse_local(text: str, path: Path) -> Result[LocalFile]:
     errors += [*repos.errors]
     if errors or repos.value is None:
         return Result.failure(errors)
-    return Result.success(LocalFile(profiles=tuple(profiles), repos=repos.value))
+    return Result.success(LocalFile(profiles=tuple(profiles), repos=repos.value, workspace=workspace))
 
 
 def load_local_profiles(project: Path) -> Result[tuple[Profile, ...]]:
