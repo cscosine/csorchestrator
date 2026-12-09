@@ -329,6 +329,14 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   failure is shown there. The GUI's File menu: Open… (the start dialog) and Open recent; the TUI's `ctrl+o` goes
   back to the start screen. Another project is refused while a run goes on; choices not saved are asked about
   first.
+- S2f-3: the workspace moved from the CLI and the UIs. `csorchestrator workspace` says where it is; `workspace --to
+  <folder>` / `--home` moves it to another folder (empty, or new) or back in the project folder. A move starts the
+  workspace afresh: what it holds is deleted (as `clean all --history`: builds hold absolute paths, nothing is
+  carried), the plan shown and asked first (`--yes`), a checkout with local work stopping it unless named
+  (`--discard PATH`); then `_csw` is linked there and `cs-workspace.local.toml` says the new place (`workspace =`
+  written or taken out, every other line kept). The GUI: File ▸ Workspace (where it is, Move to another folder…,
+  Back in the project folder); the TUI: `w`. Done on a thread, every command refused meanwhile; a workspace given
+  with `--workspace` is not moved.
 
 ## v0.1.5 (2026-12-02)
 

@@ -8,7 +8,7 @@ import pytest
 from csorchestrator.application import cli, session
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.engine.executor import RunningExecution
-from csorchestrator.engine.profiles import LOCAL_FILE
+from csorchestrator.engine.profiles import LOCAL_FILE, load_local
 from csorchestrator.engine.workspace_link import is_link, remove_link
 from tests.smoke import smoke_recipe
 
@@ -346,3 +346,26 @@ def test_the_workspace_on_another_disk(run: Cli, tmp_path: Path) -> None:
     remove_link(run.workspace)
     (run.workspace / "build").mkdir(parents=True)
     assert run("describe") == ExitCode.INVALID and "is a folder with content" in run.err.getvalue()
+
+
+def test_the_workspace_moved(run: Cli, tmp_path: Path) -> None:
+    """``workspace``: where it is; ``--to`` the plan, asked, the workspace empty there, the file saying the new place;
+    ``--home`` back in the project folder."""
+    assert run("run", "-p", "happy") == ExitCode.OK
+    assert run("workspace") == ExitCode.OK
+    assert run.out.getvalue() == f"workspace {run.workspace}: in the project folder\n"
+    big = tmp_path / "big"
+    assert run("workspace", "--to", str(big)) == ExitCode.INVALID and "nothing moved" in run.err.getvalue()
+    assert run.out.getvalue().startswith(f"move the workspace {run.workspace} to {big.resolve()}: it starts empty")
+    assert run.questions == ["move it?"] and not is_link(run.workspace)
+    run.answer = True
+    assert run("workspace", "--to", str(big)) == ExitCode.OK and "info: workspace" in run.out.getvalue()
+    assert is_link(run.workspace) and not any(big.iterdir())
+    local = load_local(run.project).value
+    assert local is not None and local.workspace == big.resolve()
+    assert run("runs") == ExitCode.OK and "0 run(s)" in run.out.getvalue()  # started afresh
+    assert run("workspace") == ExitCode.OK and f"in {big.resolve()}" in run.out.getvalue()
+    assert run("workspace", "--home", "--yes") == ExitCode.OK
+    assert not is_link(run.workspace) and run.workspace.is_dir()
+    assert run("workspace", "--home", "--yes") == ExitCode.INVALID and "already" in run.err.getvalue()
+    assert run("--workspace", str(big), "workspace") == ExitCode.INVALID and "its own" in run.err.getvalue()

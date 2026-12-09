@@ -1,11 +1,13 @@
 """The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|reset]``,
-``describe``, ``status``, ``clean src|build|install|deploy|all``, ``runs``, ``tui``, ``gui``.
+``describe``, ``status``, ``clean src|build|install|deploy|all``, ``runs``, ``workspace [--to <folder> | --home]``,
+``tui``, ``gui``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
 ``.csorchestrator/``), by default ``<project>/_csw``; a workspace that is or contains the project folder is refused,
 so the sources are never written to. The developer's file may place it on another disk: ``workspace = "<folder>"``
-makes ``<project>/_csw`` a link to it (``engine.workspace_link``).
+makes ``<project>/_csw`` a link to it (``engine.workspace_link``); ``workspace --to`` moves it there, empty (what
+it held deleted, as ``clean all --history``), and says so in that file (``engine.move_workspace``).
 
 A project script can also call ``main(recipe=create_recipe())`` itself. Every command is guarded (B19): an
 unexpected exception is a bug report and the exit code ``INTERNAL``, never a traceback.
@@ -37,6 +39,7 @@ from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
+from csorchestrator.engine.move_workspace import apply_move, place_of, plan_move
 from csorchestrator.engine.run_record import StepOutcome
 
 Confirm = Callable[[str], bool]
@@ -295,6 +298,37 @@ def _clean(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, 
     return ExitCode.OK
 
 
+def _workspace(project: Path, args: argparse.Namespace, out: TextIO, err: TextIO, confirm: Confirm) -> ExitCode:
+    """Where the workspace is; ``--to`` / ``--home``: moved there, starting empty (what it held deleted), the plan
+    first, then asked (or ``--yes``)."""
+    if args.workspace is not None:
+        print(f"error: --workspace given: its place is its own (move {WORKSPACE} without it)", file=err)
+        return ExitCode.INVALID
+    if args.to is None and not args.home:
+        place = place_of(project)
+        where = f"in {place.real}" if place.linked else "in the project folder"
+        print(f"workspace {place.link}: {where}", file=out)
+        return ExitCode.OK
+    planned = plan_move(project, args.to, discard=[Path(p) for p in args.discard or ()])
+    if planned.value is None:
+        _tell(planned.diagnostics, err)
+        return ExitCode.INVALID
+    plan = planned.value
+    print("\n".join(plan.lines()), file=out, flush=True)
+    if plan.kept:
+        print("nothing moved: the kept checkouts would stay behind (--discard PATH to delete them too)", file=err)
+        return ExitCode.INVALID
+    if not args.yes and not confirm("move it?"):
+        print("nothing moved (--yes to confirm)", file=err)
+        return ExitCode.INVALID
+    moved = apply_move(plan)
+    if moved.value is None:
+        _tell(moved.diagnostics, err)
+        return ExitCode.FAILED
+    print("\n".join(diagnostic_lines(moved.diagnostics)), file=out)
+    return ExitCode.OK
+
+
 _SHELLS = {"tui": "run_tui", "gui": "run_gui"}
 
 
@@ -360,6 +394,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     clean_area.add_argument("--dry-run", action="store_true", help="the plan only")
     clean_area.add_argument("--yes", action="store_true", help="without asking")
+    workspace = commands.add_parser(
+        "workspace",
+        help=f"where the workspace is; moved to another folder, or back in the project ({WORKSPACE}): it starts"
+        " empty there, what it held deleted",
+    )
+    to = workspace.add_mutually_exclusive_group()
+    to.add_argument("--to", type=Path, metavar="FOLDER", help=f"{WORKSPACE} a link to this folder (empty, or new)")
+    to.add_argument("--home", action="store_true", help=f"{WORKSPACE} a folder of the project again")
+    workspace.add_argument(
+        "--discard",
+        action="append",
+        metavar="PATH",
+        help="a checkout with local work, deleted anyway (its path in the workspace; repeat for more)",
+    )
+    workspace.add_argument("--yes", action="store_true", help="without asking")
     commands.add_parser("tui", help="the terminal UI (the [tui] extra)")
     commands.add_parser("gui", help="the desktop UI (the [gui] extra)")
     runs = commands.add_parser("runs", help=f"the runs of the workspace (the last {KEEP} are kept)")
@@ -401,6 +450,8 @@ def main(
 def _command(
     args: argparse.Namespace, script: Path | None, recipe: Recipe | None, out: TextIO, err: TextIO, confirm: Confirm
 ) -> ExitCode:
+    if args.command == "workspace":  # the project folder only
+        return _workspace(project_folder(script), args, out, err, confirm)
     if args.command in ("runs", "clean"):  # the workspace only: the recipe is not loaded
         placed = place_workspace(project_folder(script), args.workspace)
         _tell(placed.diagnostics, err)

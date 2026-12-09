@@ -33,7 +33,7 @@ from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
-from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
+from csorchestrator.application.tui.dialogs import ConfirmScreen, MoveTo, NameScreen, WorkspaceScreen
 from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen
 from csorchestrator.application.tui.start import StartApp
@@ -193,6 +193,7 @@ class CsorchestratorTui(App[bool]):
                 ("v", "graph"),
                 ("g", "reread"),
                 ("q", "quit"),
+                ("w", "move_workspace"),
                 ("ctrl+o", "open_project"),
             )
         ),
@@ -967,6 +968,20 @@ class CsorchestratorTui(App[bool]):
             self._handle(refused)
             return
         self._leave_then(presentation.SWITCHING_PROJECT, lambda: self.exit(True), lambda: None)
+
+    def action_move_workspace(self) -> None:
+        """The workspace moved to another folder, or back in the project folder (asked there, then the plan)."""
+        place = self.vm.workspace_place()
+        if place is None:
+            self._handle(self.vm.move_workspace(None))  # refused: told why
+            return
+
+        def answered(answer: MoveTo | None) -> None:
+            if answer is not None:
+                self._handle(self.vm.move_workspace(answer.folder))
+
+        where = presentation.workspace_where(place, self.session.workspace)
+        self.push_screen(WorkspaceScreen(where, home=place.linked), answered)
 
 
 def run_tui(session: Session | None) -> int:

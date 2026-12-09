@@ -1,5 +1,7 @@
-"""The small questions of the TUI: yes or no, a name."""
+"""The small questions of the TUI: yes or no, a name, the workspace's new folder."""
 
+from dataclasses import dataclass
+from pathlib import Path
 from typing import ClassVar
 
 from rich.text import Text
@@ -70,6 +72,55 @@ class NameScreen(ModalScreen[str | None]):
     @on(Button.Pressed, "#save")
     def _save(self) -> None:
         self.dismiss(self.query_one("#name", Input).value.strip() or None)
+
+    @on(Button.Pressed, "#cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+@dataclass(frozen=True)
+class MoveTo:
+    """Where the workspace goes: a folder, or ``None``: back in the project folder."""
+
+    folder: Path | None
+
+
+class WorkspaceScreen(ModalScreen[MoveTo | None]):
+    """Where the workspace is, and where it goes; ``None``: cancelled (Escape)."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", presentation.KEY_HELP["cancel"])]
+    DEFAULT_CSS = """
+    WorkspaceScreen { align: center middle; }
+    #dialog { width: 80; height: auto; border: thick $warning; padding: 1 2; background: $surface; }
+    #answers { height: auto; margin-top: 1; }
+    #answers Button { margin-right: 2; }
+    """
+
+    def __init__(self, where: str, *, home: bool) -> None:
+        super().__init__()
+        self.where = where
+        self.home = home
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(Text(self.where), id="where")
+            yield Static(Text(presentation.MOVE_PROMPT))
+            yield Input(id="folder")
+            with Horizontal(id="answers"):
+                yield Button(presentation.MOVE_THERE, variant="error", id="there")
+                yield Button(presentation.WORKSPACE_HOME, id="home", disabled=not self.home)
+                yield Button(presentation.CANCEL, id="cancel")
+
+    @on(Input.Submitted, "#folder")
+    @on(Button.Pressed, "#there")
+    def _there(self) -> None:
+        typed = self.query_one("#folder", Input).value.strip()
+        if typed:
+            self.dismiss(MoveTo(Path(typed).expanduser()))
+
+    @on(Button.Pressed, "#home")
+    def _home(self) -> None:
+        self.dismiss(MoveTo(None))
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:

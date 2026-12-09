@@ -120,6 +120,18 @@ class MainWindow(QMainWindow):
         self.open_action.triggered.connect(lambda _=False: self.open_other())
         self.recent_menu = file_menu.addMenu(presentation.OPEN_RECENT)
         self.recent_menu.aboutToShow.connect(self._draw_recent_menu)
+        self.workspace_menu = file_menu.addMenu(presentation.WORKSPACE_MENU)
+        self.workspace_menu.aboutToShow.connect(self._draw_workspace_menu)
+        self.workspace_where = self.workspace_menu.addAction("")
+        self.workspace_where.setEnabled(False)
+        self.workspace_menu.addSeparator()
+        self.move_action = self.workspace_menu.addAction(presentation.MOVE_WORKSPACE)
+        self.move_action.setToolTip(presentation.MOVE_WORKSPACE_TIP)
+        self.move_action.triggered.connect(lambda _=False: self.move_workspace())
+        self.home_action = self.workspace_menu.addAction(presentation.WORKSPACE_HOME)
+        self.home_action.setToolTip(presentation.MOVE_WORKSPACE_TIP)
+        self.home_action.triggered.connect(lambda _=False: self._show(self.vm.move_workspace(None)))
+        self.workspace_menu.setToolTipsVisible(True)
         bar = QToolBar("run")
         bar.setMovable(False)
         self.addToolBar(bar)
@@ -854,6 +866,23 @@ class MainWindow(QMainWindow):
             action = self.recent_menu.addAction(presentation.recent_line(row))
             action.setEnabled(row.openable)
             action.triggered.connect(lambda _=False, index=index: self.open_recent(index))
+
+    def _draw_workspace_menu(self) -> None:
+        place = self.vm.workspace_place()
+        self.workspace_where.setText(presentation.workspace_where(place, self.session.workspace))
+        self.move_action.setEnabled(place is not None)
+        self.home_action.setEnabled(place is not None and place.linked)
+
+    def move_workspace(self) -> None:
+        """File ▸ Workspace ▸ Move to another folder…: a folder picked, the move asked."""
+        folder = self.ask_workspace_folder()
+        if folder is not None:
+            self._show(self.vm.move_workspace(folder))
+
+    def ask_workspace_folder(self) -> Path | None:
+        """(A method: the tests answer instead.)"""
+        folder = QFileDialog.getExistingDirectory(self, presentation.MOVE_WORKSPACE_DIALOG, str(Path.home()))
+        return Path(folder) if folder else None
 
     def open_other(self) -> None:
         """File ▸ Open…: the start dialog; a project opened replaces this window."""

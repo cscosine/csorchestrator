@@ -9,12 +9,12 @@ from typing import Any
 from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, OptionList, RichLog, Select, SelectionList, Static, Tree
 
-from csorchestrator.application.opening import Opened
+from csorchestrator.application.opening import Opened, open_project
 from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen
-from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
+from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen, WorkspaceScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen, ToggleBox
 from csorchestrator.application.tui.start import StartApp
@@ -23,6 +23,7 @@ from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import StepTarget
 from csorchestrator.engine.profiles import LOCAL_FILE
+from csorchestrator.engine.workspace_link import is_link
 from csorchestrator.toolbox import cscmake
 from tests.application import shells as builds
 from tests.application.shells import (
@@ -520,3 +521,39 @@ def test_the_start_screen_and_another_project(tmp_path: Path) -> None:
         return app.return_value
 
     assert asyncio.run(switch()) is True
+
+
+def test_the_workspace_moved(tmp_path: Path) -> None:
+    """``w``: where the workspace is; a folder typed, the plan asked, the move done; then back in the project."""
+    script = tmp_path / "project" / "smoke_project.py"
+    script.parent.mkdir()
+    script.write_text(Path(smoke_recipe.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    opened = open_project(script=script, workspace=None)
+    assert opened.value is not None
+    link, big = script.parent / "_csw", tmp_path / "big"
+
+    async def move() -> None:
+        app = CsorchestratorTui(opened.value.session)  # type: ignore[union-attr]
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.press("w")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, WorkspaceScreen) and screen.where == "_csw in the project folder"
+            assert screen.query_one("#home", Button).disabled
+            field = screen.query_one("#folder", Input)
+            field.value = str(big)
+            await field.action_submit()
+            await pilot.pause()
+            question = app.screen
+            assert isinstance(question, ConfirmScreen) and question.question.startswith(f"move the workspace {link}")
+            await pilot.click("#yes")
+            await _until(pilot, lambda: not app.vm.moving and is_link(link))
+            await pilot.press("w")
+            await pilot.pause()
+            assert isinstance(app.screen, WorkspaceScreen) and not app.screen.query_one("#home", Button).disabled
+            await pilot.click("#home")
+            await pilot.pause()
+            await pilot.click("#yes")
+            await _until(pilot, lambda: not app.vm.moving and not is_link(link))
+
+    asyncio.run(move())

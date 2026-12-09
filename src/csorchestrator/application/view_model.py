@@ -76,6 +76,7 @@ from csorchestrator.domain.profile import (
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, CleanPlan, Kept, delete_aside, move_aside_plan, plan_clean
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
@@ -85,6 +86,7 @@ from csorchestrator.engine.history import (
     RecordedSetting,
     RecordedStep,
 )
+from csorchestrator.engine.move_workspace import MovePlan, Place, apply_move, place_of, plan_move
 from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile
 from csorchestrator.engine.run_record import FROM_RECIPE, RunState, StepOutcome
 
@@ -201,6 +203,10 @@ class ViewCode(StrEnum):
     PATH_SHARED = "view.path.shared"
     OPTION_UNKNOWN = "view.option.unknown"
     NOT_OWN = "view.profile.not-own"
+    MOVING = "view.workspace.moving"
+    NOT_MOVABLE = "view.workspace.not-movable"
+    KEPT = "view.workspace.kept"
+    CLEANING = "view.workspace.cleaning"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -532,6 +538,7 @@ class RunViewModel:
         self._baseline_when = ""
         self._refreshing = False
         self._deleting: set[Path] = set()  # places moved aside by a clean, being deleted on a thread
+        self._moving = False  # the workspace being moved, on a thread: every command refused
         first = next(iter(self._rows), None)
         self._selected: tuple[StepKey, ...] = (first,) if first is not None else ()  # the first step, from the start
         self._follow = True
@@ -877,7 +884,7 @@ class RunViewModel:
         during a run (it changes them), nor while a past run is shown, nor twice at once. ``background``: on a
         thread of its own (git takes time; the UI is woken when it is done)."""
         with self._lock:
-            if self._run.phase.active or self._viewed is not None or self._refreshing:
+            if self._run.phase.active or self._viewed is not None or self._refreshing or self._moving:
                 return
             self._refreshing = True
 
@@ -1168,6 +1175,95 @@ class RunViewModel:
                 self._pending.run = True
         self._notify()
 
+    def workspace_place(self) -> Place | None:
+        """Where the workspace is: its path (``<project>/_csw``) and the folder its content is in; ``None``: a
+        workspace given apart from the project (``--workspace``), its place its own."""
+        if self._session.workspace != self._session.project / STANDALONE_WORKSPACE:
+            return None
+        return place_of(self._session.project)
+
+    def move_workspace(self, target: Path | None) -> Request:
+        """The workspace to the folder ``target`` (``None``: back in the project folder), starting empty there: what it
+        holds deleted (the run history too), the developer's file saying the new place. The plan in the question;
+        the checkouts with work found nowhere else asked about after it (all of them deleted, or nothing moved). Done
+        on a thread, every command refused meanwhile. The workspace's path does not change: the session goes on."""
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        if self.workspace_place() is None:
+            return Refused(
+                (
+                    Diagnostic.error(
+                        ViewCode.NOT_MOVABLE,
+                        f"the workspace {self._session.workspace} was given apart from the project: its place is its"
+                        " own",
+                        hint=f"open the project without a workspace: its {STANDALONE_WORKSPACE} can be moved",
+                    ),
+                )
+            )
+        if self.deleting:
+            return Refused(
+                (Diagnostic.error(ViewCode.CLEANING, "a clean is still deleting in the workspace", hint="wait"),)
+            )
+        planned = plan_move(self._session.project, target)
+        if planned.value is None:
+            return Refused(planned.diagnostics)
+        plan = planned.value
+        return Confirm("\n".join([*plan.lines(), "move it?"]), lambda: self._move_kept(plan))
+
+    def _move_kept(self, plan: MovePlan) -> Request:
+        """Yes to the move: the checkouts it would leave behind, deleted too or nothing moved."""
+        if plan.clean is None or not plan.clean.kept:
+            return self._move(plan)
+        kept = plan.clean.kept
+
+        def go(ticked: Collection[Path]) -> Request:
+            if set(ticked) != {k.path for k in kept}:
+                return Refused(
+                    (
+                        Diagnostic.error(
+                            ViewCode.KEPT,
+                            "nothing moved: the checkouts kept would stay behind",
+                            hint="push their work, or tick them all",
+                        ),
+                    )
+                )
+            again = plan_move(self._session.project, None if plan.home else plan.target, discard=ticked)
+            return Refused(again.diagnostics) if again.value is None else self._move(again.value)
+
+        return Discard(plan.clean.workspace, kept, go)
+
+    def _move(self, plan: MovePlan) -> Request:
+        with self._lock:
+            refused = self._refused()  # asked again: a confirmation may be answered after another command
+            if refused is not None:
+                return refused
+            self._moving = True
+            self._pending.run = True
+        threading.Thread(target=self._apply_move, args=(plan,), name="csorchestrator-move", daemon=True).start()
+        self._notify()
+        return Done(f"moving the workspace to {plan.target}…")
+
+    def _apply_move(self, plan: MovePlan) -> None:
+        """On a thread: the move done; its outcome a notice."""
+        try:
+            said = apply_move(plan).diagnostics
+        except Exception as e:  # the guard of a UI command (B19)
+            said = (self._report("the view-model, moving the workspace", e),)
+        with self._lock:
+            self._moving = False
+            self._load_last()  # the run history: gone with the rest
+            self._run = dataclasses.replace(self._run, notices=(*self._run.notices, *said))
+            self._pending.everything = True
+        self._refresh_checkouts(disk=True)
+        self._notify()
+
+    @property
+    def moving(self) -> bool:
+        """The workspace is being moved (on a thread)."""
+        with self._lock:
+            return self._moving
+
     @property
     def deleting(self) -> bool:
         """A clean's places are still being deleted (on a thread)."""
@@ -1190,6 +1286,9 @@ class RunViewModel:
     def may_leave(self) -> Refused | None:
         """Another project opened in place of this one: refused while a run goes on (stopped first, never left
         behind)."""
+        with self._lock:
+            if self._moving:
+                return self._moving_refused()
         return self._busy() if self.running else None
 
     def _busy(self) -> Refused:
@@ -1200,9 +1299,14 @@ class RunViewModel:
             (Diagnostic.error(ViewCode.READ_ONLY, "a past run is shown: read only", hint="show the live run"),)
         )
 
+    def _moving_refused(self) -> Refused:
+        return Refused((Diagnostic.error(ViewCode.MOVING, "the workspace is being moved", hint="wait for the end"),))
+
     def _refused(self) -> Refused | None:
-        """Why no command can start now: a past run shown, or a run going on."""
+        """Why no command can start now: a past run shown, a run going on, the workspace being moved."""
         with self._lock:
+            if self._moving:
+                return self._moving_refused()
             if self._viewed is not None:
                 return self._read_only()
             return self._busy() if self._run.phase.active else None

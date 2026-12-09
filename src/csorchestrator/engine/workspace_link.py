@@ -5,7 +5,8 @@ nothing).
 
 A symlink, a junction on Windows (no admin rights). A real ``_csw`` with content is refused (it is not moved: the
 developer decides where it goes); an empty one is replaced. A link to another folder is pointed at the new one, that
-folder left as it is.
+folder left as it is. The ``workspace`` command and the UIs move it (``engine.move_workspace``: emptied first, then
+linked, the file written).
 """
 
 import os
@@ -37,7 +38,7 @@ def link_workspace(project: Path, target: Path) -> Result[Path]:
     uses). Notices when it is made or moved."""
     link = project / STANDALONE_WORKSPACE
     setting = f"{LocalKey.WORKSPACE} = {str(target)!r} in {LOCAL_FILE}"
-    if target == project or project in target.parents or target in project.parents:
+    if around_project(project, target):
         return _failure(
             LinkCode.TARGET_INVALID,
             f"{setting}: the workspace would be in the project folder {project}, or hold it",
@@ -70,10 +71,15 @@ def link_workspace(project: Path, target: Path) -> Result[Path]:
     if not notices:
         notices.append(Diagnostic.info(LinkCode.MADE, f"workspace {link} -> {target}"))
     try:
-        _make_link(link, target)
+        make_link(link, target)
     except OSError as e:
         return _failure(LinkCode.FAILED, f"cannot link {link} to {target}: {e}")
     return Result.success(link, notices)
+
+
+def around_project(project: Path, target: Path) -> bool:
+    """``target`` is the project folder, in it or holds it: never a workspace's real place."""
+    return target == project or project in target.parents or target in project.parents
 
 
 def remove_link(link: Path) -> None:
@@ -84,7 +90,8 @@ def remove_link(link: Path) -> None:
         link.unlink()
 
 
-def _make_link(link: Path, target: Path) -> None:
+def make_link(link: Path, target: Path) -> None:
+    """``link`` (not there) a link to the folder ``target``: a symlink, a junction on Windows."""
     if sys.platform == "win32":  # a junction needs no admin rights, a symlink does
         import _winapi
 

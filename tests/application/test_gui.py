@@ -24,11 +24,13 @@ from PySide6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
+from csorchestrator.application import presentation  # noqa: E402
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog  # noqa: E402
 from csorchestrator.application.gui.start import StartDialog  # noqa: E402
 from csorchestrator.application.gui.window import _children  # noqa: E402
+from csorchestrator.application.opening import open_project  # noqa: E402
 from csorchestrator.application.presentation import ProfileAction  # noqa: E402
 from csorchestrator.application.session import Session  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
@@ -36,6 +38,7 @@ from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
 from csorchestrator.engine.clean import Kept  # noqa: E402
 from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
+from csorchestrator.engine.workspace_link import is_link  # noqa: E402
 from csorchestrator.toolbox import cscmake  # noqa: E402
 from tests.application import shells as builds  # noqa: E402
 from tests.application.shells import (  # noqa: E402
@@ -261,6 +264,33 @@ def test_the_start_dialog_and_the_file_menu(qt: QApplication, tmp_path: Path, mo
     _until(qt, lambda: not window.isVisible())
     assert window.successor.isVisible() and window.successor.session.recipe.name == "smoke"
     window.successor.close()
+
+
+def test_the_workspace_moved(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """File ▸ Workspace: where it is; moved to a folder picked (asked first, done on a thread), then back."""
+    answers = Answers(monkeypatch)
+    script = tmp_path / "project" / "smoke_project.py"
+    script.parent.mkdir()
+    script.write_text(Path(smoke_recipe.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    opened = open_project(script=script, workspace=None)
+    assert opened.value is not None
+    window = MainWindow(opened.value.session)
+    window._draw_workspace_menu()
+    assert window.workspace_where.text() == "_csw in the project folder" and not window.home_action.isEnabled()
+    big = tmp_path / "big"
+    monkeypatch.setattr(window, "ask_workspace_folder", lambda: big)
+    window.move_action.trigger()
+    assert answers.questions[-1].startswith(f"move the workspace {script.parent / '_csw'} to {big}")
+    _until(qt, lambda: not window.vm.moving and is_link(script.parent / "_csw"))
+    window._draw_workspace_menu()
+    place = window.vm.workspace_place()
+    assert place is not None and place.real == big.resolve() and window.home_action.isEnabled()
+    assert (
+        window.workspace_where.text() == presentation.workspace_where(place, place.link) != "_csw in the project folder"
+    )
+    window.home_action.trigger()
+    _until(qt, lambda: not window.vm.moving and not is_link(script.parent / "_csw"))
+    window.close()
 
 
 def test_a_group_of_checkouts_and_their_modes(

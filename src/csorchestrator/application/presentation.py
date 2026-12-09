@@ -44,6 +44,7 @@ from csorchestrator.domain.step import Action
 from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.engine.history import RecordedRun
+from csorchestrator.engine.move_workspace import Place
 from csorchestrator.engine.run_record import FROM_RECIPE
 
 STATUS_MARKS = {
@@ -840,6 +841,7 @@ KEY_HELP = {
     "save": "save",
     "save_as": "save as",
     "open_project": "open another project",
+    "move_workspace": "move the workspace",
     "open": "open",
     "forget": "forget",
 }
@@ -1011,6 +1013,21 @@ FILE_MENU = "File"
 OPEN_OTHER = "Open…"
 OPEN_RECENT = "Open recent"
 SWITCHING_PROJECT = "opening another project"
+WORKSPACE_MENU = "Workspace"
+MOVE_WORKSPACE = "Move to another folder…"
+MOVE_WORKSPACE_TIP = "it starts empty there: what it holds now is deleted (asked first)"
+WORKSPACE_HOME = "Back in the project folder"
+MOVE_WORKSPACE_DIALOG = "The workspace's new folder (empty, or new)"
+MOVE_PROMPT = "the workspace's new folder (empty, or new): it starts empty there, what it holds now deleted"
+MOVE_THERE = "Move there"
+
+
+def workspace_where(place: Place | None, workspace: Path) -> str:
+    """``_csw in /mnt/big/project``, ``_csw in the project folder``; a workspace given apart: its path."""
+    if place is None:
+        return f"{_home(workspace)} (given apart from the project)"
+    where = _home(place.real) if place.linked else "the project folder"
+    return f"{place.link.name} in {where}"
 
 
 def recent_line(row: RecentRow) -> str:
