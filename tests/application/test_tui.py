@@ -6,23 +6,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 from textual.pilot import Pilot
-from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tree
+from textual.widgets import Button, Checkbox, Input, OptionList, RichLog, Select, SelectionList, Static, Tree
 
 from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
-from csorchestrator.application.tui.app import (
-    LIVE,
-    ActionButton,
-    ConfigurationBox,
-    ConfirmScreen,
-    LeaveScreen,
-    NameScreen,
-)
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen
+from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
+from csorchestrator.application.tui.profile_editor import ProfileEditorScreen, ToggleBox
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.profile import StepTarget
 from csorchestrator.engine.profiles import LOCAL_FILE
 from csorchestrator.toolbox import cscmake
 from tests.application import shells as builds
@@ -423,31 +419,44 @@ def test_the_configurations_of_a_build(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-def test_the_selected_steps_in_a_profile(tmp_path: Path) -> None:
-    """The Profile menu saves the selected steps as a profile, then adds steps to it."""
+def test_the_profile_editor(tmp_path: Path) -> None:
+    """Profile ▸ New… opens the editor screen on a copy of the current profile; its selection removed (r), two
+    lines marked (space) and added (a), a configuration turned off, Save as… names the profile and the main screen
+    shows it."""
     session = builds_session(tmp_path)
 
     async def scenario() -> None:
         app = CsorchestratorTui(session)
         async with app.run_test(size=(160, 50)) as pilot:
-            menu = app.query_one("#profile-menu", Select)
-            app.query_one(Tree).move_cursor(app._step_nodes[builds.ONE])
             await pilot.pause()
-            values = {str(v) for _, v in app._profile_menu}
-            assert ProfileAction.SAVE_SELECTION in values and ProfileAction.ADD not in values
-            menu.value = ProfileAction.SAVE_SELECTION.value
+            assert ProfileAction.EDIT not in {str(v) for _, v in app._profile_menu}  # all: the recipe's
+            app.query_one("#profile-menu", Select).value = ProfileAction.NEW.value
+            await _until(pilot, lambda: isinstance(app.screen, ProfileEditorScreen))
+            screen = app.screen
+            assert isinstance(screen, ProfileEditorScreen)
+            selections = screen.query_one("#selections", OptionList)
+            assert "every step" in str(selections.get_option_at_index(0).prompt)
+            await pilot.press("r")
+            await _until(pilot, lambda: selections.option_count == 0)
+            recipe = screen.query_one("#recipe", SelectionList)
+            recipe.highlighted = 0
+            await pilot.press("space", "down", "space")
             await pilot.pause()
-            assert isinstance(app.screen, NameScreen)
+            assert screen.editor.state().left == (StepTarget("one"), StepTarget("two"))
+            await pilot.press("a")
+            await _until(pilot, lambda: selections.option_count == 2)
+            assert not recipe.selected  # the marks cleared
+            [paranoid] = [b for b in screen.query(ToggleBox) if str(b.label) == "paranoid"]
+            paranoid.value = False
+            await _until(pilot, lambda: "release" in str(selections.get_option_at_index(1).prompt))
+            screen.query_one("#save-as", Button).press()
+            await _until(pilot, lambda: isinstance(app.screen, NameScreen))
             name = app.screen.query_one("#name", Input)
             name.value = "mine"
             await name.action_submit()
             await _until(pilot, lambda: app.query_one("#profile", Select).value == "mine")
-            app.query_one(Tree).move_cursor(app._step_nodes[builds.TWO])
-            await pilot.pause()
-            assert ProfileAction.ADD in {str(v) for _, v in app._profile_menu}
-            menu.value = ProfileAction.ADD.value
-            await _until(pilot, lambda: app.vm.state().unsaved)
-            assert ProfileAction.REMOVE in {str(v) for _, v in app._profile_menu}
+            assert not isinstance(app.screen, ProfileEditorScreen)
+            assert "run · release" in str(app._step_nodes[builds.TWO].label)
 
     asyncio.run(scenario())
 

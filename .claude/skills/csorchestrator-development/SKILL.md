@@ -75,9 +75,11 @@ foundation    file system, git, hashing, processes
 - The configurations of the step commands: `RunViewModel.configurations_form` / `set_configuration` (the session's
   toggles; retry and the extras run on those on). A row's recipe, disk and last-run parts are `StepRow.fresh()`: a
   new field of that kind goes there, or a plan or a past run drops it.
-- Profiles composed in the UIs: `save_selection`, `add_to_profile`, `remove_from_profile` edit the current
-  profile's selections in the session (`_edits`, applied by `_edited()` and `_plan`, unsaved like the checkout
-  choices, dropped by Discard, Save and another profile); `ViewState.addable` / `removable` drive the menu.
+- Profiles composed in the UIs: the editor's view-model is `application.profile_editor.ProfileEditor`
+  (`ProfileEditor.open(vm, new=)` from `RunViewModel.editing`; a save tells `RunViewModel.profile_saved`); its
+  shells are `gui/profile_editor.py` (a dialog; `run_editor` is the tests' hook) and `tui/profile_editor.py` (a
+  modal screen). Its edits stay in it until Save; the checkout choices stay the main window's. The shells draw its
+  lists in place when their rows are the same (the scroll and the picks stay): rebuild only when the rows change.
 - What the tree shows: `ViewState.shown(key)` (`only_running`, `set_only_running`); the GUI hides items, the TUI
   builds its tree again (under `prevent(Tree.NodeHighlighted)`: the cursor the new tree moves is not the user's
   choice). The words of a row: `presentation.plan_text`, `row_line`, `group_line`.

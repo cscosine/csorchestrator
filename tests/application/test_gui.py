@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
+from csorchestrator.application.gui.profile_editor import ProfileEditorDialog  # noqa: E402
 from csorchestrator.application.gui.window import _children  # noqa: E402
 from csorchestrator.application.presentation import ProfileAction  # noqa: E402
 from csorchestrator.application.session import Session  # noqa: E402
@@ -395,25 +397,57 @@ def test_the_configurations_of_a_build(qt: QApplication, tmp_path: Path) -> None
     window.close()
 
 
-def test_the_selected_steps_in_a_profile(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Profile menu saves the selected steps as a profile, then adds and removes steps of it."""
+def test_the_profile_editor(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Profile ▸ New… opens the editor on a copy of the current profile; two steps picked at once and added, a
+    configuration turned off, Save as… names the profile and the main window shows it. A pick keeps the scroll."""
     window = MainWindow(builds_session(tmp_path))
     window.show()
-    actions = window.profile_actions
-    window.tree.setCurrentItem(window._items[builds.ONE])
     qt.processEvents()
-    assert actions[ProfileAction.SAVE_SELECTION].isEnabled() and not actions[ProfileAction.ADD].isEnabled()
-    monkeypatch.setattr(window, "ask_profile_name", lambda prompt: "mine")
-    actions[ProfileAction.SAVE_SELECTION].trigger()
+    assert not window.profile_actions[ProfileAction.EDIT].isEnabled()  # all: the recipe's
+    dialogs: list[ProfileEditorDialog] = []
+    monkeypatch.setattr(window, "run_editor", dialogs.append)
+    window.profile_actions[ProfileAction.NEW].trigger()
+    [dialog] = dialogs
+    dialog.resize(600, 200)  # the recipe scrolls
+    dialog.show()
+    qt.processEvents()
+    assert dialog.selections.item(0).text() == "every step · default action"
+    assert dialog.selections.count() > 1  # the lines it runs, under it
+    bar = dialog.recipe.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    last = dialog.recipe.item(dialog.recipe.count() - 1)
+    last.setSelected(True)
+    qt.processEvents()
+    assert bar.value() == bar.maximum() and last.isSelected()  # drawn in place: no jump
+    last.setSelected(False)
+    dialog.remove_button.click()
+    assert dialog.selections.count() == 0
+    width = dialog.width()
+    dialog.recipe.selectAll()  # every line at once: counted in the status, the window as wide as before
+    dialog.add_button.click()
+    qt.processEvents()
+    assert dialog.status.text().endswith("selections added") and dialog.width() == width
+    while dialog.selections.count():
+        dialog.remove_button.click()
+    texts = [dialog.recipe.item(i).text() for i in range(dialog.recipe.count())]
+    assert texts[:2] == ["○ one", "○ two"]
+    dialog.recipe.item(0).setSelected(True)
+    dialog.recipe.item(1).setSelected(True)
+    dialog.add_button.click()
+    assert [dialog.selections.item(i).text() for i in range(dialog.selections.count())] == [
+        "one · default action",
+        "two · default action",
+    ]
+    assert dialog.selections.currentRow() == 1 and not dialog.recipe.selectedItems()
+    [paranoid] = [b for b in dialog.boxes if b.text() == "paranoid"]
+    paranoid.setChecked(False)
+    assert dialog.selections.item(1).text() == "two · default action · release"
+    monkeypatch.setattr(dialog, "ask_name", lambda prompt: "mine")
+    dialog.save_as_button.click()
+    assert dialog.result() == QDialog.DialogCode.Accepted
     _until(qt, lambda: window.profile.currentText() == "mine")
-    assert actions[ProfileAction.REMOVE].isEnabled() and not actions[ProfileAction.ADD].isEnabled()
-    window.tree.setCurrentItem(window._items[builds.TWO])
-    qt.processEvents()
-    assert actions[ProfileAction.ADD].isEnabled() and not actions[ProfileAction.REMOVE].isEnabled()
-    actions[ProfileAction.ADD].trigger()
-    _until(qt, lambda: window.vm.state().unsaved)
-    assert actions[ProfileAction.REMOVE].isEnabled() and actions[ProfileAction.SAVE].isEnabled()
-    window.vm.discard_choices()  # nothing to ask on closing
+    assert window._items[builds.TWO].text(1) == "run · release"
+    assert window.profile_actions[ProfileAction.EDIT].isEnabled()
     window.close()
 
 

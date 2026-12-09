@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import assert_never
 
 from csorchestrator.application.checkouts import ChoiceField, Setting, Verdict, depth_text
+from csorchestrator.application.profile_editor import Coverage, EditorState, LineKind, ProfileLine, RecipeLine
 from csorchestrator.application.view_model import (
     ChoicesForm,
     FormPlace,
@@ -23,10 +24,21 @@ from csorchestrator.application.view_model import (
     ViewState,
 )
 from csorchestrator.domain.checkout import CheckoutMode
-from csorchestrator.domain.configuration import Configuration
+from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
+from csorchestrator.domain.profile import (
+    AllSteps,
+    DefaultAction,
+    GroupTarget,
+    NamedActions,
+    OnlyCompilers,
+    OnlyVariants,
+    Selection,
+    TagTarget,
+    Target,
+)
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.engine.history import RecordedRun
@@ -225,9 +237,8 @@ class ProfileAction(StrEnum):
     RENAME = "rename"
     DELETE = "delete"
     DISCARD = "discard"
-    ADD = "add"
-    REMOVE = "remove"
-    SAVE_SELECTION = "save-selection"
+    EDIT = "edit"
+    NEW = "new"
 
 
 PROFILE_ACTIONS: tuple[tuple[ProfileAction, str, str], ...] = (
@@ -237,13 +248,8 @@ PROFILE_ACTIONS: tuple[tuple[ProfileAction, str, str], ...] = (
     (ProfileAction.RENAME, "Rename…", "another name for the current profile (one of yours)"),
     (ProfileAction.DELETE, "Delete…", "the current profile deleted from cs-workspace.local.toml (one of yours)"),
     (ProfileAction.DISCARD, "Discard the choices", "the choices made here dropped: the profile as it is saved"),
-    (ProfileAction.ADD, "Add the selection", "the selected steps run by the current profile too (one of yours)"),
-    (ProfileAction.REMOVE, "Remove the selection", "the selected steps out of the current profile (one of yours)"),
-    (
-        ProfileAction.SAVE_SELECTION,
-        "Save the selection as…",
-        "a new profile of the selected steps, on the configurations that are on",
-    ),
+    (ProfileAction.EDIT, "Edit…", "what the current profile runs: its steps, tags, actions and configurations"),
+    (ProfileAction.NEW, "New…", "a new profile, starting from the current one"),
 )
 """The Profile menu: a value, a label, a tooltip."""
 
@@ -251,7 +257,7 @@ NAME_PROMPTS = {
     ProfileAction.SAVE_AS: "Save the profile and the choices made here, as a new profile named:",
     ProfileAction.DUPLICATE: "A copy of the profile, as it is saved, named:",
     ProfileAction.RENAME: "The new name of the profile:",
-    ProfileAction.SAVE_SELECTION: "A new profile of the selected steps, named:",
+    ProfileAction.NEW: "The new profile, named:",
 }
 """The question of the actions that need a name."""
 
@@ -267,7 +273,8 @@ LEAVE_ANSWERS: tuple[tuple[ProfileAction, str], ...] = (
 
 def profile_actions(state: ViewState) -> tuple[tuple[ProfileAction, str, str], ...]:
     """The Profile menu's entries that apply now: Save, Rename and Delete for one's own profile, Save and Discard
-    when there are choices to save, Add and Remove when the selected steps are out of or in one's own profile."""
+    when there are choices to save; Edit… for one's own profile, New… (from the current one) but when a past run is
+    shown."""
     usable = {
         ProfileAction.SAVE: state.own and state.unsaved,
         ProfileAction.SAVE_AS: True,
@@ -275,9 +282,8 @@ def profile_actions(state: ViewState) -> tuple[tuple[ProfileAction, str, str], .
         ProfileAction.RENAME: state.own,
         ProfileAction.DELETE: state.own,
         ProfileAction.DISCARD: state.unsaved,
-        ProfileAction.ADD: state.addable,
-        ProfileAction.REMOVE: state.removable,
-        ProfileAction.SAVE_SELECTION: bool(state.selected) and not state.read_only,
+        ProfileAction.EDIT: state.own,
+        ProfileAction.NEW: not state.read_only,
     }
     return tuple(a for a in PROFILE_ACTIONS if usable[a[0]])
 
@@ -758,7 +764,7 @@ FOLLOW_TIP = "the selection follows the running step"
 ONLY_RUNNING = "Only what runs"
 ONLY_RUNNING_TIP = "the steps the profile runs, the others hidden"
 PROFILE = "Profile"
-PROFILE_TIP = "save, copy, rename or delete the current profile"
+PROFILE_TIP = "edit, save, copy, rename or delete the current profile, or make a new one"
 PROFILE_PICKER = "profile"
 CLEAN = "Clean"
 CHOICES = "Choices"
@@ -827,6 +833,10 @@ KEY_HELP = {
     "quit": "quit",
     "cancel": "cancel",
     "stay": "stay",
+    "add": "add",
+    "remove": "remove",
+    "save": "save",
+    "save_as": "save as",
 }
 """What a key does (the TUI's footer), by its action."""
 
@@ -879,3 +889,94 @@ def graph_lines(state: ViewState) -> list[GraphLine]:
                 )
             )
     return lines
+
+
+# --- the profile editor ---
+
+EDITOR_RECIPE = "The recipe"
+EDITOR_RECIPE_TIP = "● runs, ◐ runs in some variants, ○ does not run; in brackets: the wider selection running it"
+EDITOR_PROFILE = "The profile runs"
+EDITOR_FILTER = "filter: a step, group, tag or variant"
+EDITOR_ADD = "Add →"
+EDITOR_ADD_TIP = "the lines picked in the recipe run by the profile: groups, steps, steps in one variant, tags"
+EDITOR_REMOVE = "← Remove"
+EDITOR_REMOVE_TIP = "the selection picked out of the profile, whole (a tag: every step it picks)"
+EDITOR_SAVE = "Save"
+EDITOR_SAVE_AS = "Save as…"
+EDITOR_CANCEL = "Cancel"
+EDITOR_ACTIONS = "actions:"
+EDITOR_CONFIGURATIONS = "configurations:"
+EDITOR_VARIANTS = "variants:"
+EDITOR_DEFAULT_ACTION = "default"
+EDITOR_DEFAULT_ACTION_TIP = "each step's default action (the standard workflow)"
+EDITOR_NOTHING_PICKED = "pick a selection to change its actions, configurations and variants"
+EDITOR_NAME_PROMPT = "The profile, named:"
+TAGS_HEADING = "tags"
+COVERAGE_MARKS = {Coverage.ALL: "●", Coverage.SOME: "◐", Coverage.NONE: "○"}
+
+
+def editor_title(state: EditorState) -> str:
+    if state.name is None:
+        return "New profile"
+    return f"Profile {state.name}" + (f" {CHANGED_MARK}" if state.changed else "")
+
+
+def recipe_line_text(line: RecipeLine) -> str:
+    """``  ● build/fmt (tag 'libs')``: indented, marked, the wider selections running it in brackets."""
+    if line.kind is LineKind.TAGS:
+        return TAGS_HEADING
+    name = f"tag {line.name}" if line.kind is LineKind.TAG else line.name
+    wider = f"  ({', '.join(t.describe() for t in line.by)})" if line.by else ""
+    return "  " * line.depth + f"{COVERAGE_MARKS[line.runs]} {name}{wider}"
+
+
+def recipe_line_tone(line: RecipeLine) -> Tone:
+    """A line the profile does not run, and the tags' heading, dimmed."""
+    return Tone.MUTED if line.runs is Coverage.NONE or line.kind is LineKind.TAGS else Tone.NEUTRAL
+
+
+def profile_line_text(state: EditorState, line: ProfileLine) -> str:
+    """A selection (``selection_line``), or a line of the recipe it runs, indented under it."""
+    if line.line is None:
+        return selection_line(state.selections[line.selection])
+    return "  " * line.line.depth + f"{COVERAGE_MARKS[line.line.runs]} {line.line.name}"
+
+
+def profile_line_tone(line: ProfileLine) -> Tone:
+    """The lines under a selection, dimmed: what it runs, not something to edit."""
+    return Tone.NEUTRAL if line.line is None else Tone.MUTED
+
+
+def target_text(target: Target) -> str:
+    match target:
+        case TagTarget(tag=tag):
+            return f"tag {tag}"
+        case GroupTarget(group=group):
+            return f"group {group}"
+        case AllSteps():
+            return "every step"
+        case _:
+            return target.describe().removeprefix("step ").strip("'")
+
+
+def selection_line(selection: Selection) -> str:
+    """``tag libs · build, install · debug · in gcc``: what a selection picks, runs, on what, where."""
+    parts = [target_text(selection.target)]
+    match selection.actions:
+        case NamedActions(names=names):
+            parts.append(", ".join(names))
+        case DefaultAction():
+            parts.append("default action")
+    if isinstance(selection.configurations, OnlyConfigurations):
+        parts.append(", ".join(c.name for c in sorted(selection.configurations.configurations)))
+    for variant_filter in selection.variants:
+        match variant_filter:
+            case OnlyVariants(names=variants):
+                parts.append("in " + ", ".join(sorted(variants)))
+            case OnlyCompilers(compilers=compilers):
+                parts.append("compilers " + ", ".join(sorted(c.value for c in compilers)))
+    return " · ".join(parts)
+
+
+def action_toggle(value: str | None) -> str:
+    return EDITOR_DEFAULT_ACTION if value is None else value

@@ -301,6 +301,15 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (`not in the profile`, `done by ...`); before a run, a step that runs is drawn plainly, the others dimmed. A group
   line counts what runs (`checkout  11 steps · 4 run`). "Only what runs" (a button in the GUI, a box and `o` in the
   TUI) hides the rest; a selection hidden moves to the first step shown.
+- S2e-4b: the profile editor, a window of its own (the TUI a screen): Profile ▸ Edit… (one's own profile) and New…
+  (a copy of the current profile, the recipe's too, named by Save as…). Left the recipe: its groups, steps,
+  variants and tags, a filter, each line marked with how much of it the profile runs (● ◐ ○) and the wider
+  selection running it (`(tag 'libs')`); more lines can be picked at once (the TUI: space). Right the profile's
+  selections as its file has them, a tag one entry, each over the recipe's lines it runs, drawn as on the left.
+  Add (`a`) puts the lines picked in the profile (groups, steps, steps in one variant, tags); Remove (`r`) takes the
+  picked selection out, whole; picking one highlights its steps on the left and shows its actions, configurations
+  and variants as checkboxes. Save or Save as…; Cancel drops it all (asked first). The checkout choices stay with
+  the main window. It replaces S2e-2's menu entries (Add / Remove the selection, Save the selection as…).
 
 ## v0.1.5 (2026-12-02)
 

@@ -46,9 +46,12 @@ from PySide6.QtWidgets import (
 
 from csorchestrator.application import presentation
 from csorchestrator.application.checkouts import ChoiceField
+from csorchestrator.application.gui.colours import COLOURS
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.gui.graph import GraphView
+from csorchestrator.application.gui.profile_editor import ProfileEditorDialog
 from csorchestrator.application.presentation import Tone
+from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
 from csorchestrator.application.view_model import (
     LOG_LINES,
@@ -76,16 +79,6 @@ from csorchestrator.domain.profile import ALL
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.foundation.stream import Stream
 
-COLOURS = {
-    Tone.NEUTRAL: None,
-    Tone.ACTIVE: QColor("#1f77b4"),
-    Tone.GOOD: QColor("#2e8b57"),
-    Tone.BAD: QColor("#c0392b"),
-    Tone.MUTED: QColor("#888888"),
-    Tone.WARNING: QColor("#d68910"),
-    Tone.CHANGED: QColor("#8e44ad"),
-    Tone.RECIPE: QColor("#1f77b4"),
-}
 KEY_ROLE = Qt.ItemDataRole.UserRole  # the step keys of a tree item: one step, or every variant of a step id
 LINE_ROLE = Qt.ItemDataRole.UserRole  # a detail's line as text (details_text)
 
@@ -836,14 +829,8 @@ class MainWindow(QMainWindow):
                         presentation.ProfileAction.RENAME: self.vm.rename_profile,
                     }[action]
                     self._show(named(name))
-            case presentation.ProfileAction.SAVE_SELECTION:
-                name = self.ask_profile_name(presentation.NAME_PROMPTS[action])
-                if name:
-                    self._show(self.vm.save_selection(name, *self.vm.state().selected))
-            case presentation.ProfileAction.ADD:
-                self._show(self.vm.add_to_profile(*self.vm.state().selected))
-            case presentation.ProfileAction.REMOVE:
-                self._show(self.vm.remove_from_profile(*self.vm.state().selected))
+            case presentation.ProfileAction.EDIT | presentation.ProfileAction.NEW:
+                self.open_editor(new=action is presentation.ProfileAction.NEW)
             case presentation.ProfileAction.DELETE:
                 self._show(self.vm.delete_profile())
             case presentation.ProfileAction.DISCARD:
@@ -852,6 +839,18 @@ class MainWindow(QMainWindow):
                 assert_never(action)
         self._choices_for = None  # the text fields filled again
         self._draw_all()
+
+    def open_editor(self, *, new: bool) -> None:
+        """The profile editor of the current profile (``new``: of a new one, from the selected steps)."""
+        editor = ProfileEditor.open(self.vm, new=new)
+        if isinstance(editor, Refused):
+            self._show(editor)
+            return
+        self.run_editor(ProfileEditorDialog(editor, self))
+
+    def run_editor(self, dialog: ProfileEditorDialog) -> None:
+        """(A method: the tests drive the dialog instead.)"""
+        dialog.exec()
 
     def _leave(self, leaving: str) -> bool:
         """Choices not saved in the current profile: asked what to do with them first; False: stay."""

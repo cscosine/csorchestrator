@@ -31,8 +31,12 @@ from textual.widgets.tree import TreeNode as UiNode
 from csorchestrator.application import presentation
 from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.presentation import Tone
+from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
+from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
 from csorchestrator.application.tui.discard import DiscardScreen
+from csorchestrator.application.tui.profile_editor import ProfileEditorScreen
+from csorchestrator.application.tui.styles import STYLES
 from csorchestrator.application.view_model import (
     LOG_LINES,
     RECIPE_OPTION,
@@ -58,16 +62,6 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.foundation.stream import Stream
 
-STYLES = {
-    Tone.NEUTRAL: "",
-    Tone.ACTIVE: "bold cyan",
-    Tone.GOOD: "green",
-    Tone.BAD: "bold red",
-    Tone.MUTED: "dim",
-    Tone.WARNING: "yellow",
-    Tone.CHANGED: "bold magenta",
-    Tone.RECIPE: "cyan",
-}
 LIVE = "live"  # the run picker's value for the live run
 AS_SET = "-"  # a mode picker's value for no mode (Textual's Select has no None value)
 
@@ -125,69 +119,6 @@ def _option_of(form: ChoicesForm, choice: ChoiceField, value: object) -> Option:
 
 
 Keys = tuple[StepKey, ...]
-
-
-class ConfirmScreen(ModalScreen[bool]):
-    """A yes / no question; no by default (Escape)."""
-
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "answer(False)", presentation.NO)]
-    DEFAULT_CSS = """
-    ConfirmScreen { align: center middle; }
-    #dialog { width: 70; height: auto; border: thick $warning; padding: 1 2; background: $surface; }
-    #answers { height: auto; margin-top: 1; }
-    #answers Button { margin-right: 2; }
-    """
-
-    def __init__(self, question: str) -> None:
-        super().__init__()
-        self.question = question
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Static(Text(self.question), id="question")
-            with Horizontal(id="answers"):
-                yield Button(presentation.YES, variant="error", id="yes")
-                yield Button(presentation.NO, variant="primary", id="no")
-
-    @on(Button.Pressed)
-    def _pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "yes")
-
-    def action_answer(self, yes: bool) -> None:
-        self.dismiss(yes)
-
-
-class NameScreen(ModalScreen[str | None]):
-    """A profile name; ``None``: cancelled (Escape)."""
-
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", presentation.KEY_HELP["cancel"])]
-    DEFAULT_CSS = """
-    NameScreen { align: center middle; }
-    #dialog { width: 70; height: auto; border: thick $primary; padding: 1 2; background: $surface; }
-    #answers { height: auto; margin-top: 1; }
-    #answers Button { margin-right: 2; }
-    """
-
-    def __init__(self, prompt: str) -> None:
-        super().__init__()
-        self.prompt = prompt
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Static(Text(self.prompt))
-            yield Input(placeholder=presentation.NAME_RULE, id="name")
-            with Horizontal(id="answers"):
-                yield Button(presentation.OK, variant="primary", id="save")
-                yield Button(presentation.CANCEL, id="cancel")
-
-    @on(Input.Submitted, "#name")
-    @on(Button.Pressed, "#save")
-    def _save(self) -> None:
-        self.dismiss(self.query_one("#name", Input).value.strip() or None)
-
-    @on(Button.Pressed, "#cancel")
-    def action_cancel(self) -> None:
-        self.dismiss(None)
 
 
 class LeaveScreen(ModalScreen[presentation.ProfileAction | None]):
@@ -899,16 +830,19 @@ class CsorchestratorTui(App[None]):
                 self._handle(self.vm.delete_profile())
             case presentation.ProfileAction.DISCARD:
                 self._handle(self.vm.discard_choices())
-            case presentation.ProfileAction.SAVE_SELECTION:
-                selected = self.vm.state().selected
-                self._ask_name(presentation.NAME_PROMPTS[action], lambda name: self.vm.save_selection(name, *selected))
-            case presentation.ProfileAction.ADD:
-                self._handle(self.vm.add_to_profile(*self.vm.state().selected))
-            case presentation.ProfileAction.REMOVE:
-                self._handle(self.vm.remove_from_profile(*self.vm.state().selected))
+            case presentation.ProfileAction.EDIT | presentation.ProfileAction.NEW:
+                self.open_editor(new=action is presentation.ProfileAction.NEW)
             case _:  # pragma: no cover - mypy proves every action is matched
                 assert_never(action)
         self._choices_for = None
+
+    def open_editor(self, *, new: bool) -> None:
+        """The profile editor of the current profile (``new``: of a new one, from the selected steps)."""
+        editor = ProfileEditor.open(self.vm, new=new)
+        if isinstance(editor, Refused):
+            self._handle(editor)
+            return
+        self.call_later(self.push_screen, ProfileEditorScreen(editor))  # after the menu closed
 
     def _ask_name(self, prompt: str, then: Callable[[str], Request], after: Callable[[], None] | None = None) -> None:
         def named(name: str | None) -> None:

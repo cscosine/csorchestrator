@@ -71,10 +71,8 @@ from csorchestrator.domain.profile import (
     ActionChoice,
     KeyTarget,
     NamedActions,
-    OnlyVariants,
     Profile,
     Selection,
-    StepTarget,
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
@@ -203,10 +201,6 @@ class ViewCode(StrEnum):
     PATH_SHARED = "view.path.shared"
     OPTION_UNKNOWN = "view.option.unknown"
     NOT_OWN = "view.profile.not-own"
-    IN_PROFILE = "view.profile.in"
-    NOT_IN_PROFILE = "view.profile.not-in"
-    SELECTED_BY = "view.profile.selected-by"
-    PROFILE_EMPTY = "view.profile.empty"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -389,8 +383,6 @@ class ViewState:
     unsaved: bool = False  # choices made here, in no profile yet (save_profile)
     planned: tuple[Diagnostic, ...] = ()  # the warnings of the plan previewed or run last
     own: bool = False  # the current profile is one of the developer's: it can be saved over, renamed, deleted
-    addable: bool = False  # one's own profile, and a selected step it does not run: add_to_profile
-    removable: bool = False  # one's own profile, and a selected step it runs: remove_from_profile
     selected: tuple[StepKey, ...] = ()  # what the details show and the step commands act on
     follow: bool = True  # the selection follows the running step, until the developer selects one
     only_running: bool = False  # the tree shows only the steps the plan runs
@@ -462,6 +454,18 @@ Request = Started | Done | Refused | Confirm | Discard
 """What a command did: a closed set, matched by the UI (``assert_never``)."""
 
 
+@dataclass(frozen=True)
+class EditorStart:
+    """What the profile editor opens with (``RunViewModel.editing``): the session, the recipe's steps in run order
+    and their tree, the profile it starts from (``new``: never saved under its name)."""
+
+    session: Session
+    steps: tuple[Step, ...]
+    tree: tuple[TreeItem, ...]
+    profile: Profile
+    new: bool
+
+
 class _Pending:
     """The changes not taken yet."""
 
@@ -521,7 +525,6 @@ class RunViewModel:
         self._viewed: _Viewed | None = None
         self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
         self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
-        self._edits: tuple[Selection, ...] | None = None  # the profile's selections as edited here, until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._off: set[Configuration] = set()  # the configurations the step commands skip (the session's)
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
@@ -556,8 +559,6 @@ class RunViewModel:
                 unsaved=self._unsaved(),
                 planned=self._planned if viewed is None else (),
                 own=own,
-                addable=own and any(not self._in_profile(k) for k in self._selected),
-                removable=own and any(self._in_profile(k) for k in self._selected),
                 selected=self._selected,
                 follow=self._follow,
                 only_running=self._only_running,
@@ -667,27 +668,21 @@ class RunViewModel:
         with self._lock:
             if self._profile is None or self._profile.name != profile_name:
                 self._dropped.clear()
-                self._edits = None
             edited = _without(found.value, self._dropped)
-            if self._edits is not None:
-                edited = dataclasses.replace(edited, selections=self._edits)
         return found.value, self._session.plan_for(edited, None, self._choices())
 
     def _edited(self) -> Profile | None:
-        """The current profile as edited here: the checkouts taken out of it (Defaults) gone, the steps added or
-        removed. Under the lock."""
+        """The current profile as edited here: the checkouts taken out of it (Defaults) gone. Under the lock."""
         if self._profile is None:
             return None
-        edited = _without(self._profile, self._dropped)
-        return dataclasses.replace(edited, selections=self._edits) if self._edits is not None else edited
+        return _without(self._profile, self._dropped)
 
     def _unsaved(self) -> bool:
         """Choices made here that a Save would keep (the workspace's folder alone is the session's), or a checkout
         taken out of a profile that names it. Under the lock."""
         named = {i for i, _ in self._profile.checkouts} if self._profile is not None else set()
         kept = any(dataclasses.replace(c, recipe_folder=False) != CheckoutChoice() for c in self._chosen.values())
-        edited = self._edits is not None and self._profile is not None and self._edits != self._profile.selections
-        return kept or bool(self._dropped & named) or edited
+        return kept or bool(self._dropped & named)
 
     def retry(self, *keys: StepKey) -> Request:
         """Run steps again (a step, or every variant of a step id), their default action alone, on the configurations
@@ -912,7 +907,7 @@ class RunViewModel:
         if refused is not None:
             return refused
         profile = dataclasses.replace(self._with_choices(), name=name)
-        return self._saved(self._session.save_profile(profile, _saved_on()), current=name)
+        return self._saved(self._session.save_profile(profile, saved_on()), current=name)
 
     def overwrite_profile(self) -> Request:
         """Save: the current profile, one of the developer's, overwritten with the choices made here."""
@@ -920,7 +915,7 @@ class RunViewModel:
         if refused is not None:
             return refused
         profile = self._with_choices()
-        return self._saved(self._session.edit_profile(profile.name, profile, _saved_on()), current=profile.name)
+        return self._saved(self._session.edit_profile(profile.name, profile, saved_on()), current=profile.name)
 
     def duplicate_profile(self, name: str) -> Request:
         """A copy of the current profile as it is saved (not the choices made here), named ``name``; the current
@@ -930,7 +925,7 @@ class RunViewModel:
             return refused
         with self._lock:
             base = self._profile or ALL
-        saved = self._session.save_profile(dataclasses.replace(base, name=name), _saved_on())
+        saved = self._session.save_profile(dataclasses.replace(base, name=name), saved_on())
         if saved.value is None:
             return Refused(saved.diagnostics)
         with self._lock:
@@ -947,7 +942,7 @@ class RunViewModel:
         with self._lock:
             base = self._profile or ALL
         renamed = dataclasses.replace(base, name=name)
-        edited = self._session.edit_profile(base.name, renamed, _saved_on())
+        edited = self._session.edit_profile(base.name, renamed, saved_on())
         if edited.value is None:
             return Refused(edited.diagnostics)
         with self._lock:
@@ -973,125 +968,31 @@ class RunViewModel:
 
         return Confirm(f"delete profile {name} from {LOCAL_FILE}? It cannot be undone.", go)
 
-    def save_selection(self, name: str, *keys: StepKey) -> Request:
-        """A new profile ``name`` of the selected steps: each its default action on the configurations that are on,
-        the choices made here for its checkouts; it is the current profile then."""
-        refused = self._refused() or self._known(keys)
-        if refused is not None:
-            return refused
-        selections = self._key_selections(keys, DEFAULT)
-        if isinstance(selections, Refused):
-            return selections
-        ids = {k.id for k in keys}
-        checkouts = tuple((i, c) for i, c in self._with_choices().checkouts if i in ids)
-        profile = Profile(name=name, selections=selections, checkouts=checkouts)
-        return self._saved(self._session.save_profile(profile, _saved_on()), current=name)
-
-    def add_to_profile(self, *keys: StepKey) -> Request:
-        """The selected steps the current profile (one of the developer's) does not run, added to it: each its
-        default action on the configurations that are on. Not saved yet, like a choice."""
-        refused = self._refused() or self._not_own() or self._known(keys)
+    def editing(self, *, new: bool) -> EditorStart | Refused:
+        """What the profile editor starts from: the current profile as saved (``all`` before any), one's own; or,
+        ``new``, a copy of it (any profile), unnamed until saved."""
+        refused = self._refused() or (None if new else self._not_own())
         if refused is not None:
             return refused
         with self._lock:
-            new = tuple(k for k in keys if not self._in_profile(k))
-            if not new:
-                what = ", ".join(k.describe() for k in keys)
-                return Refused((Diagnostic.error(ViewCode.IN_PROFILE, f"the profile runs {what} already"),))
-            added = self._key_selections(new, DEFAULT)
-            if isinstance(added, Refused):
-                return added
-            base = self._edited() or ALL
-            self._edits = (*base.selections, *added)
-            name = base.name
-        return self._edited_profile(name, f"added to profile {name}: " + ", ".join(k.describe() for k in new))
+            base = self._profile or ALL
+        if new:
+            base = dataclasses.replace(base, name="", description="")
+        return EditorStart(self._session, tuple(self._steps_by_key.values()), self._tree, base, new=new)
 
-    def remove_from_profile(self, *keys: StepKey) -> Request:
-        """The selected steps taken out of the current profile (one of the developer's). A step selected by its id
-        alone in more variants: the selection keeps the others; by a tag, a group or every step: refused (never
-        turned into a list). Not saved yet, like a choice."""
-        refused = self._refused() or self._not_own() or self._known(keys)
-        if refused is not None:
-            return refused
-        steps = self._steps_by_key
+    def profile_saved(self, session: Session, name: str) -> Request:
+        """The editor saved profile ``name`` (``session``: with it): it is the current profile, previewed; the
+        checkout choices made here stay, not saved."""
         with self._lock:
-            base = self._edited() or ALL
-            selections = list(base.selections)
-            problems: list[Diagnostic] = []
-            removed: list[StepKey] = []
-            for key in keys:
-                step = steps[key]
-                matching = [s for s in selections if s.target.matches(step) and s.admits(step.scope)]
-                if not matching:
-                    continue
-                wide = [s for s in matching if not isinstance(s.target, KeyTarget | StepTarget)]
-                if wide:
-                    problems.append(
-                        Diagnostic.error(
-                            ViewCode.SELECTED_BY,
-                            f"{key.describe()} is selected by {wide[0].target.describe()} in profile {base.name}",
-                            hint=f"edit that selection in {LOCAL_FILE}, or Save the selection as… a new profile",
-                        )
-                    )
-                    continue
-                for selection in matching:
-                    index = selections.index(selection)
-                    others = [
-                        s.key
-                        for s in steps.values()
-                        if s.key != key and selection.target.matches(s) and selection.admits(s.scope)
-                    ]
-                    if others:  # by its id in more variants: the others stay
-                        names = frozenset(v.name for k in others for v in k.scope.variants())
-                        narrowed = (*selection.variants, OnlyVariants(names))
-                        selections[index] = dataclasses.replace(selection, variants=narrowed)
-                    else:
-                        del selections[index]
-                removed.append(key)
-            if problems:
-                return Refused(tuple(problems))
-            if not removed:
-                what = ", ".join(k.describe() for k in keys)
-                return Refused((Diagnostic.error(ViewCode.NOT_IN_PROFILE, f"the profile does not run {what}"),))
-            if not selections:
-                return Refused(
-                    (
-                        Diagnostic.error(
-                            ViewCode.PROFILE_EMPTY,
-                            f"profile {base.name} would run nothing",
-                            hint="Delete… the profile instead",
-                        ),
-                    )
-                )
-            self._edits = tuple(selections)
-            name = base.name
-        return self._edited_profile(name, f"removed from profile {name}: " + ", ".join(k.describe() for k in removed))
-
-    def _edited_profile(self, name: str, said: str) -> Request:
-        previewed = self.preview(name)
-        return Done(said) if isinstance(previewed, Done) else previewed
-
-    def _in_profile(self, key: StepKey) -> bool:
-        """The current profile as edited here selects ``key``. Under the lock."""
-        edited = self._edited()
-        step = self._steps_by_key.get(key)
-        if edited is None or step is None:
-            return False
-        return any(s.target.matches(step) and s.admits(step.scope) for s in edited.selections)
-
-    def _known(self, keys: tuple[StepKey, ...]) -> Refused | None:
-        unknown = [k for k in keys if k not in self._rows]
-        if unknown or not keys:
-            what = ", ".join(repr(k.describe()) for k in unknown) or "nothing"
-            return Refused((Diagnostic.error(ViewCode.STEP_UNKNOWN, f"no step {what} in the recipe"),))
-        return None
+            self._session = session
+            self._pending.everything = True
+        return self.preview(name)
 
     def discard_choices(self) -> Request:
         """The choices made here dropped: the current profile as it is saved."""
         with self._lock:
             self._chosen.clear()
             self._dropped.clear()
-            self._edits = None
             name = self._profile.name if self._profile is not None else None
         if name is not None:
             self.preview(name)  # the steps the profile runs as saved
@@ -1124,7 +1025,6 @@ class RunViewModel:
             # saved: the choices are in the profile now; the workspace's folder stays, the session's only
             self._chosen = {i: CheckoutChoice(recipe_folder=True) for i, c in self._chosen.items() if c.recipe_folder}
             self._dropped.clear()
-            self._edits = None
             self._pending.everything = True
         return self.preview(current)
 
@@ -1675,7 +1575,7 @@ def _ran_with(step: Step, origins: Mapping[str, Origin]) -> tuple[RecordedSettin
     )
 
 
-def _saved_on() -> str:
+def saved_on() -> str:
     return "saved by csorchestrator on " + datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
 
 
