@@ -3,11 +3,14 @@
 import time
 from pathlib import Path
 
+import pytest
+
 from csorchestrator.application import presentation
 from csorchestrator.application.session import Session
-from csorchestrator.application.view_model import Confirm, Refused, RunPhase, RunViewModel, ViewCode
+from csorchestrator.application.view_model import Confirm, Done, Refused, RunPhase, RunViewModel, ViewCode
 from csorchestrator.domain.cscmake_build import CACHE
 from csorchestrator.domain.key import StepKey
+from csorchestrator.engine.clean import Area, CleanCode
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
 from tests.application.shells import BUILDS_RECIPE, FMT, FMT_BUILD, ONE, PARANOID, PLAIN, TWO
 
@@ -88,3 +91,39 @@ def test_the_confirmation_names_the_configurations_and_what_is_deleted(tmp_path:
     assert asked.question == (
         f"destructive: build/fmt [{variant}] (delete-build on debug; deletes build/{variant}/fmt/debug). Go on?"
     )
+
+
+def _deleted(vm: RunViewModel) -> None:
+    deadline = time.monotonic() + 10
+    while vm.deleting:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_clean_the_builds_in_the_background(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Moved aside at once (the build's state on disk read again), deleted on a thread; a failure is a notice."""
+    workspace = tmp_path / "workspace"
+    vm = _vm(tmp_path)
+    folder = vm.state().row(FMT).build.step.build_folder(DEBUG)  # type: ignore[union-attr]
+    assert folder is not None
+    (workspace / folder).mkdir(parents=True)
+    (workspace / folder / CACHE).write_text("", encoding="utf-8")
+    vm = _vm(tmp_path)
+    asked = vm.clean_workspace(Area.BUILD)
+    assert isinstance(asked, Confirm) and asked.question.startswith("delete the build folders (build)")
+    assert asked.go() == Done("1 deleted in the build folders (build)")
+    assert vm.state().row(FMT).build.on_disk == "not configured"  # type: ignore[union-attr]
+    _deleted(vm)
+    assert list((workspace / "build").iterdir()) == []  # the hidden copy gone too
+
+    (workspace / "install" / "v1").mkdir(parents=True)
+
+    def fails(path: Path) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("csorchestrator.engine.clean.delete_path", fails)
+    asked = vm.clean_workspace(Area.INSTALL)
+    assert isinstance(asked, Confirm) and isinstance(asked.go(), Done)
+    _deleted(vm)
+    [notice] = vm.state().run.notices
+    assert notice.code == CleanCode.FAILED and "(moved aside) not deleted: in use" in notice.message

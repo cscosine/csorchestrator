@@ -1,5 +1,5 @@
 """The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|reset]``,
-``describe``, ``status``, ``clean src|all``, ``runs``, ``tui``, ``gui``.
+``describe``, ``status``, ``clean src|build|install|deploy|all``, ``runs``, ``tui``, ``gui``.
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -339,7 +339,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
     clean_area = commands.add_parser("clean", help="delete an area of the workspace: the plan first, then asked")
-    clean_area.add_argument("area", choices=[a.value for a in Area], help="src: the checkouts; all: the workspace")
+    clean_area.add_argument(
+        "area",
+        choices=[a.value for a in Area],
+        help="src: the checkouts; build, install, deploy: csCMake's folders; all: the workspace",
+    )
     clean_area.add_argument("--history", action="store_true", help="all: the run history too")
     clean_area.add_argument(
         "--discard",

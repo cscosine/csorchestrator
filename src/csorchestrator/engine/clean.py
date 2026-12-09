@@ -1,12 +1,15 @@
-"""Cleaning an area of the workspace (B7): ``src`` (the checkouts), ``all`` (everything written).
+"""Cleaning an area of the workspace (B7): ``src`` (the checkouts), ``build``, ``install``, ``deploy`` (csCMake's
+folders), ``all`` (everything written).
 
 First a plan, shown before anything is deleted: each place with its size, and the git checkouts kept because they
 hold work found nowhere else (modified or untracked files, commits on no remote branch or tag), unless the developer
 names them. Then each place is moved aside (instant: the workspace can be used again at once; a place in use is left
-whole and reported), then deleted. The run history (``.csorchestrator``) stays unless asked; a workspace that is a
-link stays a link, only what is in it goes.
+whole and reported), then deleted (``apply_clean``; or ``move_aside_plan`` now and ``delete_aside`` later, on
+another thread). The run history (``.csorchestrator``) stays unless asked; a workspace that is a link stays a link,
+only what is in it goes. Checkouts are looked for in ``src`` and ``all`` only: a git folder in a build (a CMake
+download) is output like the rest.
 
-The areas of csCMake's layout (``build``, ``install``, ``libs``, ``deploy``) come with their steps (S2, S3).
+``libs`` (the providers' releases) comes with S3.
 """
 
 import os
@@ -15,7 +18,7 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
 
-from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.workspace import Area as WorkspaceArea
 from csorchestrator.foundation.cancel import CancellationToken
@@ -29,10 +32,27 @@ STATE = Path(".csorchestrator")
 
 class Area(Enum):
     SRC = WorkspaceArea.SRC.value
+    BUILD = WorkspaceArea.BUILD.value
+    INSTALL = WorkspaceArea.INSTALL.value
+    DEPLOY = WorkspaceArea.DEPLOY.value
     ALL = "all"
 
     def describe(self) -> str:
-        return "the checkouts (src)" if self is Area.SRC else "the whole workspace"
+        return _DESCRIBED[self]
+
+    @property
+    def has_checkouts(self) -> bool:
+        """Checkouts are looked for (and kept, with their work) in this area."""
+        return self in (Area.SRC, Area.ALL)
+
+
+_DESCRIBED = {
+    Area.SRC: "the checkouts (src)",
+    Area.BUILD: "the build folders (build)",
+    Area.INSTALL: "the installed files (install)",
+    Area.DEPLOY: "the deployments (deploy)",
+    Area.ALL: "the whole workspace",
+}
 
 
 class CleanCode(StrEnum):
@@ -96,14 +116,16 @@ def plan_clean(
     *,
     history: bool = False,
     discard: Collection[Path] = (),
+    busy: Collection[Path] = (),
     token: CancellationToken | None = None,
 ) -> Result[CleanPlan]:
     """What cleaning ``area`` deletes. ``history``: the run history too (``all`` only). ``discard``: kept checkouts
-    (relative to the workspace) deleted anyway."""
-    root = workspace / "src" if area is Area.SRC else workspace
+    (relative to the workspace) deleted anyway. ``busy``: places being deleted already (absolute), left out."""
+    root = workspace if area is Area.ALL else workspace / area.value
     discarded = {Path(p) for p in discard}
     skip = {workspace / STATE} if area is Area.ALL and not history else set()
-    repositories = _repositories(root, skip)
+    skip |= {Path(p) for p in busy}
+    repositories = _repositories(root, skip) if area.has_checkouts else []
     unknown = sorted(discarded - {repo.relative_to(workspace) for repo in repositories})
     if unknown:
         return Result.failure(
@@ -128,8 +150,31 @@ def plan_clean(
 def apply_clean(plan: CleanPlan) -> Result[int]:
     """Delete what ``plan`` lists: each place moved aside, then deleted. The number of places deleted; a place that
     cannot be moved or deleted is an error, the others are deleted all the same."""
+    moved = move_aside_plan(plan)
+    deleted = delete_aside(plan.workspace, moved.asides)
+    problems = [*deleted.diagnostics, *moved.problems]
+    if deleted.value is None or moved.failed:
+        return Result.failure(problems)
+    return Result.success(deleted.value, problems)
+
+
+@dataclass(frozen=True)
+class Moved:
+    """The places moved aside, to delete; the problems: a place not moved (an error), a checkout kept (a warning)."""
+
+    asides: tuple[Path, ...]
+    problems: tuple[Diagnostic, ...]
+
+    @property
+    def failed(self) -> bool:
+        return any(d.level is Level.ERROR for d in self.problems)
+
+
+def move_aside_plan(plan: CleanPlan) -> Moved:
+    """Each place of ``plan`` moved aside (instant: its place is free at once). A place that cannot be moved is an
+    error, the others are moved all the same."""
     errors: list[Diagnostic] = []
-    deleted = 0
+    asides: list[Path] = []
     for doomed in plan.doomed:
         path = plan.workspace / doomed.path
         try:
@@ -145,16 +190,31 @@ def apply_clean(plan: CleanPlan) -> Result[int]:
                 )
             )
             continue
-        try:
-            delete_path(aside)
-        except OSError as e:
-            errors.append(Diagnostic.error(CleanCode.FAILED, f"{path} moved to {aside}, not deleted: {e}"))
-            continue
-        deleted += 1
+        asides.append(aside)
     warnings = [
         Diagnostic.warning(CleanCode.KEPT, f"kept {(plan.workspace / k.path).as_posix()}: {k.why}") for k in plan.kept
     ]
-    return Result.failure([*errors, *warnings]) if errors else Result.success(deleted, warnings)
+    return Moved(tuple(asides), (*errors, *warnings))
+
+
+def delete_aside(workspace: Path, asides: Collection[Path]) -> Result[int]:
+    """Delete the places moved aside; how many. One that cannot be deleted is an error (it stays hidden in its
+    folder: the next clean of that area deletes it), the others are deleted all the same."""
+    errors: list[Diagnostic] = []
+    deleted = 0
+    for aside in asides:
+        try:
+            delete_path(aside)
+        except OSError as e:
+            where = aside.relative_to(workspace).as_posix() if aside.is_relative_to(workspace) else str(aside)
+            errors.append(
+                Diagnostic.error(
+                    CleanCode.FAILED, f"{where} (moved aside) not deleted: {e}", hint="clean the area again"
+                )
+            )
+            continue
+        deleted += 1
+    return Result.failure(errors) if errors else Result.success(deleted)
 
 
 def _repositories(root: Path, skip: set[Path]) -> list[Path]:

@@ -291,6 +291,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   removed (refused, with a hint: edit that selection, or save the selection as a profile); a step selected by its id
   in more variants is removed from one, the selection keeping the others (`variants = [...]` when saved). A profile
   that would run nothing is refused.
+- S2e-3: the workspace clean has csCMake's areas: `clean build`, `clean install`, `clean deploy` (the CLI and the
+  Clean menu of the UIs), each alone; checkouts are looked for in `src` and `all` only (a git folder in a build, a
+  CMake download, is output like the rest). In the UIs a clean moves its places aside at once (the workspace can be
+  used again, a build's state on disk is read again) and deletes them on a thread; a place not deleted is a notice,
+  deleted by the next clean of its area (`engine.clean.move_aside_plan` / `delete_aside`).
 
 ## v0.1.5 (2026-12-02)
 

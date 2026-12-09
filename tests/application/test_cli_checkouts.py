@@ -132,3 +132,12 @@ def test_clean_all_keeps_the_history_unless_asked(cli: Cli) -> None:
         ".csorchestrator"
     ]
     assert cli("clean", "all", "--history", "--yes") == ExitCode.OK and list(cli.workspace.iterdir()) == []
+
+
+def test_clean_build_install_deploy(cli: Cli) -> None:
+    """csCMake's areas: each one alone, no checkout looked for in them."""
+    for area in ("build", "install", "deploy"):
+        (cli.workspace / area / "v1").mkdir(parents=True)
+    assert cli("clean", "build", "--yes") == ExitCode.OK and "the build folders (build)" in cli.out.getvalue()
+    assert list((cli.workspace / "build").iterdir()) == [] and (cli.workspace / "install" / "v1").is_dir()
+    assert cli("clean", "deploy", "--yes") == ExitCode.OK and list((cli.workspace / "deploy").iterdir()) == []

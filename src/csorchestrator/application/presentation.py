@@ -328,6 +328,9 @@ def for_selection(tooltip: str) -> str:
 CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
     ("history", "the run history", None),
     ("src", "the checkouts (src)", Area.SRC),
+    ("build", "the build folders (build)", Area.BUILD),
+    ("install", "the installed files (install)", Area.INSTALL),
+    ("deploy", "the deployments (deploy)", Area.DEPLOY),
     ("all", "the workspace, the run history kept", Area.ALL),
 )
 """The shells' Clean menu: a value, its label, the area (``None``: the run history)."""

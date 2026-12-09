@@ -3,7 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from csorchestrator.engine.clean import STATE, Area, CleanCode, apply_clean, plan_clean
+from csorchestrator.engine.clean import (
+    STATE,
+    Area,
+    CleanCode,
+    apply_clean,
+    delete_aside,
+    move_aside_plan,
+    plan_clean,
+)
 from tests.smoke.remotes import TestRepo, commit_file, git, make_test_repo
 
 
@@ -118,3 +126,43 @@ def test_a_place_that_cannot_be_moved_is_reported_and_the_others_deleted(
     done = apply_clean(plan)
     assert [d.code for d in done.errors] == [CleanCode.FAILED] and "cannot delete" in done.errors[0].message
     assert (workspace / "build" / "x" / "out.o").exists() and not (workspace / "src" / "clean").exists()
+
+
+def test_the_areas_of_cscmake(tmp_path: Path) -> None:
+    """build, install, deploy: their folders' content; a git folder in a build (a CMake download) is output too."""
+    workspace = tmp_path / "w"
+    for area in ("build", "install", "deploy"):
+        (workspace / area / "v1" / "lib").mkdir(parents=True)
+        (workspace / area / "v1" / "lib" / "a.txt").write_text("x")
+    (workspace / "build" / "v1" / "_deps" / "dep" / ".git").mkdir(parents=True)
+    (workspace / "src" / "kept").mkdir(parents=True)
+    plan = plan_clean(workspace, Area.BUILD).value
+    assert plan is not None and _relative(plan.doomed) == ["build/v1"] and plan.kept == ()
+    assert plan.lines()[0].startswith(f"delete the build folders (build) of {workspace}")
+    assert apply_clean(plan).value == 1
+    assert not (workspace / "build" / "v1").exists() and (workspace / "install" / "v1").exists()
+    assert (workspace / "build").is_dir()  # the area's folder stays, empty
+    plan = plan_clean(workspace, Area.INSTALL, busy=[workspace / "install" / "v1"]).value
+    assert plan is not None and plan.doomed == ()  # being deleted already: left out
+
+
+def test_moved_aside_at_once_deleted_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = tmp_path / "w"
+    (workspace / "deploy" / "app").mkdir(parents=True)
+    plan = plan_clean(workspace, Area.DEPLOY).value
+    assert plan is not None
+    moved = move_aside_plan(plan)
+    [aside] = moved.asides
+    assert not moved.failed and not (workspace / "deploy" / "app").exists() and aside.exists()
+    assert aside.parent == workspace / "deploy" and aside.name.startswith(".app.deleted-")
+
+    def fails(path: Path) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("csorchestrator.engine.clean.delete_path", fails)
+    failed = delete_aside(workspace, moved.asides)
+    assert [d.code for d in failed.errors] == [CleanCode.FAILED]
+    assert failed.errors[0].message.startswith(f"deploy/{aside.name} (moved aside) not deleted")
+    monkeypatch.undo()
+    again = plan_clean(workspace, Area.DEPLOY).value  # the next clean of the area deletes it
+    assert again is not None and _relative(again.doomed) == [f"deploy/{aside.name}"]

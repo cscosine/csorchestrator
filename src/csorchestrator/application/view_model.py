@@ -78,7 +78,7 @@ from csorchestrator.domain.profile import (
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
-from csorchestrator.engine.clean import Area, CleanPlan, Kept, apply_clean, plan_clean
+from csorchestrator.engine.clean import Area, CleanPlan, Kept, delete_aside, move_aside_plan, plan_clean
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import (
@@ -523,6 +523,7 @@ class RunViewModel:
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
         self._baseline_when = ""
         self._refreshing = False
+        self._deleting: set[Path] = set()  # places moved aside by a clean, being deleted on a thread
         first = next(iter(self._rows), None)
         self._selected: tuple[StepKey, ...] = (first,) if first is not None else ()  # the first step, from the start
         self._follow = True
@@ -1183,7 +1184,9 @@ class RunViewModel:
         refused = self._refused()
         if refused is not None:
             return refused
-        planned = plan_clean(self._session.workspace, area)
+        with self._lock:
+            busy = tuple(self._deleting)
+        planned = plan_clean(self._session.workspace, area, busy=busy)
         if planned.value is None:
             return Refused(planned.diagnostics)
         plan = planned.value
@@ -1199,7 +1202,9 @@ class RunViewModel:
         def go(ticked: Collection[Path]) -> Request:
             if not ticked:
                 return self._clean_workspace(plan)
-            again = plan_clean(self._session.workspace, plan.area, discard=ticked)  # read again: the latest state
+            with self._lock:
+                busy = tuple(self._deleting)
+            again = plan_clean(self._session.workspace, plan.area, discard=ticked, busy=busy)  # the latest state
             return Refused(again.diagnostics) if again.value is None else self._clean_workspace(again.value)
 
         return Discard(plan.workspace, plan.kept, go)
@@ -1208,13 +1213,38 @@ class RunViewModel:
         refused = self._refused()
         if refused is not None:
             return refused
-        done = apply_clean(plan)
+        moved = move_aside_plan(plan)  # instant: the workspace can be used again at once
+        with self._lock:
+            self._deleting.update(moved.asides)
+        if moved.asides:
+            threading.Thread(
+                target=self._delete_aside, args=(moved.asides,), name="csorchestrator-clean", daemon=True
+            ).start()
         self._refresh_checkouts(disk=True, baseline="the clean")
         self._notify()
-        if done.value is None:
-            return Refused(done.diagnostics)
+        if moved.failed:
+            return Refused(moved.problems)
         kept = f", {len(plan.kept)} checkout(s) kept" if plan.kept else ""
-        return Done(f"{done.value} deleted in {plan.area.describe()}{kept}")
+        return Done(f"{len(moved.asides)} deleted in {plan.area.describe()}{kept}")
+
+    def _delete_aside(self, asides: tuple[Path, ...]) -> None:
+        """On a thread: the places a clean moved aside deleted; a failure is a notice."""
+        try:
+            problems = delete_aside(self._session.workspace, asides).diagnostics
+        except Exception as e:  # the guard of a UI command (B19)
+            problems = (self._report("the view-model, deleting a cleaned area", e),)
+        with self._lock:
+            self._deleting.difference_update(asides)
+            if problems:
+                self._run = dataclasses.replace(self._run, notices=(*self._run.notices, *problems))
+                self._pending.run = True
+        self._notify()
+
+    @property
+    def deleting(self) -> bool:
+        """A clean's places are still being deleted (on a thread)."""
+        with self._lock:
+            return bool(self._deleting)
 
     @property
     def running(self) -> bool:
