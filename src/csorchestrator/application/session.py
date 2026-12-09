@@ -11,6 +11,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.checkouts import Origin, Source
 from csorchestrator.backends.backend import Backend
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, choose_checkouts
+from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
@@ -119,7 +120,10 @@ class Session:
         for layer in layers:
             for step_id, choice in layer.items():
                 merged[step_id] = choice.over(merged.get(step_id, CheckoutChoice()))
-        return choose_checkouts(self.recipe.steps, run_mode=mode, choices=merged)
+        chosen = choose_checkouts(self.recipe.steps, run_mode=mode, choices=merged)
+        if chosen.value is None:
+            return chosen
+        return Result.success(name_sources(chosen.value, self.project.name), chosen.diagnostics)
 
     def origins(
         self,
@@ -171,7 +175,9 @@ class Session:
         )  # first: at the end of the run, the others can read its record
         for sink in sinks:
             bus.subscribe(sink)
-        return Executor(plan=plan, backend=self.backends[backend], bus=bus, workspace=self.workspace).start()
+        return Executor(
+            plan=plan, backend=self.backends[backend], bus=bus, workspace=self.workspace, project=self.project
+        ).start()
 
 
 def destructive_actions(plan: Plan) -> tuple[str, ...]:

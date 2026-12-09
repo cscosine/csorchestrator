@@ -263,15 +263,17 @@ class Profile:
                     actions.setdefault(action, set()).update(configurations)
         if errors:
             return Result.failure(errors)
-        return Result.success(
-            {
-                key: tuple(
-                    ActionRun(action, tuple(c for c in order[key].configurations() if c in configurations))
-                    for action, configurations in actions.items()
-                )
-                for key, actions in chosen.items()
-            }
-        )
+        return Result.success({key: _runs(order[key], actions) for key, actions in chosen.items()})
+
+
+def _runs(step: Step, actions: dict[Action, set[Configuration]]) -> tuple[ActionRun, ...]:
+    """The runs of ``step``: in the order the profile named its actions, or the step's (``actions_in_order``); each
+    on its configurations, in the step's order."""
+    named = list(actions)
+    if step.actions_in_order:
+        declared = list(step.actions)
+        named.sort(key=declared.index)
+    return tuple(ActionRun(a, tuple(c for c in step.configurations() if c in actions[a])) for a in named)
 
 
 ALL = Profile(

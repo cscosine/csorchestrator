@@ -30,12 +30,22 @@ class BackendCode(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Places:
+    """Where a run happens: the workspace (everything written), the project folder (the project script; ``None``:
+    a run without one, e.g. a test)."""
+
+    workspace: Path
+    project: Path | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class RunInfo:
     """What every step of a run shares, whatever the backend."""
 
     run_id: str
     plan: Plan
     workspace: Path
+    project: Path | None = None
     token: CancellationToken
     publish: Callable[[RunEvent], None]
     claims: ClaimTable
@@ -90,6 +100,8 @@ class BackendRun(ABC, Generic[C]):
 
 
 Handler = Callable[[S, C], Result[None]]
+Check = Callable[[S, Places], tuple[Diagnostic, ...]]
+"""What a backend checks of one selected step before anything runs (a tool missing on this machine)."""
 
 
 class Handlers(Generic[C]):
@@ -98,6 +110,7 @@ class Handlers(Generic[C]):
 
     def __init__(self) -> None:
         self._table: dict[type[Step], Callable[[Step, C], Result[None]]] = {}
+        self._checks: dict[type[Step], Callable[[Step, Places], tuple[Diagnostic, ...]]] = {}
 
     def handles(self, step_type: type[S]) -> Callable[[Handler[S, C]], Handler[S, C]]:
         def register(handler: Handler[S, C]) -> Handler[S, C]:
@@ -106,11 +119,27 @@ class Handlers(Generic[C]):
 
         return register
 
+    def checks(self, step_type: type[S]) -> Callable[[Check[S]], Check[S]]:
+        """``@handlers.checks(MyStep)`` registers what is checked of a selected step of that type before the run."""
+
+        def register(check: Check[S]) -> Check[S]:
+            self._checks[step_type] = check  # type: ignore[assignment]
+            return check
+
+        return register
+
     def handler_for(self, step: Step) -> Callable[[Step, C], Result[None]] | None:
         for kind in type(step).__mro__:
             handler = self._table.get(kind)
             if handler is not None:
                 return handler
+        return None
+
+    def check_for(self, step: Step) -> Callable[[Step, Places], tuple[Diagnostic, ...]] | None:
+        for kind in type(step).__mro__:
+            check = self._checks.get(kind)
+            if check is not None:
+                return check
         return None
 
     @property
@@ -136,6 +165,8 @@ class Handlers(Generic[C]):
                     )
                     continue
                 combined._table[step_type] = handler
+                if step_type in handlers._checks:
+                    combined._checks[step_type] = handlers._checks[step_type]
         return Result.failure(problems) if problems else Result.success(combined)
 
 
@@ -152,7 +183,7 @@ class Backend(ABC, Generic[C]):
     def handler_for(self, step: Step) -> Callable[[Step, C], Result[None]] | None:
         return self.handlers.handler_for(step)
 
-    def preflight(self, plan: Plan) -> tuple[Diagnostic, ...]:
+    def preflight(self, plan: Plan, places: Places) -> tuple[Diagnostic, ...]:
         """Before anything runs: a handler for every selected step, then what only this backend can check."""
         missing = tuple(
             Diagnostic.error(
@@ -163,12 +194,17 @@ class Backend(ABC, Generic[C]):
             for e in plan.selected
             if self.handler_for(e.step) is None
         )
-        return missing or self.check(plan.selected)
+        return missing or self.check(plan.selected, places)
 
-    def check(self, selected: Sequence[PlanEntry]) -> tuple[Diagnostic, ...]:
-        """What only this backend knows about the selected steps (e.g. a tool missing on this machine); nothing by
-        default. Done on the selected steps only: what is not run needs nothing."""
-        return ()
+    def check(self, selected: Sequence[PlanEntry], places: Places) -> tuple[Diagnostic, ...]:
+        """What only this backend knows about the selected steps (e.g. a tool missing on this machine): the checks
+        of their kinds. Done on the selected steps only: what is not run needs nothing."""
+        problems: list[Diagnostic] = []
+        for entry in selected:
+            check = self.handlers.check_for(entry.step)
+            if check is not None:
+                problems += check(entry.step, places)
+        return tuple(problems)
 
     @abstractmethod
     def begin(self, info: RunInfo) -> BackendRun[C]: ...

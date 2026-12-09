@@ -1,5 +1,6 @@
 """Steps: data only (B1). A kind of step subclasses ``Step`` with its own fields; backends hold the handlers."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -70,6 +71,10 @@ class Step:
     extras: tuple[Action, ...] = field(default=())
     scope: Scope = COMMON
 
+    actions_in_order: ClassVar[bool] = False
+    """A kind whose actions run in the order it declares them (``actions``), whatever the order a profile names them
+    in (e.g. a build: configure, build, install, test)."""
+
     concurrent: ClassVar[bool] = False
     """A kind whose steps may run at the same time as each other (e.g. checkouts): the executor runs consecutive
     steps of such kinds, with no ``needs`` between them, in a bounded pool."""
@@ -90,9 +95,19 @@ class Step:
         """The rules of this kind of step, beyond the generic ones of ``make_plan``; none by default."""
         return ()
 
+    def validate_against(self, steps: Sequence["Step"]) -> tuple[Diagnostic, ...]:
+        """The rules of this kind that look at other steps of the recipe (``steps``: all of them, as chosen); none by
+        default."""
+        return ()
+
     def claims(self) -> tuple[Claim, ...]:
         """What this step writes (B17); none by default."""
         return ()
+
+    def deleted_by(self, action: Action, configurations: tuple[Configuration, ...]) -> tuple[Claim, ...] | None:
+        """What ``action`` deletes, on these configurations: some of the claims (the local backend deletes them, for
+        every kind); ``None``: ``action`` deletes nothing. By default ``delete`` deletes every claim."""
+        return self.claims() if action == DELETE else None
 
     def configurations(self) -> tuple[Configuration, ...]:
         """The build configurations its actions run on, in the order they run (a profile keeps some of them); none

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Generic, TypeVar, assert_never
 
-from csorchestrator.backends.backend import Backend, BackendRun, RunInfo, StepContext
+from csorchestrator.backends.backend import Backend, BackendRun, Places, RunInfo, StepContext
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.events import (
@@ -90,11 +90,14 @@ def _has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
 
 
 class Executor(Generic[C]):
-    def __init__(self, *, plan: Plan, backend: Backend[C], bus: EventBus, workspace: Path) -> None:
+    def __init__(
+        self, *, plan: Plan, backend: Backend[C], bus: EventBus, workspace: Path, project: Path | None = None
+    ) -> None:
         self.plan = plan
         self.backend = backend
         self.bus = bus
         self.workspace = workspace
+        self.project = project
         self.token = CancellationToken()
         self.run_id = new_run_id()
         self._notices: list[Diagnostic] = []
@@ -108,7 +111,8 @@ class Executor(Generic[C]):
         """Run the plan on this thread; never raises."""
         started = time.monotonic()
         self._publish(RunStarted(run_id=self.run_id, plan=self.plan))
-        preflight = self._guard("the preflight of the backend", lambda: self.backend.preflight(self.plan))
+        places = Places(workspace=self.workspace, project=self.project)
+        preflight = self._guard("the preflight of the backend", lambda: self.backend.preflight(self.plan, places))
         problems = (preflight.diagnostic,) if isinstance(preflight, _Crashed) else preflight
         if _has_errors(problems):
             return self._finish(Status.FAILED, started, problems)
@@ -121,6 +125,7 @@ class Executor(Generic[C]):
             run_id=self.run_id,
             plan=self.plan,
             workspace=self.workspace,
+            project=self.project,
             token=self.token,
             publish=self._publish,
             claims=claims,

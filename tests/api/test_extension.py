@@ -44,8 +44,8 @@ def test_a_backend_has_the_handlers_of_every_extension() -> None:
     github_backend = make_backend(BackendKind.GITHUB, (one, two)).value
     assert isinstance(local_backend, LocalBackend) and isinstance(github_backend, GitHubBackend)
     assert (local_backend.name, github_backend.name) == ("local", "github")
-    assert local_backend.handlers.step_types == {Checkout, Mine, MineToo}
-    assert github_backend.handlers.step_types == {Checkout, Mine}
+    assert local_backend.handlers.step_types == {*builtin.LOCAL.step_types, Mine, MineToo}
+    assert github_backend.handlers.step_types == {*builtin.GITHUB.step_types, Mine}
     assert github_backend.handler_for(MineToo(id="x")) is _ok  # the parent's GitHub handler
 
 

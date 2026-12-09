@@ -10,7 +10,7 @@ from csorchestrator.backends.local_delete import delete_claimed
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import DELETE, Action, Step
+from csorchestrator.domain.step import Action, Step
 from csorchestrator.foundation.process import Exited, Stopped, run_process
 
 
@@ -78,13 +78,15 @@ class LocalBackend(Backend[LocalContext]):
         super().__init__(name, handlers)
 
     def handler_for(self, step: Step) -> Callable[[Step, LocalContext], Result[None]] | None:
-        """The kind's handler; the ``delete`` extra is the backend's, for every kind (from the step's claims)."""
+        """The kind's handler; the deletes are the backend's, for every kind (``Step.deleted_by``: some of its
+        claims)."""
         handler = super().handler_for(step)
         if handler is None:
             return None
 
         def run(step: Step, context: LocalContext) -> Result[None]:
-            return delete_claimed(step, context) if context.action == DELETE else handler(step, context)
+            deleted = step.deleted_by(context.action, context.configurations)
+            return handler(step, context) if deleted is None else delete_claimed(step, deleted, context)
 
         return run
 

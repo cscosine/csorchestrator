@@ -17,6 +17,7 @@ from pathlib import Path
 
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.workspace import Area as WorkspaceArea
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.files import delete_path, describe_size, move_aside, size_of
 from csorchestrator.foundation.git import Git, GitFailed
@@ -27,7 +28,7 @@ STATE = Path(".csorchestrator")
 
 
 class Area(Enum):
-    SRC = "src"
+    SRC = WorkspaceArea.SRC.value
     ALL = "all"
 
     def describe(self) -> str:

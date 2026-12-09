@@ -31,13 +31,14 @@ from csorchestrator.domain.events import Status
 from csorchestrator.domain.plan import Reused, Selected, Skipped, run_order
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
+from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
 
 Confirm = Callable[[str], bool]
-WORKSPACE = "_csw"  # the default workspace in the project folder: csCMake's standalone layout (plan B14)
+WORKSPACE = STANDALONE_WORKSPACE  # the default workspace in the project folder: csCMake's standalone layout
 
 
 class ExitCode(IntEnum):

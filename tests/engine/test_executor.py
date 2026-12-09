@@ -1,10 +1,11 @@
 import json
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
-from csorchestrator.backends.backend import BackendCode, BackendRun, RunInfo
+from csorchestrator.backends.backend import BackendCode, BackendRun, Places, RunInfo
 from csorchestrator.backends.local import LocalBackend, LocalCode, LocalContext, LocalRun
 from csorchestrator.domain.claims import ClaimCode, ClaimTable
 from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
@@ -164,7 +165,7 @@ def test_a_missing_handler_stops_before_anything_runs(tmp_path: Path) -> None:
 class _Picky(LocalBackend):
     """A backend with its own preflight check, and a failing end."""
 
-    def check(self, selected: tuple[PlanEntry, ...]) -> tuple[Diagnostic, ...]:  # type: ignore[override]
+    def check(self, selected: Sequence[PlanEntry], places: Places) -> tuple[Diagnostic, ...]:
         if any(e.step.id == "needs-a-tool" for e in selected):
             return (Diagnostic.error(FakeCode.FAIL, "the tool is not installed", step=StepKey("needs-a-tool")),)
         return ()

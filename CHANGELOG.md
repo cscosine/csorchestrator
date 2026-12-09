@@ -249,6 +249,20 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (`variants = [...]`) and by compiler (`compilers = ["gcc"]`, an unknown compiler an error). Saved profiles write
   them back. The keys of the developer's file are enums (`Table`, `ProfileKey`, `SelectKey`, `RepoKey`), shared by
   the reader and the writer.
+- S2c-2: the CMake step, `CsCMakeBuild`: one csCMake project built in one variant, with csCMake's folders
+  (`build/<variant>/<name>[/<configuration>]`, `install/` and `deploy/<variant>/<name>`, as claims). Its source is a
+  checkout (`FromCheckout`, in `<workspace>/src/<name>`, csCMake's `src` layout; never a folder of one's own: an
+  error naming the workspace's checkout, mode keep) or the project itself (`THE_PROJECT`, the `standalone` layout,
+  the workspace `<project>/_csw`). Actions `run` (configure, build, install, test), `configure`, `fresh`, `clean`,
+  `build` (configures first only without a cache), `install`, `test`, `delete-build`, `delete-install`, `delete`;
+  they run in that order whatever a profile names (`Step.actions_in_order`), a multi-config generator configured
+  once. Before the run: `cmake` / `ctest` found, the project's workspace and layout (`Handlers.checks`, a kind's
+  check of its selected steps, given `Places`: the workspace and the project folder); when it runs: the source,
+  csCMake in `<workspace>/csCMake`, the source's layout. Each command is printed, then run in the source folder.
+  GitHub: a workflow step per command (`fresh`, `clean` and the deletes are local only). `toolbox.cscmake`: csCMake's
+  naming (`variant()`, `presets()`, `build()`, `DEBUG`, `RELEASE`, ...). Also: `Step.validate_against` (a kind's rules
+  across steps), `Step.deleted_by` (what a delete action deletes; the local backend does it for every kind), the
+  workspace's folder names in `domain.workspace`.
 
 ## v0.1.5 (2026-12-02)
 

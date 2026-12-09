@@ -6,6 +6,7 @@ error), and the plan rules (any check across steps, given by the layers above). 
 of the graph (``run_order``), applies the profile, and steps doing the same work are done once.
 """
 
+import functools
 import heapq
 import re
 from collections.abc import Callable, Iterable, Sequence
@@ -48,6 +49,7 @@ class PlanCode(StrEnum):
     NEEDS_CYCLE = "plan.needs.cycle"
     STEP_VALIDATE_CRASHED = "step.validate.crashed"
     STEP_CLAIMS_CRASHED = "step.claims.crashed"
+    STEP_VALIDATE_AGAINST_CRASHED = "step.validate-against.crashed"
     RULE_CRASHED = "plan.rule.crashed"
     NEEDS_SKIPPED = "plan.needs.skipped"
 
@@ -309,6 +311,13 @@ def validate(steps: Sequence[Step], rules: Sequence[PlanRule] = ()) -> Result[di
         kind = type(step).__qualname__
         own = _guarded(step.validate, PlanCode.STEP_VALIDATE_CRASHED, f"the validation of {kind}", step.key)
         diagnostics += [*own.diagnostics, *(own.value or ())]
+        across = _guarded(
+            functools.partial(step.validate_against, steps),
+            PlanCode.STEP_VALIDATE_AGAINST_CRASHED,
+            f"the validation of {kind} against the recipe",
+            step.key,
+        )
+        diagnostics += [*across.diagnostics, *(across.value or ())]
         claimed = _guarded(step.claims, PlanCode.STEP_CLAIMS_CRASHED, f"the claims of {kind}", step.key)
         diagnostics += claimed.diagnostics
         claims[step.key] = claimed.value or ()

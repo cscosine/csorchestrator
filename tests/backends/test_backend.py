@@ -2,13 +2,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from csorchestrator.backends.backend import BackendCode, RunInfo
+from csorchestrator.backends.backend import BackendCode, Handlers, Places, RunInfo
 from csorchestrator.backends.local import LocalBackend, LocalCode, LocalContext
 from csorchestrator.domain.claims import Claim, ClaimCode, ClaimTable, Folder
+from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import RunEvent, StepOutput, Stream
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, make_plan
-from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.profile import ALL, Profile, Selection, StepTarget
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import DEFAULT_ACTION, Step
@@ -59,9 +60,30 @@ def test_a_subclass_uses_its_parents_handler() -> None:
 def test_preflight_needs_a_handler_for_every_selected_step() -> None:
     backend = LocalBackend()
     backend.handles(Base)(lambda step, context: Result.success(None))
-    assert backend.preflight(_plan([Base(id="a"), Derived(id="b")])) == ()
-    (missing,) = backend.preflight(_plan([Base(id="a"), Step(id="c")]))
+    places = Places(workspace=Path("w"))
+    assert backend.preflight(_plan([Base(id="a"), Derived(id="b")]), places) == ()
+    (missing,) = backend.preflight(_plan([Base(id="a"), Step(id="c")]), places)
     assert (missing.code, missing.step) == (BackendCode.HANDLER_MISSING, StepKey("c"))
+
+
+def test_the_check_of_a_kind_runs_on_its_selected_steps_before_the_run() -> None:
+    backend = LocalBackend()
+    backend.handles(Base)(lambda step, context: Result.success(None))
+    seen: list[tuple[str, Places]] = []
+
+    @backend.handlers.checks(Base)
+    def check(step: Base, places: Places) -> tuple[Diagnostic, ...]:
+        seen.append((step.id, places))
+        return (Diagnostic.error(BackendCode.HANDLER_MISSING, "no tool"),) if step.id == "b" else ()
+
+    places = Places(workspace=Path("w"), project=Path("p"))
+    profile = Profile(name="p", selections=(Selection(target=StepTarget("a")), Selection(target=StepTarget("b"))))
+    plan = make_plan([Base(id="a"), Derived(id="b"), Base(id="skipped")], profile).value
+    assert plan is not None
+    assert [d.message for d in backend.preflight(plan, places)] == ["no tool"]
+    assert seen == [("a", places), ("b", places)]  # a subclass too; never a step not selected
+    combined = Handlers.combine("local", [("me", backend.handlers)]).value
+    assert combined is not None and combined.check_for(Derived(id="d")) is check
 
 
 def test_context_output_run_and_scope(tmp_path: Path) -> None:

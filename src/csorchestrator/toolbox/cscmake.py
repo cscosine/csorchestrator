@@ -1,0 +1,98 @@
+"""csCMake's naming (its csv1 presets): the variants, their configurations, the presets of a build. The seed of S6's
+``CsCMakeBuilder``; a recipe uses it until then::
+
+    from csorchestrator.toolbox import cscmake
+    from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+
+    linux_gcc = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
+    cscmake.build(id="build/fmt", source=FromCheckout("fmt"), cscmake="csCMake", variant=linux_gcc,
+                  configurations=(DEBUG, RELEASE))
+"""
+
+from collections.abc import Sequence
+
+from csorchestrator.domain.configuration import Configuration
+from csorchestrator.domain.cscmake_build import BuildSource, ConfigurationPresets, CsCMakeBuild
+from csorchestrator.domain.platform import (
+    Architecture,
+    ArchitectureVariant,
+    Compiler,
+    CompilerVersion,
+    Generator,
+    Host,
+    OsVersion,
+    Platform,
+)
+from csorchestrator.domain.scope import PerVariant, Variant
+
+SCHEMA = "csv1"
+"""The first word of csCMake's variant ids."""
+
+DEBUG = Configuration("debug")
+RELEASE = Configuration("release")
+REL_WITH_DEB_INFO = Configuration("relWithDebInfo")
+PARANOID = Configuration("paranoid")
+CONFIGURATIONS = (DEBUG, RELEASE, REL_WITH_DEB_INFO, PARANOID)
+"""csCMake's build configurations, in the order its workflows run them."""
+
+
+def variant(
+    host: Host,
+    os_version: OsVersion,
+    architecture: Architecture,
+    compiler: Compiler,
+    generator: Generator,
+    *,
+    architecture_variant: ArchitectureVariant = ArchitectureVariant.GENERIC,
+    compiler_version: CompilerVersion = CompilerVersion.DEFAULT,
+) -> Variant:
+    """A csCMake variant, named by its csv1 id (``csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja``)."""
+    platform = Platform(
+        host=host,
+        os_version=os_version,
+        architecture=architecture,
+        architecture_variant=architecture_variant,
+        compiler=compiler,
+        compiler_version=compiler_version,
+        generator=generator,
+    )
+    parts = (host, os_version, architecture, architecture_variant, compiler, compiler_version, generator)
+    return Variant("-".join((SCHEMA, *(p.value for p in parts))), platform)
+
+
+def presets(of: Variant, configuration: Configuration) -> ConfigurationPresets:
+    """csCMake's presets of a configuration in a variant: ``<variant>-<configuration>`` to configure (a multi-config
+    generator: ``<variant>``, for all), ``build-``, ``install-``, ``test-<variant>-<configuration>``."""
+    each = f"{of.name}-{configuration.name}"
+    multi_config = of.platform is not None and of.platform.generator.multi_config
+    return ConfigurationPresets(
+        configuration=configuration,
+        configure=of.name if multi_config else each,
+        build=f"build-{each}",
+        install=f"install-{each}",
+        test=f"test-{each}",
+    )
+
+
+def build(
+    *,
+    id: str,
+    source: BuildSource,
+    variant: Variant,
+    configurations: Sequence[Configuration],
+    cscmake: str | None = None,
+    needs: tuple[str, ...] = (),
+    title: str = "",
+    tags: frozenset[str] = frozenset(),
+) -> CsCMakeBuild:
+    """A build of ``source`` in ``variant`` with csCMake's presets. ``cscmake``: the step that puts csCMake in
+    ``<workspace>/csCMake`` (a need); ``needs``: the builds it needs, in the same variant."""
+    return CsCMakeBuild(
+        id=id,
+        title=title,
+        tags=tags,
+        source=source,
+        presets=tuple(presets(variant, c) for c in configurations),
+        scope=PerVariant(variant),
+        needs=(*((cscmake,) if cscmake is not None else ()), *needs),
+    )
