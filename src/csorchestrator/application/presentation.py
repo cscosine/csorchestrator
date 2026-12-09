@@ -8,6 +8,7 @@ from typing import assert_never
 
 from csorchestrator.application.checkouts import ChoiceField, Setting, Verdict, depth_text
 from csorchestrator.application.profile_editor import Coverage, EditorState, LineKind, ProfileLine, RecipeLine
+from csorchestrator.application.start import RecentRow
 from csorchestrator.application.view_model import (
     ChoicesForm,
     FormPlace,
@@ -40,6 +41,7 @@ from csorchestrator.domain.profile import (
     Target,
 )
 from csorchestrator.domain.step import Action
+from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.engine.history import RecordedRun
 from csorchestrator.engine.run_record import FROM_RECIPE
@@ -837,6 +839,9 @@ KEY_HELP = {
     "remove": "remove",
     "save": "save",
     "save_as": "save as",
+    "open_project": "open another project",
+    "open": "open",
+    "forget": "forget",
 }
 """What a key does (the TUI's footer), by its action."""
 
@@ -980,3 +985,57 @@ def selection_line(selection: Selection) -> str:
 
 def action_toggle(value: str | None) -> str:
     return EDITOR_DEFAULT_ACTION if value is None else value
+
+
+# --- the start screen ---
+
+START_TITLE = "Open a project"
+START_RECENT = "Recent projects"
+START_NONE = "no project opened yet"
+START_OPEN = "Open"
+START_OPEN_TIP = "the recent project picked, in its workspace"
+START_FORGET = "Forget"
+START_FORGET_TIP = "the recent project picked out of the list (nothing deleted)"
+START_SCRIPT = "Open a project script…"
+START_SCRIPT_TIP = "a project script (with create_recipe()), in its workspace or in the folder below"
+START_SCRIPT_FIELD = "the project script: its path"
+START_WORKSPACE_FIELD = "its workspace: a folder (empty: _csw in the project folder)"
+START_OPEN_SCRIPT = "Open the script"
+START_FOLDER = "Open a workspace…"
+START_FOLDER_TIP = "a workspace made before: the project it was made from"
+START_OPEN_FOLDER = "Open the workspace"
+SCRIPT_DIALOG = "A project script"
+SCRIPT_FILTER = "Python scripts (*.py)"
+WORKSPACE_DIALOG = "A workspace"
+FILE_MENU = "File"
+OPEN_OTHER = "Open…"
+OPEN_RECENT = "Open recent"
+SWITCHING_PROJECT = "opening another project"
+
+
+def recent_line(row: RecentRow) -> str:
+    """``csImgTracker  ~/src/csImgTracker``, ``→ /mnt/big/csImgTracker`` when its workspace is not the project's
+    ``_csw``, and what is missing."""
+    entry = row.entry
+    folder = entry.script.parent
+    where = "" if entry.workspace == folder / STANDALONE_WORKSPACE else f"  → {_home(entry.workspace)}"
+    missing = (
+        "  (the project script is not there)"
+        if not row.script_there
+        else "  (the workspace is made again)"
+        if not row.workspace_there
+        else ""
+    )
+    return f"{folder.name}  {_home(folder)}{where}{missing}"
+
+
+def _home(path: Path) -> str:
+    """``~/…`` for a path in the developer's home."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def recent_tone(row: RecentRow) -> Tone:
+    return Tone.NEUTRAL if row.openable else Tone.MUTED

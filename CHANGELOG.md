@@ -323,6 +323,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (the project moved) is taken over, said. The UIs remember the projects opened (`recent.json` in csorchestrator's
   folder of the developer's files: `~/.config/csorchestrator`, `~/Library/Application Support/csorchestrator`,
   `%APPDATA%\csorchestrator`, or `$CSORCHESTRATOR_CONFIG_DIR`), the last 10, for the start screen to come.
+- S2f-2b: the start screen. `csorchestrator tui` / `gui` without a project (no `--recipe`, no `--workspace`) start
+  on it: the recent projects (the first one that can be opened picked; one whose script is gone dimmed), a project
+  script opened (in its `_csw`, or in a workspace folder given), a workspace opened alone, an entry forgotten; a
+  failure is shown there. The GUI's File menu: Open… (the start dialog) and Open recent; the TUI's `ctrl+o` goes
+  back to the start screen. Another project is refused while a run goes on; choices not saved are asked about
+  first.
 
 ## v0.1.5 (2026-12-02)
 

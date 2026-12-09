@@ -298,7 +298,7 @@ def _clean(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, 
 _SHELLS = {"tui": "run_tui", "gui": "run_gui"}
 
 
-def _shell(name: str, session: Session, err: TextIO) -> ExitCode:
+def _shell(name: str, session: Session | None, err: TextIO) -> ExitCode:
     """A UI over the view-model; its toolkit is an optional extra, imported only here."""
     try:
         module = importlib.import_module(f"csorchestrator.application.{name}")
@@ -407,6 +407,8 @@ def _command(
         if placed.value is None:
             return ExitCode.INVALID
         workspace = placed.value
+    elif args.command in _SHELLS and script is None and recipe is None and args.workspace is None:
+        return _shell(args.command, None, err)  # no project: the start screen
     else:
         opened_project = open_project(script=script, workspace=args.workspace, recipe=recipe)
         _tell(opened_project.diagnostics, err)

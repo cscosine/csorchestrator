@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog  # noqa: E402
+from csorchestrator.application.gui.start import StartDialog  # noqa: E402
 from csorchestrator.application.gui.window import _children  # noqa: E402
 from csorchestrator.application.presentation import ProfileAction  # noqa: E402
 from csorchestrator.application.session import Session  # noqa: E402
@@ -236,6 +237,30 @@ def test_closing_stops_a_run(qt: QApplication, tmp_path: Path) -> None:
 def test_run_gui(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
     assert run_gui(smoke_session(tmp_path)) == 0
+
+
+def test_the_start_dialog_and_the_file_menu(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a project, the start dialog; a script opened there; File ▸ Open recent replaces the window."""
+    script = tmp_path / "project" / "smoke_project.py"
+    script.parent.mkdir()
+    script.write_text(Path(smoke_recipe.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    dialog = StartDialog()
+    assert not dialog.open_button.isEnabled()  # no recent project yet
+    monkeypatch.setattr(dialog, "ask_script", lambda: tmp_path / "none.py")
+    dialog._open_script()
+    assert "no project script" in dialog.problems.text() and dialog.opened is None
+    monkeypatch.setattr(dialog, "ask_script", lambda: script)
+    dialog._open_script()
+    assert dialog.result() == QDialog.DialogCode.Accepted and dialog.opened is not None
+    window = MainWindow(dialog.opened.session)
+    window.show()
+    window._draw_recent_menu()
+    [entry] = window.recent_menu.actions()
+    assert entry.text().startswith("project  ") and entry.isEnabled()
+    entry.trigger()
+    _until(qt, lambda: not window.isVisible())
+    assert window.successor.isVisible() and window.successor.session.recipe.name == "smoke"
+    window.successor.close()
 
 
 def test_a_group_of_checkouts_and_their_modes(

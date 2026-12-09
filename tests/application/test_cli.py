@@ -319,6 +319,10 @@ def test_the_shells(run: Cli, monkeypatch: pytest.MonkeyPatch, command: str, fun
     assert run(command) == ExitCode.OK and len(sessions) == 1
     monkeypatch.setattr(module, function, lambda session: 1)
     assert run(command) == ExitCode.FAILED
+    monkeypatch.chdir(run.project.parent)  # no project script anywhere: the start screen
+    assert main([command], out=io.StringIO(), err=io.StringIO()) == ExitCode.FAILED
+    monkeypatch.setattr(module, function, shell)
+    assert main([command], out=io.StringIO(), err=io.StringIO()) == ExitCode.OK and sessions[-1] is None
 
 
 def test_a_shell_without_its_extra(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:

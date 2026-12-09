@@ -50,9 +50,11 @@ from csorchestrator.application.gui.colours import COLOURS
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.gui.graph import GraphView
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog
+from csorchestrator.application.gui.start import StartDialog
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
+from csorchestrator.application.start import StartModel
 from csorchestrator.application.view_model import (
     LOG_LINES,
     RECIPE_OPTION,
@@ -113,6 +115,11 @@ class MainWindow(QMainWindow):
     # --- layout ---
 
     def _build(self) -> None:
+        file_menu = self.menuBar().addMenu(presentation.FILE_MENU)
+        self.open_action = file_menu.addAction(presentation.OPEN_OTHER)
+        self.open_action.triggered.connect(lambda _=False: self.open_other())
+        self.recent_menu = file_menu.addMenu(presentation.OPEN_RECENT)
+        self.recent_menu.aboutToShow.connect(self._draw_recent_menu)
         bar = QToolBar("run")
         bar.setMovable(False)
         self.addToolBar(bar)
@@ -840,6 +847,50 @@ class MainWindow(QMainWindow):
         self._choices_for = None  # the text fields filled again
         self._draw_all()
 
+    def _draw_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        model = StartModel()
+        for index, row in enumerate(model.state().recent):
+            action = self.recent_menu.addAction(presentation.recent_line(row))
+            action.setEnabled(row.openable)
+            action.triggered.connect(lambda _=False, index=index: self.open_recent(index))
+
+    def open_other(self) -> None:
+        """File ▸ Open…: the start dialog; a project opened replaces this window."""
+        if not self._may_switch():
+            return
+        start = StartDialog(self)
+        if self.run_start(start) and start.opened is not None:
+            self._switch_to(start.opened.session)
+
+    def open_recent(self, index: int) -> None:
+        """File ▸ Open recent: that project replaces this window (its problems, if it cannot be opened, said)."""
+        if not self._may_switch():
+            return
+        model = StartModel()
+        model.pick(index)
+        opened = model.open_recent()
+        if opened is None:
+            self._show(Refused(model.state().problems))
+            return
+        self._switch_to(opened.session)
+
+    def run_start(self, dialog: StartDialog) -> bool:
+        """(A method: the tests drive the dialog instead.)"""
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def _may_switch(self) -> bool:
+        refused = self.vm.may_leave()
+        if refused is not None:
+            self._show(refused)
+            return False
+        return self._leave(presentation.SWITCHING_PROJECT)
+
+    def _switch_to(self, session: Session) -> None:
+        self.successor = MainWindow(session)
+        self.successor.show()
+        self.close()
+
     def open_editor(self, *, new: bool) -> None:
         """The profile editor of the current profile (``new``: of a new one, from the selected steps)."""
         editor = ProfileEditor.open(self.vm, new=new)
@@ -976,8 +1027,14 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-def run_gui(session: Session) -> int:
+def run_gui(session: Session | None) -> int:
+    """The main window of ``session``; none: the start dialog first (cancelled: nothing opened)."""
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if session is None:
+        start = StartDialog()
+        if start.exec() != QDialog.DialogCode.Accepted or start.opened is None:
+            return 0
+        session = start.opened.session
     window = MainWindow(session)
     window.show()
     return app.exec()

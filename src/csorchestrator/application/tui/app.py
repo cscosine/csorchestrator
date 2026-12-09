@@ -36,6 +36,7 @@ from csorchestrator.application.session import Session
 from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
 from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen
+from csorchestrator.application.tui.start import StartApp
 from csorchestrator.application.tui.styles import STYLES
 from csorchestrator.application.view_model import (
     LOG_LINES,
@@ -175,7 +176,9 @@ class ConfigurationBox(Checkbox):
         self.tooltip = presentation.configuration_tip(configuration)
 
 
-class CsorchestratorTui(App[None]):
+class CsorchestratorTui(App[bool]):
+    """Its result: True when the developer asked for another project (``ctrl+o``)."""
+
     TITLE = presentation.APP
     BINDINGS: ClassVar[list[BindingType]] = [
         *(
@@ -190,6 +193,7 @@ class CsorchestratorTui(App[None]):
                 ("v", "graph"),
                 ("g", "reread"),
                 ("q", "quit"),
+                ("ctrl+o", "open_project"),
             )
         ),
     ]
@@ -954,12 +958,29 @@ class CsorchestratorTui(App[None]):
     def _quit(self) -> None:
         self.vm.stop()
         self.vm.wait(10)
-        self.exit()
+        self.exit(False)
+
+    def action_open_project(self) -> None:
+        """Another project: the start screen again (refused while a run goes on; choices not saved asked first)."""
+        refused = self.vm.may_leave()
+        if refused is not None:
+            self._handle(refused)
+            return
+        self._leave_then(presentation.SWITCHING_PROJECT, lambda: self.exit(True), lambda: None)
 
 
-def run_tui(session: Session) -> int:
-    CsorchestratorTui(session).run()
-    return 0
+def run_tui(session: Session | None) -> int:
+    """The main screen of ``session``; none, or another project asked for: the start screen first (quit there:
+    done)."""
+    while True:
+        if session is None:
+            opened = StartApp().run()
+            if opened is None:
+                return 0
+            session = opened.session
+        if not CsorchestratorTui(session).run():
+            return 0
+        session = None
 
 
 def _only(node: TreeNode, shown: frozenset[StepKey]) -> TreeNode | None:

@@ -5,8 +5,10 @@ import io
 import shutil
 from pathlib import Path
 
+from csorchestrator.application import presentation
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.application.opening import open_project, remember_opened
+from csorchestrator.application.start import StartModel
 from csorchestrator.engine.recent import KEPT, Recent, forget, load_recent, remember
 from csorchestrator.engine.workspace_record import RECORD, RecordCode, read_record
 from tests.smoke import smoke_recipe
@@ -79,3 +81,34 @@ def test_the_recent_projects(tmp_path: Path) -> None:
     assert load_recent()[0].opened == "later" and len(load_recent()) == KEPT  # once
     forget(Path("/p5.py"), Path("/w5"))
     assert all(e.script != Path("/p5.py") for e in load_recent())
+
+
+def test_the_start_screen(tmp_path: Path) -> None:
+    """Open a script (then first in the recent ones), a recent one, a workspace alone; a failure is the screen's."""
+    script = _project(tmp_path / "project")
+    model = StartModel()
+    assert model.state().recent == () and model.state().picked is None and not model.state().can_open_recent
+    assert model.open_script(tmp_path / "none.py") is None
+    assert [d.code for d in model.state().problems] == ["recipe.not-found"]
+    opened = model.open_script(script, tmp_path / "ws")
+    assert opened is not None and opened.session.workspace == (tmp_path / "ws").resolve()
+    assert not model.state().problems
+    model = StartModel()  # the next start
+    [row] = model.state().recent
+    assert row.openable and model.state().picked == 0 and model.state().can_open_recent
+    assert presentation.recent_line(row) == f"project  {script.parent.resolve()}  → {(tmp_path / 'ws').resolve()}"
+    again = model.open_recent()
+    assert again is not None and again.session.workspace == (tmp_path / "ws").resolve()
+    alone = model.open_workspace(tmp_path / "ws")
+    assert alone is not None and alone.script == script.resolve()
+    script.unlink()
+    model = StartModel()
+    [row] = model.state().recent
+    assert not row.openable and not model.state().can_open_recent
+    assert presentation.recent_line(row).endswith("(the project script is not there)")
+    model.forget_picked()
+    assert model.state().recent == () and load_recent() == ()
+    other = _project(tmp_path / "other")
+    StartModel().open_script(other)
+    remember(Recent(tmp_path / "gone.py", tmp_path / "ws", "later"))  # first, and not there
+    assert StartModel().state().picked == 1  # the first one that can be opened

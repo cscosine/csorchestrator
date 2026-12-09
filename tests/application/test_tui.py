@@ -4,10 +4,12 @@ import asyncio
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, OptionList, RichLog, Select, SelectionList, Static, Tree
 
+from csorchestrator.application.opening import Opened
 from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
@@ -15,6 +17,7 @@ from csorchestrator.application.tui.app import LIVE, ActionButton, Configuration
 from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen, ToggleBox
+from csorchestrator.application.tui.start import StartApp
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
@@ -38,7 +41,7 @@ from tests.application.shells import (
 from tests.smoke import smoke_recipe
 
 
-async def _until(pilot: Pilot[None], condition: Callable[[], bool]) -> None:
+async def _until(pilot: Pilot[Any], condition: Callable[[], bool]) -> None:
     deadline = time.monotonic() + 20
     while not condition():
         assert time.monotonic() < deadline, "timed out"
@@ -484,3 +487,36 @@ def test_only_what_runs(tmp_path: Path) -> None:
             await _until(pilot, lambda: builds.TWO in app._step_nodes)
 
     asyncio.run(scenario())
+
+
+def test_the_start_screen_and_another_project(tmp_path: Path) -> None:
+    """Without a project, the start screen: a script typed and opened; ctrl+o in the main screen asks for another."""
+    script = tmp_path / "project" / "smoke_project.py"
+    script.parent.mkdir()
+    script.write_text(Path(smoke_recipe.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+
+    async def start() -> object:
+        app = StartApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            assert app.query_one("#open", Button).disabled  # no recent project yet
+            field = app.query_one("#script", Input)
+            field.value = str(tmp_path / "none.py")
+            await field.action_submit()
+            await pilot.pause()
+            assert "no project script" in str(app.query_one("#problems", Static).render())
+            field.value = str(script)
+            await field.action_submit()
+            await pilot.pause()
+        return app.return_value
+
+    opened = asyncio.run(start())
+    assert isinstance(opened, Opened) and opened.session.recipe.name == "smoke"
+
+    async def switch() -> object:
+        app = CsorchestratorTui(opened.session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+        return app.return_value
+
+    assert asyncio.run(switch()) is True

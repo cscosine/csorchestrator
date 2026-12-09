@@ -1187,6 +1187,11 @@ class RunViewModel:
 
     # --- the commands' parts ---
 
+    def may_leave(self) -> Refused | None:
+        """Another project opened in place of this one: refused while a run goes on (stopped first, never left
+        behind)."""
+        return self._busy() if self.running else None
+
     def _busy(self) -> Refused:
         return Refused((Diagnostic.error(ViewCode.BUSY, "a run is going on", hint="stop it, or wait for its end"),))
 
