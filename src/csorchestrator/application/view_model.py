@@ -46,7 +46,7 @@ from csorchestrator.application.checkouts import (
 )
 from csorchestrator.application.graph import Layout, layout
 from csorchestrator.application.session import Session, destructive_actions
-from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -74,10 +74,9 @@ from csorchestrator.engine.history import (
     RecordedRun,
     RecordedSetting,
     RecordedStep,
-    RunState,
-    StepOutcome,
 )
 from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile
+from csorchestrator.engine.run_record import FROM_RECIPE, RunState, StepOutcome
 
 LOG_LINES = 10_000
 """The lines of a step's log kept in memory; the whole log is in the run folder."""
@@ -88,7 +87,7 @@ Wake = Callable[[], None]
 class FromRecipe(Enum):
     """An option of a choice: the recipe's value of each selected checkout, over every other choice."""
 
-    VALUE = "recipe"
+    VALUE = FROM_RECIPE
 
 
 RECIPE_OPTION = FromRecipe.VALUE
@@ -1399,7 +1398,7 @@ def _since(before: str | None, now: str, when: str) -> str | None:
 def _ran_with(step: Step, origins: Mapping[str, Origin]) -> tuple[RecordedSetting, ...]:
     """What a run of ``step`` uses, as its record keeps it."""
     return tuple(
-        RecordedSetting(n, v, origins[key].where if (key := "path" if n == "folder" else n) in origins else "recipe")
+        RecordedSetting(n, v, origins[key].where if (key := chosen_by(n)) in origins else FROM_RECIPE)
         for n, v in step.settings()
     )
 

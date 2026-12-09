@@ -9,8 +9,9 @@ from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
-from csorchestrator.engine.run_record import RUNNING, Numbering, RunRecordSink, log_name
-from tests.engine.fakes import Echo, Shell, backend
+from csorchestrator.engine.history import RunHistory
+from csorchestrator.engine.run_record import Numbering, RunRecordSink, RunState, log_name
+from tests.engine.fakes import Configured, Echo, Shell, backend
 
 
 def _plan(steps: list[Step], profile: Profile) -> Plan:
@@ -80,7 +81,7 @@ def test_the_record_says_running_until_the_end(tmp_path: Path) -> None:
     bus.subscribe(lambda event: seen.append(json.loads(record.path.read_text())["state"]) if record.path else None)
     profile = Profile(name="p", selections=(Selection(target=StepTarget("a")),))
     Executor(plan=_plan([Echo(id="a")], profile), backend=backend, bus=bus, workspace=tmp_path).run()
-    assert seen[0] == RUNNING and seen[-1] == "success"
+    assert seen[0] == RunState.RUNNING.value and seen[-1] == RunState.SUCCESS.value
 
 
 def test_a_log_still_open_at_the_end_is_closed(tmp_path: Path) -> None:
@@ -93,3 +94,15 @@ def test_a_log_still_open_at_the_end_is_closed(tmp_path: Path) -> None:
     record(StepOutput(run_id="r", step=key, line="last words"))
     record(RunFinished(run_id="r", status=Status.FAILED, duration_s=1.0))
     assert (tmp_path / ".csorchestrator/runs/r/logs/1.1-a.run.log").read_text(encoding="utf-8") == "last words\n"
+
+
+def test_the_record_keeps_the_configurations_of_an_action(tmp_path: Path) -> None:
+    profile = Profile(name="p", selections=(Selection(target=StepTarget("b")), Selection(target=StepTarget("a"))))
+    record = RunRecordSink(tmp_path)
+    bus = EventBus()
+    bus.subscribe(record)
+    steps: list[Step] = [Configured(id="b"), Echo(id="a")]
+    Executor(plan=_plan(steps, profile), backend=backend, bus=bus, workspace=tmp_path).run()
+    read = RunHistory(tmp_path).find(None)
+    assert read.value is not None
+    assert [(s.label, s.configurations) for s in read.value.steps] == [("b", ("debug", "release")), ("a", ())]

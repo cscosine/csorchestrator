@@ -29,6 +29,7 @@ from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.engine.history import RecordedRun
+from csorchestrator.engine.run_record import FROM_RECIPE
 
 STATUS_MARKS = {
     StepStatus.PENDING: "·",
@@ -422,8 +423,8 @@ def step_sections(row: StepRow) -> list[Section]:
             Field(
                 s.name,
                 s.value,
-                Tone.CHANGED if s.origin != "recipe" else Tone.NEUTRAL,
-                "" if s.origin == "recipe" else s.origin,
+                Tone.CHANGED if s.origin != FROM_RECIPE else Tone.NEUTRAL,
+                "" if s.origin == FROM_RECIPE else s.origin,
             )
             for s in row.ran_with
         )

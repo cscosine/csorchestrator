@@ -32,7 +32,7 @@ from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any
 
-from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
+from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode, CheckoutSetting
 from csorchestrator.domain.configuration import (
     EVERY_CONFIGURATION,
     Configuration,
@@ -97,10 +97,10 @@ TARGET_KEYS = (SelectKey.STEP, SelectKey.TAG, SelectKey.GROUP, SelectKey.ALL)
 class RepoKey(StrEnum):
     """The keys of a checkout's choices, in ``[repos.<id>]`` and ``[profiles.<name>.repos.<id>]`` alike."""
 
-    PATH = "path"
-    REF = "ref"
-    MODE = "mode"
-    DEPTH = "depth"
+    PATH = CheckoutSetting.PATH.value
+    REF = CheckoutSetting.REF.value
+    MODE = CheckoutSetting.MODE.value
+    DEPTH = CheckoutSetting.DEPTH.value
 
 
 def _names(keys: type[StrEnum]) -> set[str]:

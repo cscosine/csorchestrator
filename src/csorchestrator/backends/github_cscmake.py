@@ -6,6 +6,7 @@ import shlex
 from enum import StrEnum
 
 from csorchestrator.backends.github import GitHubContext
+from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
     CLEAN,
     FRESH,
@@ -43,10 +44,9 @@ def cscmake_fragment(step: CsCMakeBuild, context: GitHubContext) -> Result[None]
             folder = PROJECT_FOLDER
         case FromCheckout() as source:
             found = source_step([e.step for e in context.info.plan.entries], source, step)
-            checkout_folder = getattr(found, "folder", None)
-            if checkout_folder is None:
+            if not isinstance(found, Checkout):
                 return _error(step, GitHubCsCMakeCode.SOURCE, f"{source.describe()} is not a checkout of the plan")
-            folder = str(checkout_folder)
+            folder = str(found.folder)
     context.add(
         *(
             {

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, SkipReason
@@ -31,6 +32,8 @@ class RunStarted(Event):
 class StepStarted(Event):
     step: StepKey
     action: str
+    configurations: tuple[Configuration, ...] = ()
+    """What the action runs on (none: a step without configurations)."""
 
 
 @dataclass(frozen=True, kw_only=True)

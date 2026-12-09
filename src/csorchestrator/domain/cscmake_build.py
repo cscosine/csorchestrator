@@ -95,6 +95,18 @@ class ConfigurationPresets:
 LAYOUT_FOLDER = ("presets", "layout")
 """Where csCMake keeps its layouts: an include of ``<csCMake>/presets/layout/<layout>.json`` names the layout."""
 
+
+class BuildSetting(StrEnum):
+    """The values of a build, by name: in its settings (the run record) and in the views."""
+
+    SOURCE = "source"
+    VARIANT = "variant"
+    CONFIGURATIONS = "configurations"
+    CONFIGURE = "configure"
+    BUILD = "build"
+    INSTALL = "install"
+
+
 CACHE = "CMakeCache.txt"
 """In a configured build folder."""
 
@@ -337,17 +349,17 @@ class CsCMakeBuild(Step):
         return super().deleted_by(action, configurations)
 
     def settings(self) -> tuple[tuple[str, str], ...]:
-        """``source``, ``variant``, ``configurations``, the ``configure`` presets, the ``build`` and ``install``
-        folders."""
+        """By ``BuildSetting``: the source, the variant, the configurations, their configure presets, the build and
+        install folders."""
         configurations = self.configurations()
         presets = dict.fromkeys(self.presets_of(c).configure for c in configurations)
         return (
-            ("source", f"{self.source.describe()} ({self.source_name})"),
-            ("variant", self.variant.name if self.variant is not None else ""),
-            ("configurations", describe_configurations(configurations)),
-            ("configure", ", ".join(presets)),
-            ("build", ", ".join(str(f) for f in self.build_folders(configurations))),
-            ("install", str(self.install_folder)),
+            (BuildSetting.SOURCE, f"{self.source.describe()} ({self.source_name})"),
+            (BuildSetting.VARIANT, self.variant.name if self.variant is not None else ""),
+            (BuildSetting.CONFIGURATIONS, describe_configurations(configurations)),
+            (BuildSetting.CONFIGURE, ", ".join(presets)),
+            (BuildSetting.BUILD, ", ".join(str(f) for f in self.build_folders(configurations))),
+            (BuildSetting.INSTALL, str(self.install_folder)),
         )
 
 

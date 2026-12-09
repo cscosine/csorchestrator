@@ -263,6 +263,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   naming (`variant()`, `presets()`, `build()`, `DEBUG`, `RELEASE`, ...). Also: `Step.validate_against` (a kind's rules
   across steps), `Step.deleted_by` (what a delete action deletes; the local backend does it for every kind), the
   workspace's folder names in `domain.workspace`.
+- S2c-3: `describe` shows a build's settings (`BuildSetting`: source, variant, configurations, configure presets,
+  build and install folders) and its state on disk (configured per configuration, installed). An action's
+  configurations are in `StepStarted`, printed by the console (`> build/fmt (build: debug, release)`) and kept in the
+  run record (`configurations` of the action, `runs show` prints them). The record's keys are one enum
+  (`engine.run_record.RecordKey`), shared by the writer and `engine.history`; `RunState` and `StepOutcome` moved to
+  `engine.run_record`. A checkout's settings by name: `CheckoutSetting`, the same names in the record, the
+  developer's file (`RepoKey`) and the choices.
 
 ## v0.1.5 (2026-12-02)
 

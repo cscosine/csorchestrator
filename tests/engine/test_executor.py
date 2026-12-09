@@ -352,3 +352,5 @@ def test_a_handler_gets_the_configurations_its_action_runs_on(tmp_path: Path) ->
     assert [e.line for e in events if isinstance(e, StepOutput)] == ["run: debug"]
     events, _ = _run(tmp_path, [Configured(id="b")])
     assert [e.line for e in events if isinstance(e, StepOutput)] == ["run: debug, release"]
+    (started,) = [e for e in events if isinstance(e, StepStarted)]
+    assert [c.name for c in started.configurations] == ["debug", "release"]

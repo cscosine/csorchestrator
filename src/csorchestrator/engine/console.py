@@ -29,6 +29,11 @@ def diagnostic_lines(diagnostics: tuple[Diagnostic, ...]) -> list[str]:
     return lines
 
 
+def on_configurations(action: str, configurations: tuple[str, ...]) -> str:
+    """An action and what it runs on: ``build: debug, release``."""
+    return f"{action}: {', '.join(configurations)}" if configurations else action
+
+
 class ConsoleSink:
     def __init__(self, out: TextIO | None = None, err: TextIO | None = None) -> None:
         self.out = out or sys.stdout
@@ -45,9 +50,9 @@ class ConsoleSink:
         match event:
             case RunStarted(run_id=run_id, plan=plan):
                 return [f"run {run_id}: profile {plan.profile.name}, {len(plan.selected)} step(s)"]
-            case StepStarted(step=step, action=action):
+            case StepStarted(step=step, action=action, configurations=configurations):
                 self._running.add(step)
-                return [f"> {step.describe()} ({action})"]
+                return [f"> {step.describe()} ({on_configurations(action, tuple(c.name for c in configurations))})"]
             case StepOutput(step=step, line=line):
                 return [f"  | {step.describe()}: {line}" if len(self._running) > 1 else f"  | {line}"]
             case StepFinished():

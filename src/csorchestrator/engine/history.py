@@ -5,13 +5,13 @@ import json
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.result import Result
-from csorchestrator.engine.run_record import RECORD, RUNS
+from csorchestrator.engine.run_record import FROM_RECIPE, RECORD, RUNS, RecordKey, RunState, StepOutcome
 
 KEEP = 50  # the runs kept by the automatic pruning
 
@@ -21,21 +21,6 @@ class HistoryCode(StrEnum):
     RUN_UNKNOWN = "history.run.unknown"
     RUN_AMBIGUOUS = "history.run.ambiguous"
     RECORD_UNREADABLE = "history.record.unreadable"
-
-
-class RunState(Enum):
-    RUNNING = "running"  # not ended: still running, or stopped by a crash
-    SUCCESS = "success"
-    FAILED = "failed"
-    INTERRUPTED = "interrupted"
-
-
-class StepOutcome(Enum):
-    SUCCESS = "success"
-    FAILED = "failed"
-    INTERRUPTED = "interrupted"
-    SKIPPED = "skipped"
-    REUSED = "reused"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -50,7 +35,7 @@ class RecordedDiagnostic:
 
 @dataclass(frozen=True)
 class RecordedSetting:
-    """A value a run used: its name, its value, where it came from (``recipe``, ``profile mine``, …)."""
+    """A value a run used: its name, its value, where it came from (``FROM_RECIPE``, ``profile mine``, …)."""
 
     name: str
     value: str
@@ -64,6 +49,7 @@ class RecordedStep:
     label: str
     outcome: StepOutcome
     action: str | None  # none for a skipped or reused step
+    configurations: tuple[str, ...] = ()  # what the action ran on; none for a step without configurations
     duration_s: float | None
     reason: str | None  # why it was skipped
     by: str | None  # the step that did its work
@@ -88,8 +74,9 @@ class RecordedRun:
 
 def _settings(items: list[dict[str, Any]]) -> dict[str, tuple[RecordedSetting, ...]]:
     return {
-        item["step"]["label"]: tuple(
-            RecordedSetting(v["name"], v["value"], v.get("from", "recipe")) for v in item["values"]
+        item[RecordKey.STEP][RecordKey.LABEL]: tuple(
+            RecordedSetting(v[RecordKey.NAME], v[RecordKey.VALUE], v.get(RecordKey.FROM, FROM_RECIPE))
+            for v in item[RecordKey.VALUES]
         )
         for item in items
     }
@@ -97,7 +84,12 @@ def _settings(items: list[dict[str, Any]]) -> dict[str, tuple[RecordedSetting, .
 
 def _diagnostics(items: list[dict[str, Any]]) -> tuple[RecordedDiagnostic, ...]:
     return tuple(
-        RecordedDiagnostic(level=Level(d["level"]), code=d["code"], message=d["message"], hint=d.get("hint"))
+        RecordedDiagnostic(
+            level=Level(d[RecordKey.LEVEL]),
+            code=d[RecordKey.CODE],
+            message=d[RecordKey.MESSAGE],
+            hint=d.get(RecordKey.HINT),
+        )
         for d in items
     )
 
@@ -105,30 +97,31 @@ def _diagnostics(items: list[dict[str, Any]]) -> tuple[RecordedDiagnostic, ...]:
 def _run(folder: Path, data: dict[str, Any]) -> RecordedRun:
     steps = tuple(
         RecordedStep(
-            number=s["number"],
-            action_number=s.get("action_number"),
-            label=s["step"]["label"],
-            outcome=StepOutcome(s["status"]),
-            action=s.get("action"),
-            duration_s=s.get("duration_s"),
-            reason=s.get("reason"),
-            by=s["by"]["label"] if "by" in s else None,
-            diagnostics=_diagnostics(s.get("diagnostics", [])),
-            log=folder / s["log"] if s.get("log") else None,
+            number=s[RecordKey.NUMBER],
+            action_number=s.get(RecordKey.ACTION_NUMBER),
+            label=s[RecordKey.STEP][RecordKey.LABEL],
+            outcome=StepOutcome(s[RecordKey.STATUS]),
+            action=s.get(RecordKey.ACTION),
+            configurations=tuple(s.get(RecordKey.CONFIGURATIONS, ())),
+            duration_s=s.get(RecordKey.DURATION),
+            reason=s.get(RecordKey.REASON),
+            by=s[RecordKey.BY][RecordKey.LABEL] if RecordKey.BY in s else None,
+            diagnostics=_diagnostics(s.get(RecordKey.DIAGNOSTICS, [])),
+            log=folder / s[RecordKey.LOG] if s.get(RecordKey.LOG) else None,
         )
-        for s in data["steps"]
+        for s in data[RecordKey.STEPS]
     )
     return RecordedRun(
-        run_id=data["run_id"],
+        run_id=data[RecordKey.RUN_ID],
         folder=folder,
-        profile=data["profile"],
-        started=data["started"],
-        state=RunState(data["state"]),
-        duration_s=data.get("duration_s"),
+        profile=data[RecordKey.PROFILE],
+        started=data[RecordKey.STARTED],
+        state=RunState(data[RecordKey.STATE]),
+        duration_s=data.get(RecordKey.DURATION),
         steps=steps,
-        notices=_diagnostics(data.get("notices", [])),
-        diagnostics=_diagnostics(data.get("diagnostics", [])),
-        settings=_settings(data.get("settings", [])),
+        notices=_diagnostics(data.get(RecordKey.NOTICES, [])),
+        diagnostics=_diagnostics(data.get(RecordKey.DIAGNOSTICS, [])),
+        settings=_settings(data.get(RecordKey.SETTINGS, [])),
     )
 
 

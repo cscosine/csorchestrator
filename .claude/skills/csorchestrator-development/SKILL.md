@@ -81,7 +81,9 @@ foundation    file system, git, hashing, processes
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).
 - Enums wherever a set is known, no string literal repeated (user rule): a name used twice is a constant or an enum
-  member (`domain.workspace` for the workspace's folders).
+  member (`domain.workspace` for the workspace's folders, `CheckoutSetting` / `BuildSetting` for a step's settings,
+  `RecordKey` for the run record, read back by `engine.history`). `describe` shows a build's state on disk from
+  `application.builds`.
 - Deleting: a step's own places come from its claims (`Step.deleted_by`: `delete` every claim, a kind's own deletes
   some; done by `LocalBackend.handler_for` for every kind: a kind never writes its own delete); an area of the
   workspace is `engine.clean` (plan, then apply; git checkouts with local work kept). Both move a place aside first

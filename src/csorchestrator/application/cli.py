@@ -21,10 +21,11 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.application.builds import build_states
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
 from csorchestrator.application.graph import layer_lines, layout, mermaid
 from csorchestrator.application.recipe_file import load_recipe
-from csorchestrator.application.session import Session, destructive_actions
+from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
@@ -33,9 +34,10 @@ from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
 from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
-from csorchestrator.engine.console import ConsoleSink, diagnostic_lines
+from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
 from csorchestrator.engine.guard import internal_error, write_bug_report
-from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory, StepOutcome
+from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
+from csorchestrator.engine.run_record import StepOutcome
 
 Confirm = Callable[[str], bool]
 WORKSPACE = STANDALONE_WORKSPACE  # the default workspace in the project folder: csCMake's standalone layout
@@ -138,6 +140,7 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         )
     lines.append("")
     on_disk = {state.step.key: state for state in checkout_states(steps, session.workspace)}
+    builds = {state.step.key: state for state in build_states(steps, session.workspace)}
     in_recipe = {s.key: s for s in recipe.steps if isinstance(s, Checkout)}
     origins = session.origins(plan.profile if plan is not None else None, _mode(args))
     for step in steps:
@@ -153,6 +156,8 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         ]
         if step.key in on_disk:  # a checkout: as the run does it, and what it finds
             details += checkout_view(on_disk[step.key], in_recipe[step.key], origins.get(step.id)).lines()
+        elif step.key in builds:
+            details += builds[step.key].lines()
         else:
             details += [f"writes {c.resource.describe()}: {c.content}" for c in step.claims()]
         lines += [f"      {d}" for d in details]
@@ -200,7 +205,11 @@ def _recorded_lines(diagnostics: tuple[RecordedDiagnostic, ...], indent: str) ->
 
 def _step_line(step: RecordedStep) -> str:
     number = f"{step.number}.{step.action_number}" if step.action_number is not None else f"{step.number}"
-    label = f"{step.label} ({step.action})" if step.action is not None else step.label
+    label = (
+        f"{step.label} ({on_configurations(step.action, step.configurations)})"
+        if step.action is not None
+        else step.label
+    )
     match step.outcome:
         case StepOutcome.SKIPPED:
             detail = step.reason or ""
@@ -316,10 +325,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--yes", action="store_true", help="confirm destructive actions without asking")
     modes = [m.value for m in CheckoutMode]
     mode_help = "the mode of every checkout in this run (a checkout's own choice is over it)"
-    run.add_argument("--mode", choices=modes, help=mode_help)
+    run.add_argument(MODE_OPTION, choices=modes, help=mode_help)
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
-    describe.add_argument("--mode", choices=modes, help=mode_help)
+    describe.add_argument(MODE_OPTION, choices=modes, help=mode_help)
     describe.add_argument(
         "--graph",
         nargs="?",

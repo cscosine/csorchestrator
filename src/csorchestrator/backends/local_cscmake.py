@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 
 from csorchestrator.backends.backend import Places
 from csorchestrator.backends.local import LocalContext
+from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
     CACHE,
     LAYOUT_FOLDER,
@@ -138,8 +139,7 @@ def _source(step: CsCMakeBuild, context: LocalContext) -> Path | None:
             return context.info.project
         case FromCheckout() as source:
             found = source_step([e.step for e in context.info.plan.entries], source, step)
-            folder = getattr(found, "folder", None)
-            return context.info.workspace / folder if isinstance(folder, PurePosixPath) else None
+            return context.info.workspace / found.folder if isinstance(found, Checkout) else None
 
 
 def run_cscmake(step: CsCMakeBuild, context: LocalContext) -> Result[None]:

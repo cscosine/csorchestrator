@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from csorchestrator.domain.checkout import Checkout, CheckoutMode, Submodules, describe_submodules
+from csorchestrator.domain.checkout import Checkout, CheckoutMode, CheckoutSetting, Submodules, describe_submodules
 from csorchestrator.domain.step import Step
+from csorchestrator.engine.run_record import FROM_RECIPE
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.git import Git, GitFailed, RepoState, is_shallow
 from csorchestrator.foundation.process import Stopped
@@ -130,7 +131,7 @@ def next_run(checkout: CheckoutState) -> NextRun:
 class Source(Enum):
     """Where a checkout's value comes from, from the lowest to the highest."""
 
-    RECIPE = "recipe"
+    RECIPE = FROM_RECIPE
     COMMAND_LINE = "command line"
     PROFILE = "profile"
     LOCAL_FILE = "developer's file"
@@ -144,7 +145,7 @@ class Origin:
     """Said to the user: ``recipe``, ``--mode``, ``profile mine``, ``cs-workspace.local.toml``, ``chosen here``."""
 
 
-RECIPE = Origin(Source.RECIPE, "recipe")
+RECIPE = Origin(Source.RECIPE, FROM_RECIPE)
 
 Origins = Mapping[str, Origin]
 """Per value of a checkout (``ref``, ``depth``, ``mode``, ``path``): where it comes from; absent: the recipe."""
@@ -153,10 +154,10 @@ Origins = Mapping[str, Origin]
 class ChoiceField(Enum):
     """A value of a checkout the developer chooses."""
 
-    REF = "ref"
-    DEPTH = "depth"
-    MODE = "mode"
-    PATH = "path"
+    REF = CheckoutSetting.REF.value
+    DEPTH = CheckoutSetting.DEPTH.value
+    MODE = CheckoutSetting.MODE.value
+    PATH = CheckoutSetting.PATH.value
 
 
 EVERY_FIELD = frozenset(ChoiceField)
@@ -219,19 +220,19 @@ def checkout_view(checkout: CheckoutState, recipe: Checkout, origins: Origins | 
     folder = (
         setting("your own checkout", own, f"folder {recipe.folder}", ChoiceField.PATH)
         if step.local_path is not None
-        else Setting("folder", str(step.folder), choice=ChoiceField.PATH)
+        else Setting(CheckoutSetting.FOLDER, str(step.folder), choice=ChoiceField.PATH)
     )
     return CheckoutView(
         settings=(
-            Setting("repository", step.url),
-            setting("ref", step.ref, recipe.ref, ChoiceField.REF),
-            setting("depth", depth_text(step.depth), depth_text(recipe.depth), ChoiceField.DEPTH),
+            Setting(CheckoutSetting.REPOSITORY, step.url),
+            setting(CheckoutSetting.REF, step.ref, recipe.ref, ChoiceField.REF),
+            setting(CheckoutSetting.DEPTH, depth_text(step.depth), depth_text(recipe.depth), ChoiceField.DEPTH),
             *(
-                (Setting("submodules", describe_submodules(step.submodules)),)
+                (Setting(CheckoutSetting.SUBMODULES, describe_submodules(step.submodules)),)
                 if step.submodules is not Submodules.NONE
                 else ()
             ),
-            setting("mode", step.mode.value, recipe.mode.value, ChoiceField.MODE),
+            setting(CheckoutSetting.MODE, step.mode.value, recipe.mode.value, ChoiceField.MODE),
             folder,
         ),
         on_disk=describe_state(checkout),

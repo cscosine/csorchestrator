@@ -7,8 +7,8 @@ from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
-from csorchestrator.engine.history import HistoryCode, RunHistory, RunState, StepOutcome
-from csorchestrator.engine.run_record import RUNS, RunRecordSink
+from csorchestrator.engine.history import HistoryCode, RunHistory
+from csorchestrator.engine.run_record import RUNS, RunRecordSink, RunState, StepOutcome
 from tests.engine.fakes import Checkout, Echo, Fail, backend
 
 

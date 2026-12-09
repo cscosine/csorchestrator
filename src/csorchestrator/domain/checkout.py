@@ -57,6 +57,26 @@ def describe_submodules(submodules: SubmoduleChoice) -> str:
     return ", ".join(str(p) for p in submodules)
 
 
+class CheckoutSetting(StrEnum):
+    """The values of a checkout, by name: in its settings (the run record), in the developer's choices (the keys of
+    ``[repos.<id>]``: ``path``, ``ref``, ``mode``, ``depth``), in the views."""
+
+    REPOSITORY = "repository"
+    REF = "ref"
+    DEPTH = "depth"
+    MODE = "mode"
+    FOLDER = "folder"
+    PATH = "path"
+    """One's own checkout, instead of the folder."""
+    SUBMODULES = "submodules"
+
+
+def chosen_by(setting: str) -> str:
+    """The choice a setting's origin is the one of: the folder's is the path's (one's own checkout or not); any
+    other, its own."""
+    return CheckoutSetting.PATH if setting == CheckoutSetting.FOLDER else setting
+
+
 class CheckoutCode(StrEnum):
     URL = "checkout.url"
     REF = "checkout.ref"
@@ -162,17 +182,21 @@ class Checkout(Step):
     def settings(self) -> tuple[tuple[str, str], ...]:
         """``repository``, ``ref``, ``depth`` (``full`` or a number), ``mode``, then ``folder`` or ``path`` (one's
         own checkout); ``submodules`` when it brings some."""
-        where = ("path", str(self.local_path)) if self.local_path is not None else ("folder", str(self.folder))
+        where = (
+            (CheckoutSetting.PATH, str(self.local_path))
+            if self.local_path is not None
+            else (CheckoutSetting.FOLDER, str(self.folder))
+        )
         depth = "full" if self.depth is None else str(self.depth)
         settings: tuple[tuple[str, str], ...] = (
-            ("repository", self.url),
-            ("ref", self.ref),
-            ("depth", depth),
-            ("mode", self.mode.value),
+            (CheckoutSetting.REPOSITORY, self.url),
+            (CheckoutSetting.REF, self.ref),
+            (CheckoutSetting.DEPTH, depth),
+            (CheckoutSetting.MODE, self.mode.value),
             where,
         )
         if self.submodules is not Submodules.NONE:
-            settings += (("submodules", describe_submodules(self.submodules)),)
+            settings += ((CheckoutSetting.SUBMODULES, describe_submodules(self.submodules)),)
         return settings
 
     def claims(self) -> tuple[Claim, ...]:

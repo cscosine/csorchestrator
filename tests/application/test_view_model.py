@@ -30,8 +30,7 @@ from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import Sink
 from csorchestrator.engine.executor import RunningExecution
-from csorchestrator.engine.history import StepOutcome
-from csorchestrator.engine.run_record import RunRecordSink
+from csorchestrator.engine.run_record import RunRecordSink, StepOutcome
 from tests.smoke import smoke_recipe
 
 SLEEP, SHELL, LONG = StepKey("sleep"), StepKey("shell"), StepKey("long-output")

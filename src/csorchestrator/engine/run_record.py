@@ -13,9 +13,12 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import IO, Any, assert_never
 
+from csorchestrator.domain.checkout import chosen_by
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -30,14 +33,68 @@ from csorchestrator.domain.events import (
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan
-from csorchestrator.domain.step import Step
+from csorchestrator.domain.step import DEFAULT_ACTION, Step
 from csorchestrator.foundation.files import write_text_atomic
 
 RUNS = Path(".csorchestrator") / "runs"
 RECORD = "record.json"
 LOGS = "logs"
-RUNNING = "running"  # the state of a run that has not ended (or never will: a crash)
+FROM_RECIPE = "recipe"
+"""Where a value comes from when no choice changed it."""
 _UNSAFE = set('<>:"/\\|?*')
+
+
+class RecordKey(StrEnum):
+    """The keys of ``record.json``: written here, read back by ``engine.history``."""
+
+    RUN_ID = "run_id"
+    PROFILE = "profile"
+    STARTED = "started"
+    STATE = "state"
+    DURATION = "duration_s"
+    STEPS = "steps"
+    NOTICES = "notices"
+    DIAGNOSTICS = "diagnostics"
+    SETTINGS = "settings"
+    # a step, an action of a step
+    NUMBER = "number"
+    STEP = "step"
+    ACTION_NUMBER = "action_number"
+    ACTION = "action"
+    CONFIGURATIONS = "configurations"
+    STATUS = "status"
+    REASON = "reason"
+    BY = "by"
+    LOG = "log"
+    # a step's identity
+    ID = "id"
+    SCOPE = "scope"
+    LABEL = "label"
+    # a diagnostic
+    LEVEL = "level"
+    CODE = "code"
+    MESSAGE = "message"
+    HINT = "hint"
+    # a value a run used
+    VALUES = "values"
+    NAME = "name"
+    VALUE = "value"
+    FROM = "from"
+
+
+class RunState(Enum):
+    RUNNING = "running"  # not ended: still running, or stopped by a crash
+    SUCCESS = "success"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+class StepOutcome(Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    SKIPPED = "skipped"
+    REUSED = "reused"
 
 
 @dataclass(frozen=True)
@@ -61,12 +118,17 @@ def log_name(numbering: Numbering, number: int, action_number: int, step: StepKe
 
 
 def _step(key: StepKey) -> dict[str, Any]:
-    return {"id": key.id, "scope": key.scope.describe(), "label": key.describe()}
+    return {RecordKey.ID: key.id, RecordKey.SCOPE: key.scope.describe(), RecordKey.LABEL: key.describe()}
 
 
 def _diagnostic(d: Diagnostic) -> dict[str, Any]:
-    step = _step(d.step) if d.step is not None else None
-    return {"level": d.level.value, "code": str(d.code), "message": d.message, "step": step, "hint": d.hint}
+    return {
+        RecordKey.LEVEL: d.level.value,
+        RecordKey.CODE: str(d.code),
+        RecordKey.MESSAGE: d.message,
+        RecordKey.STEP: _step(d.step) if d.step is not None else None,
+        RecordKey.HINT: d.hint,
+    }
 
 
 class RunRecordSink:
@@ -85,14 +147,17 @@ class RunRecordSink:
         self._logs: dict[tuple[StepKey, str], IO[str]] = {}
         self._log_paths: dict[tuple[StepKey, str], str] = {}
         self._current: dict[StepKey, str] = {}
+        self._configurations: dict[tuple[StepKey, str], tuple[Configuration, ...]] = {}
 
     def _settings(self, step: Step) -> dict[str, Any]:
-        values = [{"name": n, "value": v, "from": self._origin(step.id, n)} for n, v in step.settings()]
-        return {"step": _step(step.key), "values": values}
+        values = [
+            {RecordKey.NAME: n, RecordKey.VALUE: v, RecordKey.FROM: self._origin(step.id, n)}
+            for n, v in step.settings()
+        ]
+        return {RecordKey.STEP: _step(step.key), RecordKey.VALUES: values}
 
     def _origin(self, step_id: str, name: str) -> str:
-        origins = self.origins.get(step_id, {})
-        return origins.get("path" if name == "folder" else name, "recipe")
+        return self.origins.get(step_id, {}).get(chosen_by(name), FROM_RECIPE)
 
     @property
     def path(self) -> Path | None:
@@ -109,73 +174,75 @@ class RunRecordSink:
                 }
                 self._numbering = Numbering.of(plan)
                 self._record = {
-                    "run_id": run_id,
-                    "profile": plan.profile.name,
-                    "started": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "state": RUNNING,
-                    "steps": [],
-                    "notices": [],
-                    "settings": [
-                        {
-                            "step": _step(e.step.key),
-                            "values": [
-                                {"name": n, "value": v, "from": self._origin(e.step.id, n)}
-                                for n, v in e.step.settings()
-                            ],
-                        }
-                        for e in plan.entries
-                        if e.step.settings()
-                    ],
+                    RecordKey.RUN_ID: run_id,
+                    RecordKey.PROFILE: plan.profile.name,
+                    RecordKey.STARTED: datetime.now(UTC).isoformat(timespec="seconds"),
+                    RecordKey.STATE: RunState.RUNNING.value,
+                    RecordKey.STEPS: [],
+                    RecordKey.NOTICES: [],
+                    RecordKey.SETTINGS: [self._settings(e.step) for e in plan.entries if e.step.settings()],
                 }
                 self._write()
-            case StepStarted(step=step, action=action):
+            case StepStarted(step=step, action=action, configurations=configurations):
                 self._current[step] = action
+                self._configurations[(step, action)] = configurations
             case StepOutput(step=step, line=line):
-                self._log(step, self._current.get(step, "run")).write(line + "\n")
+                self._log(step, self._current.get(step, DEFAULT_ACTION.name)).write(line + "\n")
             case StepFinished():
                 key = (event.step, event.action)
                 log = self._logs.pop(key, None)
                 if log is not None:
                     log.close()
-                self._record["steps"].append(
-                    {
-                        "number": self._numbers.get(event.step, 0),
-                        "step": _step(event.step),
-                        "action_number": self._action_numbers.get(key, 0),
-                        "action": event.action,
-                        "status": event.status.value,
-                        "duration_s": round(event.duration_s, 3),
-                        "diagnostics": [_diagnostic(d) for d in event.diagnostics],
-                        "log": self._log_paths.get(key),
-                    }
-                )
+                done: dict[str, Any] = {
+                    RecordKey.NUMBER: self._numbers.get(event.step, 0),
+                    RecordKey.STEP: _step(event.step),
+                    RecordKey.ACTION_NUMBER: self._action_numbers.get(key, 0),
+                    RecordKey.ACTION: event.action,
+                    RecordKey.STATUS: event.status.value,
+                    RecordKey.DURATION: round(event.duration_s, 3),
+                    RecordKey.DIAGNOSTICS: [_diagnostic(d) for d in event.diagnostics],
+                    RecordKey.LOG: self._log_paths.get(key),
+                }
+                configurations = self._configurations.get(key, ())
+                if configurations:
+                    done[RecordKey.CONFIGURATIONS] = [c.name for c in configurations]
+                self._steps().append(done)
             case StepSkipped(step=step, reason=reason):
-                self._record["steps"].append(
+                self._steps().append(
                     {
-                        "number": self._numbers.get(step, 0),
-                        "step": _step(step),
-                        "status": "skipped",
-                        "reason": reason.value,
+                        RecordKey.NUMBER: self._numbers.get(step, 0),
+                        RecordKey.STEP: _step(step),
+                        RecordKey.STATUS: StepOutcome.SKIPPED.value,
+                        RecordKey.REASON: reason.value,
                     }
                 )
             case StepReused(step=step, by=by):
-                self._record["steps"].append(
-                    {"number": self._numbers.get(step, 0), "step": _step(step), "status": "reused", "by": _step(by)}
+                self._steps().append(
+                    {
+                        RecordKey.NUMBER: self._numbers.get(step, 0),
+                        RecordKey.STEP: _step(step),
+                        RecordKey.STATUS: StepOutcome.REUSED.value,
+                        RecordKey.BY: _step(by),
+                    }
                 )
             case RunNotice(diagnostic=diagnostic):
-                self._record["notices"].append(_diagnostic(diagnostic))
+                self._record[RecordKey.NOTICES].append(_diagnostic(diagnostic))
             case RunFinished():
                 for log in self._logs.values():
                     log.close()
                 self._logs.clear()
                 self._record |= {
-                    "state": event.status.value,
-                    "duration_s": round(event.duration_s, 3),
-                    "diagnostics": [_diagnostic(d) for d in event.diagnostics],
+                    RecordKey.STATE: event.status.value,
+                    RecordKey.DURATION: round(event.duration_s, 3),
+                    RecordKey.DIAGNOSTICS: [_diagnostic(d) for d in event.diagnostics],
                 }
                 self._write()
             case _:  # pragma: no cover - mypy proves every event is matched
                 assert_never(event)
+
+    def _steps(self) -> list[dict[str, Any]]:
+        steps: list[dict[str, Any]] = self._record[RecordKey.STEPS]
+        return steps
 
     def _log(self, step: StepKey, action: str) -> IO[str]:
         key = (step, action)

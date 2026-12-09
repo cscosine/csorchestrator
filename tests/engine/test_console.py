@@ -1,5 +1,6 @@
 import io
 
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -18,7 +19,7 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, SkipReason
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.engine.console import ConsoleSink
+from csorchestrator.engine.console import ConsoleSink, on_configurations
 from csorchestrator.engine.guard import EngineCode
 from tests.engine.fakes import FakeCode
 
@@ -81,3 +82,13 @@ def test_with_several_steps_running_each_line_names_its_step() -> None:
         "< b (run) success (0.0s)",
         "  | alone again",
     ]
+
+
+def test_a_started_action_names_its_configurations() -> None:
+    out = io.StringIO()
+    debug, release = Configuration("debug"), Configuration("release")
+    ConsoleSink(out, io.StringIO())(
+        StepStarted(run_id="r", step=StepKey("b"), action="build", configurations=(debug, release))
+    )
+    assert out.getvalue() == "> b (build: debug, release)\n"
+    assert on_configurations("run", ()) == "run"

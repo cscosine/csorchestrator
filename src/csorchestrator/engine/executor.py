@@ -196,7 +196,9 @@ class Executor(Generic[C]):
         action = run.action
         handler = self.backend.handler_for(step)
         assert handler is not None  # the preflight checked it
-        self._publish(StepStarted(run_id=self.run_id, step=step.key, action=action.name))
+        self._publish(
+            StepStarted(run_id=self.run_id, step=step.key, action=action.name, configurations=run.configurations)
+        )
         started = time.monotonic()
         where = f"the {action.name!r} action of {step.key.describe()!r}"
         context = self._guard(where, lambda: backend_run.context(step, action, run.configurations), step.key)

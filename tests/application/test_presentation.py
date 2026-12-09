@@ -21,7 +21,7 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action
-from csorchestrator.engine.history import StepOutcome
+from csorchestrator.engine.run_record import StepOutcome
 
 OWN = Path(Path.cwd().anchor, "me", "core")  # absolute on every platform (with a drive on Windows)
 

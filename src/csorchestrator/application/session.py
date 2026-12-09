@@ -10,7 +10,7 @@ from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.checkouts import Origin, Source
 from csorchestrator.backends.backend import Backend
-from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, choose_checkouts
+from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, CheckoutSetting, choose_checkouts
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.profile import Profile
@@ -23,6 +23,9 @@ from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile, 
 from csorchestrator.engine.profiles import Origin as ProfileOrigin
 from csorchestrator.engine.run_record import RunRecordSink
 from csorchestrator.engine.save_profile import edit_profile, save_profile
+
+MODE_OPTION = "--mode"
+"""The command line's option of every checkout's mode in a run."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -143,19 +146,24 @@ class Session:
         found: dict[str, dict[str, Origin]] = {}
         for origin, layer in layers:
             for step_id, choice in layer.items():
-                values = {"ref": choice.ref, "depth": choice.depth, "mode": choice.mode, "path": choice.local_path}
+                values = {
+                    CheckoutSetting.REF: choice.ref,
+                    CheckoutSetting.DEPTH: choice.depth,
+                    CheckoutSetting.MODE: choice.mode,
+                    CheckoutSetting.PATH: choice.local_path,
+                }
                 mine = found.setdefault(step_id, {})
                 if choice.recipe_folder:
-                    mine.pop("path", None)
+                    mine.pop(CheckoutSetting.PATH, None)
                 mine.update({k: origin for k, v in values.items() if v is not None})
         for step in self.recipe.steps:
             if not isinstance(step, Checkout):
                 continue
             mine = found.setdefault(step.id, {})
-            if "mode" not in mine and "path" in mine:  # one's own checkout: mode keep, from the same choice
-                mine["mode"] = mine["path"]
-            elif "mode" not in mine and mode is not None:
-                mine["mode"] = Origin(Source.COMMAND_LINE, "--mode")
+            if CheckoutSetting.MODE not in mine and CheckoutSetting.PATH in mine:  # one's own: keep, from that choice
+                mine[CheckoutSetting.MODE] = mine[CheckoutSetting.PATH]
+            elif CheckoutSetting.MODE not in mine and mode is not None:
+                mine[CheckoutSetting.MODE] = Origin(Source.COMMAND_LINE, MODE_OPTION)
         return found
 
     def start(
