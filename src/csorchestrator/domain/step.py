@@ -100,6 +100,11 @@ class Step:
         default."""
         return ()
 
+    def validate_run(self, run: ActionRun) -> tuple[Diagnostic, ...]:
+        """The rules of one action on the configurations a profile asks for (the plan calls it for each action
+        selected); none by default."""
+        return ()
+
     def claims(self) -> tuple[Claim, ...]:
         """What this step writes (B17); none by default."""
         return ()

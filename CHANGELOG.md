@@ -275,6 +275,15 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   checkout, built in this host's variant, each after the one it needs (profiles `builds` and `build-all-debug`). A
   test builds the chain (`slow`, `git`, Linux); the `requires(...)` test marker skips a test without its tools,
   except under `--run-all`.
+- S2e-1: the UIs and the builds. When the selection has steps with configurations, a toggle per configuration
+  above the actions (on by default, for the session): retry and the actions run on those on (none on: refused). A
+  build's details show its settings and its state on disk (configured per configuration, installed), read when the
+  window opens, after a run and after a clean. The TUI's actions wrap in rows of five. The smoke recipe lists its
+  checkouts before its builds: the tree shows one group of each. `delete-build` on some of the configurations of a
+  multi-config build is refused before the run (`cscmake.delete.shared`: its one build folder holds them all; `clean`
+  removes what one configuration built), by a new per-action rule of the plan (`Step.validate_run`). The confirmation
+  of a destructive action names its configurations and what it deletes (`build/fmt [<variant>] (delete-build on
+  debug; deletes build/<variant>/fmt/debug)`), on the command line and in the UIs.
 
 ## v0.1.5 (2026-12-02)
 

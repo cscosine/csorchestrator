@@ -34,6 +34,7 @@ from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any, assert_never
 
+from csorchestrator.application.builds import BuildState, build_states
 from csorchestrator.application.checkouts import (
     CheckoutState,
     CheckoutView,
@@ -47,6 +48,7 @@ from csorchestrator.application.checkouts import (
 from csorchestrator.application.graph import Layout, layout
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
+from csorchestrator.domain.configuration import EVERY_CONFIGURATION, Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -63,7 +65,7 @@ from csorchestrator.domain.events import (
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason, run_order
-from csorchestrator.domain.profile import ALL, KeyTarget, NamedActions, Profile, Selection
+from csorchestrator.domain.profile import ALL, DEFAULT, ActionChoice, KeyTarget, NamedActions, Profile, Selection
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.engine.clean import Area, CleanPlan, Kept, apply_clean, plan_clean
@@ -169,9 +171,20 @@ class ChoicesForm:
         return typed.strip() != self.text(choice)
 
 
+@dataclass(frozen=True, kw_only=True)
+class ConfigurationsForm:
+    """The configurations the selected steps' actions can run on (retry, the extras): each on or off for the session,
+    never changing what a profile runs."""
+
+    options: tuple[Configuration, ...]
+    on: frozenset[Configuration]
+    enabled: bool
+
+
 class ViewCode(StrEnum):
     BUSY = "view.busy"
     STEP_UNKNOWN = "view.step.unknown"
+    NO_CONFIGURATION = "view.configuration.none"
     READ_ONLY = "view.read-only"
     RUN_UNKNOWN = "view.run.unknown"
     STEP_NOT_IN_RECIPE = "view.step.not-in-recipe"
@@ -271,6 +284,8 @@ class StepRow:
     log_dropped: int = 0  # the earliest lines no longer in memory (still in the run folder)
     last: LastOutcome | None = None
     checkout: CheckoutRow | None = None  # none: not a checkout
+    configurations: tuple[Configuration, ...] = ()  # what its actions can run on (a build's)
+    build: BuildState | None = None  # none: not a build; else its settings and its state on disk
     ran_with: tuple[RecordedSetting, ...] = ()  # the values the run shown used (Step.settings), and from where
 
     @property
@@ -279,6 +294,19 @@ class StepRow:
 
     def action_named(self, name: str) -> Action | None:
         return next((a for a in self.extras if a.name == name), None)
+
+    def fresh(self) -> "StepRow":
+        """The row before any plan or run: what the recipe, the disk and the last run say."""
+        return StepRow(
+            key=self.key,
+            title=self.title,
+            tags=self.tags,
+            extras=self.extras,
+            last=self.last,
+            checkout=self.checkout,
+            configurations=self.configurations,
+            build=self.build,
+        )
 
 
 @dataclass(frozen=True)
@@ -450,7 +478,8 @@ class RunViewModel:
         self._lock = threading.RLock()
         steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
         self._rows: dict[StepKey, StepRow] = {
-            s.key: StepRow(key=s.key, title=s.title, tags=s.tags, extras=s.extras) for s in steps
+            s.key: StepRow(key=s.key, title=s.title, tags=s.tags, extras=s.extras, configurations=s.configurations())
+            for s in steps
         }
         ids: dict[str, list[StepKey]] = {}
         groups: dict[str, str | None] = {}
@@ -471,6 +500,7 @@ class RunViewModel:
         self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
         self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
+        self._off: set[Configuration] = set()  # the configurations the step commands skip (the session's)
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
         self._baseline_when = ""
@@ -602,14 +632,48 @@ class RunViewModel:
         return kept or bool(self._dropped & named)
 
     def retry(self, *keys: StepKey) -> Request:
-        """Run steps again (a step, or every variant of a step id), their default action alone."""
-        selections = tuple(Selection(target=KeyTarget(key)) for key in keys)
-        return self._steps(keys, self._with_modes(Profile(name="retry", selections=selections)))
+        """Run steps again (a step, or every variant of a step id), their default action alone, on the configurations
+        that are on."""
+        return self._step_command("retry", keys, DEFAULT)
 
     def extra(self, action: str, *keys: StepKey) -> Request:
-        """Run one action of steps (an extra, or the default one by its name)."""
-        selections = tuple(Selection(target=KeyTarget(key), actions=NamedActions((action,))) for key in keys)
-        return self._steps(keys, self._with_modes(Profile(name="extra", selections=selections)))
+        """Run one action of steps (an extra, or the default one by its name), on the configurations that are on."""
+        return self._step_command("extra", keys, NamedActions((action,)))
+
+    def _step_command(self, name: str, keys: tuple[StepKey, ...], actions: ActionChoice) -> Request:
+        selections: list[Selection] = []
+        with self._lock:
+            for key in keys:
+                row = self._rows.get(key)
+                has = row.configurations if row is not None else ()
+                on = frozenset(c for c in has if c not in self._off)
+                if has and not on:
+                    names = ", ".join(c.name for c in has)
+                    diagnostic = Diagnostic.error(
+                        ViewCode.NO_CONFIGURATION, f"{key.describe()}: none of its configurations is on ({names})"
+                    )
+                    return Refused((diagnostic,))
+                chosen = OnlyConfigurations(on) if len(on) < len(has) else EVERY_CONFIGURATION
+                selections.append(Selection(target=KeyTarget(key), actions=actions, configurations=chosen))
+        return self._steps(keys, self._with_modes(Profile(name=name, selections=tuple(selections))))
+
+    def configurations_form(self, *keys: StepKey) -> ConfigurationsForm | None:
+        """The configurations of the selected steps (none: no step has any), in the order of the steps."""
+        with self._lock:
+            found = [c for k in keys if k in self._rows for c in self._rows[k].configurations]
+            options = tuple(dict.fromkeys(found))
+            on = frozenset(c for c in options if c not in self._off)
+        if not options:
+            return None
+        return ConfigurationsForm(options=options, on=on, enabled=not self.running and self._viewed is None)
+
+    def set_configuration(self, configuration: Configuration, on: bool) -> None:
+        """Whether the step commands run on ``configuration`` (for the session)."""
+        with self._lock:
+            if on:
+                self._off.discard(configuration)
+            else:
+                self._off.add(configuration)
 
     def set_checkout_mode(self, mode: CheckoutMode | None, *keys: StepKey) -> Request:
         """The mode of these checkouts in the next runs, over every other choice (``None``: no choice here)."""
@@ -1066,6 +1130,7 @@ class RunViewModel:
         with self._lock:
             unread = [s for s in checkouts if _stale(self._on_disk.get(s.key), s)]
         read = checkout_states(checkouts if disk else unread, self._session.workspace)
+        built = build_states(steps, self._session.workspace) if disk else []  # files only: instant
         recipe = {s.key: s for s in self._session.recipe.steps if isinstance(s, Checkout)}
         origins = self._session.origins(profile, None, choices)
         below = {s.key: s for s in self._session.steps(profile).value or () if isinstance(s, Checkout)}
@@ -1103,6 +1168,10 @@ class RunViewModel:
                 )
                 if checkout != row.checkout:
                     self._update(dataclasses.replace(row, checkout=checkout))
+            for build in built:
+                row = self._rows[build.step.key]
+                if build != row.build:
+                    self._update(dataclasses.replace(row, build=build))
         return True
 
     def _launch(self, planned: Result[Plan]) -> Request:
@@ -1162,9 +1231,7 @@ class RunViewModel:
         for entry in plan.entries:
             row = self._rows[entry.step.key]
             if status:
-                row = StepRow(
-                    key=row.key, title=row.title, tags=row.tags, extras=row.extras, last=row.last, checkout=row.checkout
-                )
+                row = row.fresh()
                 row = dataclasses.replace(
                     row, status=StepStatus.PENDING if isinstance(entry.decision, Selected) else None
                 )
@@ -1329,15 +1396,7 @@ class _Viewed:
                 entries.setdefault(key, []).append(step)
         rows: dict[StepKey, StepRow] = {}
         for key, row in live.items():
-            base = StepRow(
-                key=key,
-                title=row.title,
-                tags=row.tags,
-                extras=row.extras,
-                last=row.last,
-                checkout=row.checkout,
-                ran_with=record.settings.get(key.describe(), ()),
-            )
+            base = dataclasses.replace(row.fresh(), ran_with=record.settings.get(key.describe(), ()))
             steps = entries.get(key)
             if not steps:
                 rows[key] = base

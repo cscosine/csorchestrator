@@ -70,6 +70,7 @@ from csorchestrator.application.view_model import (
     StepRow,
     TreeNode,
 )
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
 from csorchestrator.engine.clean import Area, Kept
@@ -216,6 +217,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.configuration_row = QHBoxLayout()
         self.action_row = QHBoxLayout()
         self._build_choices()
         self.log = QPlainTextEdit()
@@ -226,6 +228,7 @@ class MainWindow(QMainWindow):
         side = QWidget()
         column = QVBoxLayout(side)
         column.addWidget(self.details, stretch=3)
+        column.addLayout(self.configuration_row)
         column.addLayout(self.action_row)
         column.addWidget(self.choices)
         column.addWidget(self.log, stretch=2)
@@ -631,21 +634,42 @@ class MainWindow(QMainWindow):
         return "\n".join(lines)
 
     def _draw_details(self) -> None:
-        while (item := self.action_row.takeAt(0)) is not None:
-            widget = item.widget()
-            if widget is not None:  # detached at once: only the buttons of the selected step are left
-                widget.setParent(None)
-                widget.deleteLater()
+        for row in (self.configuration_row, self.action_row):
+            while (item := row.takeAt(0)) is not None:
+                widget = item.widget()
+                if widget is not None:  # detached at once: only the buttons of the selected step are left
+                    widget.setParent(None)
+                    widget.deleteLater()
         rows = self._rows()
         self._draw_sections(rows)
         if not rows:
             self.choices.hide()
             return
+        self._draw_configurations()
         self._add_action(presentation.RETRY, presentation.retry_tip(rows), self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
         self.action_row.addStretch(1)
         self._draw_choices(rows)
+
+    def _draw_configurations(self) -> None:
+        """A toggle per configuration of the selected steps, before the actions they apply to."""
+        form = self.vm.configurations_form(*self.selected)
+        if form is None:
+            return
+        self.configuration_row.addWidget(QLabel(presentation.CONFIGURATIONS))
+        for configuration in form.options:
+            box = QCheckBox(configuration.name)
+            box.setObjectName(f"configuration-{configuration.name}")
+            box.setToolTip(presentation.configuration_tip(configuration))
+            box.setChecked(configuration in form.on)
+            box.setEnabled(form.enabled)
+            box.toggled.connect(self._configuration_slot(configuration))
+            self.configuration_row.addWidget(box)
+        self.configuration_row.addStretch(1)
+
+    def _configuration_slot(self, configuration: Configuration) -> Callable[[bool], None]:
+        return lambda on: self.vm.set_configuration(configuration, on)
 
     def _draw_choices(self, rows: tuple[StepRow, ...]) -> None:
         form = self._form()

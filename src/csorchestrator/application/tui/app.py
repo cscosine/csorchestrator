@@ -21,7 +21,7 @@ from rich.text import Text
 from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList
@@ -52,6 +52,7 @@ from csorchestrator.application.view_model import (
     StepRow,
     TreeNode,
 )
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
@@ -234,6 +235,15 @@ class ActionButton(Button):
         self.tooltip = tooltip
 
 
+class ConfigurationBox(Checkbox):
+    """A configuration the selected steps' actions run on, or not."""
+
+    def __init__(self, configuration: Configuration, *, on: bool, disabled: bool) -> None:
+        super().__init__(configuration.name, on, disabled=disabled, compact=True)
+        self.configuration = configuration
+        self.tooltip = presentation.configuration_tip(configuration)
+
+
 class CsorchestratorTui(App[None]):
     TITLE = presentation.APP
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -271,8 +281,11 @@ class CsorchestratorTui(App[None]):
     #graph { width: 45%; border: round $primary; display: none; }
     #side { width: 55%; }
     #details-box { height: auto; max-height: 20; border: round $secondary; padding: 0 1; }
-    #actions { height: auto; }
-    #actions Button { margin-right: 1; }
+    #actions { layout: grid; grid-size: 5; grid-gutter: 0 1; grid-rows: auto; height: auto; }
+    #actions Button { width: 100%; }
+    #configurations { height: auto; display: none; }
+    #configurations .configurations { width: auto; padding: 0 1 0 0; }
+    #configurations ConfigurationBox { margin-right: 1; }
     #log { border: round $secondary; }
     #problems-box { height: 12; border: round $warning; }
     #problems-head { height: auto; padding: 0 1; }
@@ -346,7 +359,8 @@ class CsorchestratorTui(App[None]):
                                     )
                                 yield Static(classes="choice-note")
                     yield Static(presentation.SELECT_A_STEP, id="details")
-                yield Horizontal(id="actions")
+                yield Horizontal(id="configurations")
+                yield Grid(id="actions")
                 with Horizontal(id="choices-reset"):
                     for reset, label, tooltip in presentation.RESETS:
                         yield Button(label, id=f"choices-{reset.value}", tooltip=presentation.for_selection(tooltip))
@@ -567,8 +581,10 @@ class CsorchestratorTui(App[None]):
 
     def _draw_details(self) -> None:
         details = self.query_one("#details", Static)
-        actions = self.query_one("#actions", Horizontal)
+        actions = self.query_one("#actions", Grid)
         actions.remove_children()
+        toggles = self.query_one("#configurations", Horizontal)
+        toggles.remove_children()
         before = self.query_one("#details-before", Static)
         rows = self._rows()
         self._details_lines = presentation.selection_details(rows)
@@ -587,6 +603,14 @@ class CsorchestratorTui(App[None]):
             details.update(_sections(around.after))
             self._draw_rows(around.rows)
         locked = self.vm.running or self.vm.state().read_only
+        configurations = self.vm.configurations_form(*self.selected)
+        toggles.display = configurations is not None
+        if configurations is not None:
+            toggles.mount(Static(presentation.CONFIGURATIONS, classes="configurations"))
+            toggles.mount_all(
+                ConfigurationBox(c, on=c in configurations.on, disabled=not configurations.enabled)
+                for c in configurations.options
+            )
         buttons = [ActionButton(presentation.RETRY, None, disabled=locked, tooltip=presentation.retry_tip(rows))]
         buttons += [
             ActionButton(presentation.action_label(a), a.name, disabled=locked, tooltip=a.description or None)
@@ -764,6 +788,11 @@ class CsorchestratorTui(App[None]):
         request = self.vm.pick_choice(choice, _option_of(form, choice, event.value), *self.selected)
         if request is not None:
             self._handle(request)
+
+    @on(Checkbox.Changed, "ConfigurationBox")
+    def _configuration(self, event: Checkbox.Changed) -> None:
+        if isinstance(event.checkbox, ConfigurationBox):
+            self.vm.set_configuration(event.checkbox.configuration, event.value)
 
     @on(Checkbox.Changed, "#step-workspace")
     def _workspace(self, event: Checkbox.Changed) -> None:

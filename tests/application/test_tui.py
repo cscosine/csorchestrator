@@ -10,12 +10,21 @@ from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tr
 
 from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.tui import CsorchestratorTui
-from csorchestrator.application.tui.app import LIVE, ActionButton, ConfirmScreen, LeaveScreen, NameScreen
+from csorchestrator.application.tui.app import (
+    LIVE,
+    ActionButton,
+    ConfigurationBox,
+    ConfirmScreen,
+    LeaveScreen,
+    NameScreen,
+)
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.view_model import RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.engine.profiles import LOCAL_FILE
+from csorchestrator.toolbox import cscmake
+from tests.application import shells as builds
 from tests.application.shells import (
     ALPHA,
     CHECKOUTS,
@@ -25,6 +34,7 @@ from tests.application.shells import (
     RELEASE,
     SHELL,
     SLEEP,
+    builds_session,
     checkout_session,
     smoke_session,
 )
@@ -383,5 +393,30 @@ def test_clean_asks_again_for_the_checkouts_with_local_work(tmp_path: Path) -> N
             app.screen.query_one("#discard", Button).press()
             await _until(pilot, lambda: not beta.exists())
             assert not (session.workspace / "src" / "alpha").exists()
+
+    asyncio.run(scenario())
+
+
+def test_the_configurations_of_a_build(tmp_path: Path) -> None:
+    """A toggle per configuration of the selection, before the actions: off, the actions skip it."""
+    session = builds_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            app.query_one(Tree).move_cursor(app._step_nodes[builds.ONE])
+            await pilot.pause()
+            boxes = {b.configuration.name: b for b in app.query(ConfigurationBox)}
+            assert sorted(boxes) == ["debug", "release"] and all(b.value for b in boxes.values())
+            boxes["release"].value = False
+            await pilot.pause()
+            form = app.vm.configurations_form(builds.ONE)
+            assert form is not None and form.on == {cscmake.DEBUG}
+            _button(app, "say").press()
+            await _until(pilot, lambda: app.vm.state().run.phase is RunPhase.SUCCESS)
+            assert [line.text for line in app.vm.log(builds.ONE)] == ["say: debug"]
+            app.query_one(Tree).move_cursor(app._step_nodes[builds.PLAIN])
+            await pilot.pause()
+            assert not list(app.query(ConfigurationBox))
 
     asyncio.run(scenario())

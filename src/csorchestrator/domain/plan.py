@@ -50,6 +50,7 @@ class PlanCode(StrEnum):
     STEP_VALIDATE_CRASHED = "step.validate.crashed"
     STEP_CLAIMS_CRASHED = "step.claims.crashed"
     STEP_VALIDATE_AGAINST_CRASHED = "step.validate-against.crashed"
+    STEP_VALIDATE_RUN_CRASHED = "step.validate-run.crashed"
     RULE_CRASHED = "plan.rule.crashed"
     NEEDS_SKIPPED = "plan.needs.skipped"
 
@@ -344,6 +345,19 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
         return Result.failure([*validated.diagnostics, *resolved.diagnostics])
     chosen = resolved.value
     steps = run_order(steps).value or ()  # validated: no cycle
+
+    refused: list[Diagnostic] = []
+    for step in steps:
+        for run in chosen.get(step.key, ()):
+            checked = _guarded(
+                functools.partial(step.validate_run, run),
+                PlanCode.STEP_VALIDATE_RUN_CRASHED,
+                f"the validation of {type(step).__qualname__} {run.describe()}",
+                step.key,
+            )
+            refused += [*checked.diagnostics, *(checked.value or ())]
+    if any(d.level is Level.ERROR for d in refused):
+        return Result.failure([*validated.diagnostics, *refused])
 
     first: dict[tuple[type[Step], frozenset[Claim], tuple[ActionRun, ...]], StepKey] = {}
     entries: list[PlanEntry] = []

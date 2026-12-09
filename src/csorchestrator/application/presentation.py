@@ -23,6 +23,7 @@ from csorchestrator.application.view_model import (
     ViewState,
 )
 from csorchestrator.domain.checkout import CheckoutMode
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Level
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
@@ -418,6 +419,10 @@ def step_sections(row: StepRow) -> list[Section]:
         )
         fields.append(Field("next run", view.next_run.text, VERDICT_TONES[view.next_run.verdict]))
         sections.append(Section("checkout", tuple(fields)))
+    if row.build is not None:
+        fields = [Field(name, value) for name, value in row.build.step.settings()]
+        fields.append(Field("on disk", row.build.on_disk))
+        sections.append(Section("build", tuple(fields)))
     if row.ran_with:
         used = tuple(
             Field(
@@ -731,6 +736,14 @@ NEEDS_ARROW = "←"
 def menu(label: str) -> str:
     """A menu shown as a picker (the TUI): its prompt."""
     return f"{label}…"
+
+
+CONFIGURATIONS = "on:"
+"""Before the configurations of the selected steps' actions."""
+
+
+def configuration_tip(configuration: Configuration) -> str:
+    return f"Retry and the actions of the selection run on {configuration.name}; off: skipped (for this session)"
 
 
 def retry_tip(rows: Sequence[StepRow]) -> str:

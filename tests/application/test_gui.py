@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
+    QCheckBox,
     QComboBox,
     QMessageBox,
     QPlainTextEdit,
@@ -31,6 +32,8 @@ from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
 from csorchestrator.engine.clean import Kept  # noqa: E402
 from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
+from csorchestrator.toolbox import cscmake  # noqa: E402
+from tests.application import shells as builds  # noqa: E402
 from tests.application.shells import (  # noqa: E402
     ALPHA,
     CHECKOUTS,
@@ -40,6 +43,7 @@ from tests.application.shells import (  # noqa: E402
     RELEASE,
     SHELL,
     SLEEP,
+    builds_session,  # noqa: E402
     checkout_session,
     smoke_session,
 )
@@ -366,3 +370,24 @@ def _editor(window: MainWindow, item: QTreeWidgetItem | None) -> QWidget | None:
     holder = window.details.itemWidget(item, 1) if item is not None else None
     found = [w for w in window._editors.values() if holder is not None and w.parentWidget() is holder]
     return found[0] if found else None
+
+
+def test_the_configurations_of_a_build(qt: QApplication, tmp_path: Path) -> None:
+    """A toggle per configuration of the selection, before the actions: off, the actions skip it."""
+    window = MainWindow(builds_session(tmp_path))
+    window.show()
+    window.tree.setCurrentItem(window._items[builds.ONE])
+    qt.processEvents()
+    boxes = {b.text(): b for b in window.findChildren(QCheckBox) if b.objectName().startswith("configuration-")}
+    assert sorted(boxes) == ["debug", "release"] and all(b.isChecked() for b in boxes.values())
+    boxes["release"].setChecked(False)
+    form = window.vm.configurations_form(builds.ONE)
+    assert form is not None and form.on == {cscmake.DEBUG}
+    say = next(b for b in window.findChildren(QPushButton) if b.text() == "say")
+    say.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    assert [line.text for line in window.vm.log(builds.ONE)] == ["say: debug"]
+    window.tree.setCurrentItem(window._items[builds.PLAIN])
+    qt.processEvents()
+    assert not [b for b in window.findChildren(QCheckBox) if b.objectName().startswith("configuration-")]
+    window.close()

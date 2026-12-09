@@ -35,7 +35,7 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.platform import Platform
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
-from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, Step
+from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, ActionRun, Step
 from csorchestrator.domain.workspace import Area
 
 PROJECT_SETUP = "csCMakeProjectSetup.json"
@@ -151,6 +151,7 @@ class CsCMakeCode(StrEnum):
     SOURCE_OWN_PATH = "cscmake.source.own-path"
     SOURCE_FOLDER = "cscmake.source.folder"
     SOURCE_UNNAMED = "cscmake.source.unnamed"
+    DELETE_SHARED = "cscmake.delete.shared"
 
 
 RUN = Action(name=DEFAULT_ACTION.name, description="configure, build, install, then test each configuration")
@@ -347,6 +348,25 @@ class CsCMakeBuild(Step):
             kept = {self.install_folder, self.deploy_folder}
             return tuple(c for c in claims if c.resource.path in kept)
         return super().deleted_by(action, configurations)
+
+    def validate_run(self, run: ActionRun) -> tuple[Diagnostic, ...]:
+        """``delete-build`` on some of the configurations of a multi-config generator is refused: their build folder
+        is one (it would delete the others too)."""
+        if run.action != DELETE_BUILD or not self.multi_config:
+            return ()
+        every = self.configurations()
+        if set(run.configurations) >= set(every):
+            return ()
+        return (
+            Diagnostic.error(
+                CsCMakeCode.DELETE_SHARED,
+                f"{self.label}: {DELETE_BUILD.name} on {describe_configurations(run.configurations)} only: its build"
+                f" folder is shared by {describe_configurations(every)} (multi-config generator), deleting it deletes"
+                " all of them",
+                step=self.key,
+                hint=f"every configuration to delete the folder; {CLEAN.name} removes what one configuration built",
+            ),
+        )
 
     def settings(self) -> tuple[tuple[str, str], ...]:
         """By ``BuildSetting``: the source, the variant, the configurations, their configure presets, the build and

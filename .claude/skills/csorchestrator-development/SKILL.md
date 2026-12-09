@@ -72,6 +72,11 @@ foundation    file system, git, hashing, processes
   keeps the recipe's order wherever the needs allow it (a cycle fails `make_plan`); runs, `describe` and the tree
   follow it. The layout in layers is `application.graph.layout` (`ViewState.graph`): `describe --graph` prints it
   (`--graph mermaid`: a Mermaid diagram), the GUI draws it (`gui/graph.py`, the Graph tab), the TUI lists it (`v`).
+- The configurations of the step commands: `RunViewModel.configurations_form` / `set_configuration` (the session's
+  toggles; retry and the extras run on those on). A row's recipe, disk and last-run parts are `StepRow.fresh()`: a
+  new field of that kind goes there, or a plan or a past run drops it.
+- A kind's rules: `validate` (the step), `validate_against` (the recipe), `validate_run` (one action on the
+  configurations a profile asks: e.g. a partial `delete-build` of a multi-config build refused).
 - `CsCMakeBuild` (`domain.cscmake_build`): a csCMake project in one variant (csCMake's folders, presets and
   layouts; `CMakeBuild` is kept for a plain CMake build, another kind); its source a checkout in
   `<workspace>/src/<name>` (layout `src`) or the project itself (layout `standalone`, workspace

@@ -77,8 +77,7 @@ def _codes(diagnostics: tuple[Shown, ...]) -> list[str]:
 def test_before_any_run(ui: Ui) -> None:
     state = ui.vm.state()
     assert state.run.phase is RunPhase.IDLE and not ui.vm.running and ui.vm.wait(0)
-    first_group = next(i for i, n in enumerate(state.tree) if isinstance(n, GroupNode))
-    *steps, group = state.tree[: first_group + 1]  # then the smoke builds
+    *steps, checkouts, builds = state.tree
     assert [(n.step_id, len(n.keys)) for n in steps if isinstance(n, TreeNode)] == [
         ("sleep", 1),
         ("shell", 1),
@@ -88,10 +87,13 @@ def test_before_any_run(ui: Ui) -> None:
         ("fault/raise", 1),
         ("remotes", 1),
         ("cases", 1),
+        ("projects", 1),
     ]
-    assert isinstance(group, GroupNode) and group.group == "checkout"
+    assert isinstance(checkouts, GroupNode) and checkouts.group == "checkout"
     cases = ("main", "tag", "dev", "dirty-keep", "feature-keep", "dirty-update", "feature-update")
-    assert [n.step_id for n in group.nodes] == [f"repo/{case}" for case in cases] and len(group.keys) == 7
+    assert [n.step_id for n in checkouts.nodes] == [*(f"repo/{case}" for case in cases), "csCMake", *smoke_recipe.CHAIN]
+    assert isinstance(builds, GroupNode) and builds.group == "build"  # the recipe lists them after the checkouts
+    assert [n.step_id for n in builds.nodes] == [f"build/{name}" for name in smoke_recipe.CHAIN]
     row = state.row(SHELL)
     assert row.label == "shell" and row.title == "Write a file" and [a.name for a in row.extras] == ["clean"]
     assert row.status is None and row.decision is None and row.last is None

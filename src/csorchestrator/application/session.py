@@ -11,6 +11,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.checkouts import Origin, Source
 from csorchestrator.backends.backend import Backend
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, CheckoutSetting, choose_checkouts
+from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.profile import Profile
@@ -189,5 +190,19 @@ class Session:
 
 
 def destructive_actions(plan: Plan) -> tuple[str, ...]:
-    """The destructive actions a plan runs, each as ``step (action)``: what the user confirms first."""
-    return tuple(f"{e.step.key.describe()} ({a.name})" for e in plan.selected for a in e.actions if a.destructive)
+    """The destructive actions a plan runs, each as ``step (action)``, with its configurations and the places it
+    deletes when the step says them (``build/fmt [v] (delete-build on debug; deletes build/v/fmt/debug)``): what
+    the user confirms first."""
+    found: list[str] = []
+    for entry in plan.selected:
+        for run in entry.runs:
+            if not run.action.destructive:
+                continue
+            what = run.action.name
+            if run.configurations:
+                what += f" on {describe_configurations(run.configurations)}"
+            deleted = entry.step.deleted_by(run.action, run.configurations)
+            if deleted:
+                what += "; deletes " + ", ".join(str(c.resource.path) for c in deleted)
+            found.append(f"{entry.step.key.describe()} ({what})")
+    return tuple(found)

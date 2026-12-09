@@ -206,29 +206,44 @@ def host_variant() -> Variant:
             return cscmake.variant(Host.LINUX, os_version, architecture, Compiler.GCC, Generator.NINJA)
 
 
-def _builds(remotes: Path) -> tuple[Step, ...]:
+def _projects_step(remotes: Path) -> Projects:
+    return Projects(id="projects", title="The smoke projects' remotes", sources=PROJECTS, folder=remotes, tags=BUILDS)
+
+
+def _build_checkouts(remotes: Path) -> tuple[Checkout, ...]:
+    """csCMake and the smoke projects: listed with the other checkouts, so the tree shows them together."""
+    cscmake_checkout = Checkout(
+        id="csCMake", url=CSCMAKE_URL, ref=CSCMAKE_REF, folder=PurePosixPath("csCMake"), depth=1, tags=BUILDS
+    )
+    projects = (
+        Checkout(
+            id=name,
+            url=(remotes / f"{name}.git").as_uri(),
+            ref="main",
+            folder=PurePosixPath("src") / name,
+            needs=("projects",),
+            tags=BUILDS,
+        )
+        for name in CHAIN
+    )
+    return (cscmake_checkout, *projects)
+
+
+def _builds() -> tuple[Step, ...]:
+    """The smoke projects built in this host's variant, each after the one before."""
     variant = host_variant()
-    steps: list[Step] = [
-        Projects(id="projects", title="The smoke projects' remotes", sources=PROJECTS, folder=remotes, tags=BUILDS),
-        Checkout(id="csCMake", url=CSCMAKE_URL, ref=CSCMAKE_REF, folder=PurePosixPath("csCMake"), depth=1, tags=BUILDS),
-    ]
-    for before, name in zip((None, *CHAIN), CHAIN, strict=False):
-        url = (remotes / f"{name}.git").as_uri()
-        steps.append(
-            Checkout(id=name, url=url, ref="main", folder=PurePosixPath("src") / name, needs=("projects",), tags=BUILDS)
+    return tuple(
+        cscmake.build(
+            id=f"build/{name}",
+            source=FromCheckout(name),
+            variant=variant,
+            configurations=(DEBUG, RELEASE),
+            cscmake="csCMake",
+            needs=(f"build/{before}",) if before is not None else (),
+            tags=BUILDS,
         )
-        steps.append(
-            cscmake.build(
-                id=f"build/{name}",
-                source=FromCheckout(name),
-                variant=variant,
-                configurations=(DEBUG, RELEASE),
-                cscmake="csCMake",
-                needs=(f"build/{before}",) if before is not None else (),
-                tags=BUILDS,
-            )
-        )
-    return tuple(steps)
+        for before, name in zip((None, *CHAIN), CHAIN, strict=False)
+    )
 
 
 def _case(origin: str, case: str, mode: CheckoutMode, tags: frozenset[str]) -> Checkout:
@@ -263,6 +278,7 @@ def recipe(remotes: Path) -> Recipe:
                 needs=("remotes",),
                 tags=CHECKOUT | CHECKOUT_FAULTS,
             ),
+            _projects_step(remotes),
             Checkout(
                 id="repo/main",
                 url=origin,
@@ -292,7 +308,8 @@ def recipe(remotes: Path) -> Recipe:
             _case(origin, "feature-keep", CheckoutMode.KEEP, CHECKOUT),
             _case(origin, "dirty-update", CheckoutMode.UPDATE, CHECKOUT_FAULTS),
             _case(origin, "feature-update", CheckoutMode.UPDATE, CHECKOUT_FAULTS),
-            *_builds(remotes),
+            *_build_checkouts(remotes),
+            *_builds(),
         ),
         extensions=(smoke,),
         profiles=(

@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.claims import Folder
-from csorchestrator.domain.configuration import Configuration
+from csorchestrator.domain.configuration import EVERY_CONFIGURATION, Configuration, OnlyConfigurations
 from csorchestrator.domain.cscmake_build import (
     BUILD,
     CLEAN,
@@ -107,6 +107,35 @@ def test_what_each_delete_deletes() -> None:
     assert build.deleted_by(BUILD, (DEBUG,)) is None
     multi = _one(_build(MULTI))
     assert [str(c.resource.path) for c in multi.deleted_by(DELETE_BUILD, (DEBUG,)) or ()] == [f"build/{MULTI.name}/fmt"]
+
+
+def _delete_build(variant: Variant, *configurations: Configuration) -> Profile:
+    chosen = OnlyConfigurations(frozenset(configurations)) if configurations else EVERY_CONFIGURATION
+    target = StepTarget("build/fmt")
+    return Profile(
+        name="p", selections=(Selection(target=target, actions=NamedActions(("delete-build",)), configurations=chosen),)
+    )
+
+
+def test_a_shared_build_folder_is_deleted_for_every_configuration_or_not_at_all() -> None:
+    """Multi-config: one folder for all; delete-build on some configurations would delete the others too."""
+    refused = make_plan(_named(_build(MULTI)), _delete_build(MULTI, DEBUG))
+    assert [d.code for d in refused.errors] == [CsCMakeCode.DELETE_SHARED]
+    assert "delete-build on debug only: its build folder is shared by debug, release" in refused.errors[0].message
+    assert refused.errors[0].hint is not None and "clean" in refused.errors[0].hint
+    assert make_plan(_named(_build(MULTI)), _delete_build(MULTI)).value is not None  # every configuration
+    assert make_plan(_named(_build(NINJA)), _delete_build(NINJA, DEBUG)).value is not None  # its own folder
+    clean = Profile(
+        name="p",
+        selections=(
+            Selection(
+                target=StepTarget("build/fmt"),
+                actions=NamedActions(("clean",)),
+                configurations=OnlyConfigurations(frozenset({DEBUG})),
+            ),
+        ),
+    )
+    assert make_plan(_named(_build(MULTI)), clean).value is not None  # clean is per configuration
 
 
 def test_a_build_needs_a_build_variant_and_presets() -> None:

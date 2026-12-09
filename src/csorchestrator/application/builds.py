@@ -24,15 +24,17 @@ class BuildState:
     installed: bool
     """Whether the install folder has anything in it."""
 
+    @property
+    def on_disk(self) -> str:
+        """``configured debug, release, installed``; ``not configured``."""
+        configured = [c.configuration.name for c in self.configured if c.configured]
+        return (f"configured {', '.join(configured)}" if configured else "not configured") + (
+            ", installed" if self.installed else ""
+        )
+
     def lines(self) -> list[str]:
         """The settings of the build, then what is on disk."""
-        configured = [c.configuration.name for c in self.configured if c.configured]
-        return [
-            *(f"{name}: {value}" for name, value in self.step.settings()),
-            "on disk: "
-            + (f"configured {', '.join(configured)}" if configured else "not configured")
-            + (", installed" if self.installed else ""),
-        ]
+        return [*(f"{name}: {value}" for name, value in self.step.settings()), f"on disk: {self.on_disk}"]
 
 
 def build_states(steps: Sequence[Step], workspace: Path) -> list[BuildState]:

@@ -1,18 +1,39 @@
-"""What the tests of the TUI and the GUI share: a session of the smoke recipe in a folder of its own."""
+"""What the tests of the TUI and the GUI share: a session of the smoke recipe in a folder of its own; a recipe of
+steps with configurations."""
 
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.session import Session
+from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.checkout import Checkout
+from csorchestrator.domain.configuration import Configuration
+from csorchestrator.domain.cscmake_build import FromCheckout
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
+from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.step import Action, Step
+from csorchestrator.toolbox import cscmake
+from csorchestrator.toolbox.cscmake import DEBUG as DEBUG_CONFIGURATION
+from csorchestrator.toolbox.cscmake import RELEASE as RELEASE_CONFIGURATION
 from tests.smoke import smoke_recipe
 from tests.smoke.remotes import TestRepo, make_test_repo
 
 SLEEP, SHELL, LONG = StepKey("sleep"), StepKey("shell"), StepKey("long-output")
 DEBUG = StepKey("build", PerVariant(Variant("debug")))
 RELEASE = StepKey("build", PerVariant(Variant("release")))
+
+
+def builds_session(tmp_path: Path) -> Session:
+    """Steps with configurations: fake ones that say them, a csCMake build (never run)."""
+    project = tmp_path / "project"
+    project.mkdir()
+    session = Session.open(BUILDS_RECIPE, project, tmp_path / "workspace").value
+    assert session is not None
+    return session
 
 
 def smoke_session(tmp_path: Path) -> Session:
@@ -43,3 +64,52 @@ def checkout_session(tmp_path: Path) -> tuple[Session, TestRepo]:
     session = Session.open(recipe, project, tmp_path / "workspace").value
     assert session is not None
     return session, repo
+
+
+NINJA = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
+PARANOID = Configuration("paranoid")
+SAY = Action(name="say", description="says the configurations")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Configured(Step):
+    """Says the configurations its action runs on."""
+
+    built: tuple[Configuration, ...]
+
+    def configurations(self) -> tuple[Configuration, ...]:
+        return self.built
+
+
+fakes = Extension("fakes")
+
+
+@fakes.local.handles(Configured)
+def _configured(step: Configured, context: LocalContext) -> Result[None]:
+    context.output(f"{context.action.name}: " + ", ".join(c.name for c in context.configurations))
+    return Result.success(None)
+
+
+ONE = StepKey("one")
+TWO = StepKey("two")
+PLAIN = StepKey("plain")
+FMT_BUILD = cscmake.build(
+    id="build/fmt",
+    source=FromCheckout("fmt"),
+    variant=NINJA,
+    configurations=(DEBUG_CONFIGURATION, RELEASE_CONFIGURATION),
+    cscmake="csCMake",
+)
+BUILDS_RECIPE = Recipe(
+    name="builds",
+    steps=(
+        Configured(id="one", built=(DEBUG_CONFIGURATION, RELEASE_CONFIGURATION), extras=(SAY,)),
+        Configured(id="two", built=(RELEASE_CONFIGURATION, PARANOID), extras=(SAY,)),
+        Configured(id="plain", built=(), extras=(SAY,)),
+        Checkout(id="csCMake", url="file:///csCMake", ref="main", folder=PurePosixPath("csCMake")),
+        Checkout(id="fmt", url="file:///fmt", ref="main", folder=PurePosixPath("src/fmt")),
+        FMT_BUILD,
+    ),
+    extensions=(fakes,),
+)
+FMT = StepKey("build/fmt", PerVariant(NINJA))
