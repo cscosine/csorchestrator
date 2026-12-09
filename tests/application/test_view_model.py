@@ -77,7 +77,8 @@ def _codes(diagnostics: tuple[Shown, ...]) -> list[str]:
 def test_before_any_run(ui: Ui) -> None:
     state = ui.vm.state()
     assert state.run.phase is RunPhase.IDLE and not ui.vm.running and ui.vm.wait(0)
-    *steps, group = state.tree
+    first_group = next(i for i, n in enumerate(state.tree) if isinstance(n, GroupNode))
+    *steps, group = state.tree[: first_group + 1]  # then the smoke builds
     assert [(n.step_id, len(n.keys)) for n in steps if isinstance(n, TreeNode)] == [
         ("sleep", 1),
         ("shell", 1),
@@ -95,7 +96,15 @@ def test_before_any_run(ui: Ui) -> None:
     assert row.label == "shell" and row.title == "Write a file" and [a.name for a in row.extras] == ["clean"]
     assert row.status is None and row.decision is None and row.last is None
     assert state.row(DEBUG).label == "build [debug]"
-    assert [a.profile.name for a in state.profiles] == ["all", "happy", "faults", "checkout", "checkout-faults"]
+    assert [a.profile.name for a in state.profiles] == [
+        "all",
+        "happy",
+        "faults",
+        "checkout",
+        "checkout-faults",
+        "builds",
+        "build-all-debug",
+    ]
     assert ui.vm.take_changes().empty and ui.wakes == 0
     ui.vm.stop()  # no run: nothing to do
     assert ui.vm.state().run.phase is RunPhase.IDLE

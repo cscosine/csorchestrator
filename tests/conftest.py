@@ -2,9 +2,11 @@
 
 - ``slow``: long tests; ``git``: tests that need a remote git repository (and its token in CI). Both skipped by
   default, run with ``--run=slow`` / ``--run=git`` or ``--run-all`` (as CI does).
-- ``requires("<tool>")``: tests that need an executable; skipped when it is missing, unless ``--run-all`` (see
-  ``tests/csorchestrator/_archive/compilers/conftest.py``).
+- ``requires("<tool>", ...)``: tests that need executables; skipped when one is not on PATH, unless ``--run-all``
+  (CI: a missing tool is a failure, not a silent skip).
 """
+
+import shutil
 
 import pytest
 
@@ -14,4 +16,14 @@ def pytest_optin_markers() -> dict[str, str]:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", 'requires(tool): needs the executable (e.g. requires("clang++"))')
+    config.addinivalue_line("markers", 'requires(*tools): needs the executables (e.g. requires("cmake", "ninja"))')
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if config.getoption("--run-all"):
+        return
+    for item in items:
+        for marker in item.iter_markers(name="requires"):
+            missing = [tool for tool in marker.args if shutil.which(tool) is None]
+            if missing:
+                item.add_marker(pytest.mark.skip(reason=f"requires {', '.join(missing)} on PATH"))

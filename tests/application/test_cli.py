@@ -54,7 +54,7 @@ def run(tmp_path: Path) -> Cli:
 def test_describe(run: Cli) -> None:
     assert run("describe") == ExitCode.OK
     text = run.out.getvalue()
-    assert "recipe smoke: 16 step(s)" in text and "describe -p <profile>" in text
+    assert "recipe smoke: 24 step(s)" in text and "describe -p <profile>" in text
     assert "  shell" in text and "Write a file" in text and "      writes file smoke-output.txt: smoke" in text
     assert "      actions: run (default), clean (destructive)" in text
     assert "  build [debug]" in text and "      needs: shell" in text
@@ -64,7 +64,7 @@ def test_describe(run: Cli) -> None:
 def test_describe_a_profile(run: Cli) -> None:
     assert run("describe", "-p", "faults") == ExitCode.OK
     text = run.out.getvalue()
-    assert "profile faults (the recipe): runs 2 of 16 step(s)" in text
+    assert "profile faults (the recipe): runs 2 of 24 step(s)" in text
     assert "- sleep" in text and "+ fault/fail" in text and "      runs: run" in text
     run.local('[profiles.debug]\nselect = [{ tag = "happy", variants = ["debug"] }]\n')
     assert run("describe", "-p", "debug") == ExitCode.OK
@@ -77,9 +77,9 @@ def test_describe_a_profile(run: Cli) -> None:
 
 def test_describe_the_graph(run: Cli) -> None:
     assert run("describe", "--graph") == ExitCode.OK
-    layers = run.out.getvalue().splitlines()
-    assert layers[0] == "  1  sleep" and "  2  build [debug]        <- shell" in layers
-    assert "     repo/feature-update  <- cases" in layers
+    layers = [" ".join(line.split()) for line in run.out.getvalue().splitlines()]  # the columns' widths aside
+    assert layers[0] == "1 sleep" and "2 build [debug] <- shell" in layers
+    assert "repo/feature-update <- cases" in layers
     assert run("describe", "--graph", "mermaid") == ExitCode.OK
     graph = run.out.getvalue()
     assert graph.startswith("flowchart TD\n") and '    s1["shell<br/><small>Write a file</small>"]' in graph

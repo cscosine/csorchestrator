@@ -111,6 +111,10 @@ csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy
 csorchestrator --recipe tests/smoke/smoke_recipe.py run -p happy   # or faults
 csorchestrator --recipe tests/smoke/smoke_recipe.py runs show --log  # the last run, with each step's output
 csorchestrator --recipe tests/smoke/smoke_recipe.py tui      # or gui: the shells over the view-model
+
+# real builds: csCMake from GitHub, smokeA <- smokeB <- smokeApp (tests/smoke/projects) in this host's variant
+csorchestrator --recipe tests/smoke/smoke_recipe.py run -p build-all-debug   # or builds: every configuration
+pytest --run=slow,git tests/application/test_smoke_builds.py               # the same, in a test (Linux)
 ```
 
 ## Reference

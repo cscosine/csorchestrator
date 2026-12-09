@@ -270,6 +270,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (`engine.run_record.RecordKey`), shared by the writer and `engine.history`; `RunState` and `StepOutcome` moved to
   `engine.run_record`. A checkout's settings by name: `CheckoutSetting`, the same names in the record, the
   developer's file (`RepoKey`) and the choices.
+- S2d: the smoke recipe builds for real: three tiny csCMake projects (`smokeA` <- `smokeB` <- `smokeApp`, in
+  `tests/smoke/projects`) published to local bare repositories, checked out in `<workspace>/src` with csCMake's
+  checkout, built in this host's variant, each after the one it needs (profiles `builds` and `build-all-debug`). A
+  test builds the chain (`slow`, `git`, Linux); the `requires(...)` test marker skips a test without its tools,
+  except under `--run-all`.
 
 ## v0.1.5 (2026-12-02)
 

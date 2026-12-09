@@ -4,8 +4,9 @@ cases of a checkout (dirty, on a feature branch).
 
 The smoke project runs it as a script (a recipe loaded by path cannot import ``tests``)::
 
-    python remotes.py origin <folder>            # <folder>/origin.git, unless it is there
-    python remotes.py cases <origin> <folder>    # <folder>/<case> for each case, made again
+    python remotes.py origin <folder>              # <folder>/origin.git, unless it is there
+    python remotes.py cases <origin> <folder>      # <folder>/<case> for each case, made again
+    python remotes.py projects <sources> <folder>  # <folder>/<project>.git for each folder of <sources>
 """
 
 import os
@@ -105,6 +106,32 @@ def make_cases(origin: Path, folder: Path) -> None:
         print(f"{clone}: {case}")
 
 
+def publish_project(source: Path, folder: Path) -> str:
+    """``<folder>/<name>.git`` (bare, ``main``) holding the files of ``source``: made at the first call, then a
+    commit on top when they changed (a checkout of it updates). ``<folder>/<name>-work`` is the clone it is pushed
+    from."""
+    name = source.name
+    origin, work = folder / f"{name}.git", folder / f"{name}-work"
+    if not origin.exists():
+        origin.mkdir(parents=True)
+        git(origin, "init", "--quiet", "--bare", "--initial-branch=main")
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir()
+        git(work, "init", "--quiet", "--initial-branch=main")
+        git(work, "remote", "add", "origin", str(origin))
+    for old in work.iterdir():
+        if old.name != ".git":
+            shutil.rmtree(old) if old.is_dir() else old.unlink()
+    shutil.copytree(source, work, dirs_exist_ok=True)
+    git(work, "add", "--all")
+    if not git(work, "status", "--porcelain"):
+        return f"{origin}: up to date"
+    git(work, "commit", "--quiet", "-m", f"{name}: the files of {source}")
+    git(work, "push", "--quiet", "origin", "main")
+    return f"{origin}: published"
+
+
 def main(args: list[str]) -> int:
     match args:
         case ["origin", folder]:
@@ -115,6 +142,10 @@ def main(args: list[str]) -> int:
             return 0
         case ["cases", origin, folder]:
             make_cases(Path(origin), Path(folder))
+            return 0
+        case ["projects", sources, folder]:
+            for source in sorted(p for p in Path(sources).iterdir() if p.is_dir()):
+                print(publish_project(source, Path(folder)))
             return 0
         case _:
             print(__doc__, file=sys.stderr)

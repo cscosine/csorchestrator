@@ -112,6 +112,11 @@ fail_under = 80
 module = "migration.*"
 ignore_errors = true
 
+# the smoke project's workspace: csCMake's checkout (its own checks) and the other checkouts of the smoke runs
+[[tool.mypy.overrides]]
+module = "tests.smoke._csw.*"
+ignore_errors = true
+
 # ===============================
 # import linter
 # ===============================
