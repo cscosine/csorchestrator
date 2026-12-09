@@ -366,17 +366,41 @@ def status_text(row: StepRow) -> str:
 
 
 def tone(row: StepRow) -> Tone:
-    return STATUS_TONES[row.status] if row.status is not None else Tone.MUTED
+    """The run's status; before a run, a step that would run plain, the others dimmed."""
+    if row.status is not None:
+        return STATUS_TONES[row.status]
+    return Tone.NEUTRAL if isinstance(row.decision, Selected) else Tone.MUTED
+
+
+def plan_text(row: StepRow) -> str:
+    """What the plan does with a step: its actions and configurations (``build, install · debug, release``; each
+    action with its own when they differ), or why it does not run."""
+    match row.decision:
+        case None:
+            return ""
+        case Selected(runs=runs):
+            configurations = {r.configurations for r in runs}
+            if not runs:
+                return ""
+            if len(configurations) > 1:
+                return ", ".join(r.describe() for r in runs)
+            names = ", ".join(r.action.name for r in runs)
+            [shared] = configurations
+            return f"{names} · " + ", ".join(c.name for c in shared) if shared else names
+        case Skipped() | Reused():
+            return row.decision.describe()
+        case _:  # pragma: no cover - mypy proves every decision is matched
+            assert_never(row.decision)
 
 
 def row_line(row: StepRow, *, short: bool = False) -> str:
-    """One line per step: decision, status mark, name, status, duration. ``short``: drawn under its step id, the
-    name of its scope is enough."""
+    """One line per step: decision, status mark, name, what it runs, status, duration. ``short``: drawn under its
+    step id, the name of its scope is enough."""
     mark = STATUS_MARKS[row.status] if row.status is not None else " "
     name = row.key.scope.describe() if short else row.label
     if changed(row):
         name += f" {CHANGED_MARK}"
-    parts = [f"{decision_mark(row.decision)} {mark} {name}", status_text(row), duration(row.duration_s)]
+    parts = [f"{decision_mark(row.decision)} {mark} {name}", plan_text(row), status_text(row), duration(row.duration_s)]
     return "  ".join(p for p in parts if p)
 
 
@@ -518,16 +542,18 @@ def log_prefix(row: StepRow, shown: Sequence[StepRow]) -> str:
 
 
 def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
-    """A group: its name, how many steps, how many in each status (``checkout  6 steps  4 ✔ 1 ▶ 1 ·``)."""
+    """A group: its name, how many steps and how many run, how many in each status (``checkout  6 steps · 4 run
+    4 ✔ 1 ▶ 1 ·``)."""
     counts: dict[StepStatus, int] = {}
     for row in rows:
         if row.status is not None:
             counts[row.status] = counts.get(row.status, 0) + 1
     marks = " ".join(f"{n} {STATUS_MARKS[status]}" for status, n in counts.items())
     differ = sum(1 for row in rows if changed(row))
-    return "  ".join(
-        p for p in (group.group, f"{len(rows)} steps", marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p
-    )
+    steps = f"{len(rows)} steps"
+    if any(row.decision is not None for row in rows):
+        steps += f" · {sum(1 for row in rows if isinstance(row.decision, Selected))} run"
+    return "  ".join(p for p in (group.group, steps, marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p)
 
 
 def shown_value(rows: Sequence[StepRow], name: str) -> str:
@@ -729,6 +755,8 @@ RUN = "Run"
 STOP = "Stop"
 FOLLOW = "Follow"
 FOLLOW_TIP = "the selection follows the running step"
+ONLY_RUNNING = "Only what runs"
+ONLY_RUNNING_TIP = "the steps the profile runs, the others hidden"
 PROFILE = "Profile"
 PROFILE_TIP = "save, copy, rename or delete the current profile"
 PROFILE_PICKER = "profile"
@@ -741,7 +769,7 @@ PROBLEMS = "Problems"
 SELECT_A_STEP = "select a step"
 RETRY = "Retry"
 YES, NO, OK, CANCEL, STAY, CLOSE = "Yes", "No", "OK", "Cancel", "Stay", "Close"
-STEP_COLUMNS = ("step", "status", "time")
+STEP_COLUMNS = ("step", "runs", "status", "time")
 DETAIL_COLUMNS = ("", "value", "from")
 PROBLEM_COLUMNS = ("problem", "seen in", "code")
 STEPS_TAB = "Steps"
@@ -792,6 +820,7 @@ KEY_HELP = {
     "stop": "stop",
     "retry": "retry selection",
     "follow": "follow the run",
+    "only_running": "only what runs",
     "problems": "problems",
     "graph": "steps / graph",
     "reread": "read the checkouts again",

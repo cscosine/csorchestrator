@@ -254,6 +254,7 @@ class CsorchestratorTui(App[None]):
                 ("s", "stop"),
                 ("t", "retry"),
                 ("f", "follow"),
+                ("o", "only_running"),
                 ("p", "problems"),
                 ("v", "graph"),
                 ("g", "reread"),
@@ -263,6 +264,9 @@ class CsorchestratorTui(App[None]):
     ]
     DEFAULT_CSS = """
     #bar { height: auto; padding: 0 1; }
+    #run-row { height: auto; }
+    #run-line { width: 1fr; }
+    #only-running { width: auto; border: none; padding: 0 1; }
     #bar Select { width: 28; }
     #choices { height: auto; }
     .choice-row { height: auto; }
@@ -303,6 +307,7 @@ class CsorchestratorTui(App[None]):
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
         self._own_moves: deque[Keys] = deque()  # the cursor moves of the app, their highlights not yet handled
         self._variants: set[StepKey] = set()  # drawn under their step id
+        self._built_with: frozenset[StepKey] | None = None  # the steps the tree was built with
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
         self._runs_shown: tuple[str, ...] = ()
         self._profiles_shown: tuple[str, ...] = ()
@@ -335,7 +340,9 @@ class CsorchestratorTui(App[None]):
                 id="every-choice",
             )
             yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, id="shown")
-        yield Static(id="run-line")
+        with Horizontal(id="run-row"):
+            yield Static(id="run-line")
+            yield Checkbox(presentation.ONLY_RUNNING, id="only-running", tooltip=presentation.ONLY_RUNNING_TIP)
         with Horizontal():
             yield Tree[Keys](self.session.recipe.name, id="steps")
             with VerticalScroll(id="graph"):  # the steps in layers, instead of the tree (v)
@@ -378,23 +385,38 @@ class CsorchestratorTui(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
+        self.query_one("#steps", Tree).show_root = False
+        self._handle(self.vm.preview(ALL.name))
+        self._draw_all()
+        self._show_selection()  # the view-model's first step
+
+    def _build_tree(self, shown: frozenset[StepKey]) -> None:
+        """The step tree built anew with the steps shown (a group or a step id without any: left out); a group's
+        line still counts the whole group."""
         tree = self.query_one("#steps", Tree)
-        tree.show_root = False
+        tree.clear()
+        self._step_nodes.clear()
+        self._groups.clear()
+        self._variants.clear()
+        self._built_with = shown
         for item in self.vm.state().tree:
             match item:
                 case GroupNode():
+                    nodes = [n for n in (_only(n, shown) for n in item.nodes) if n is not None]
+                    if not nodes:
+                        continue
                     parent = tree.root.add(item.group, data=item.keys, expand=True)
-                    for node in item.nodes:
+                    for node in nodes:
                         self._add_node(parent, node)
-                    for key in item.keys:
-                        self._groups[key] = (parent, item)
+                    for node in nodes:
+                        for key in node.keys:
+                            self._groups[key] = (parent, item)
                 case TreeNode():
-                    self._add_node(tree.root, item)
+                    alone = _only(item, shown)
+                    if alone is not None:
+                        self._add_node(tree.root, alone)
                 case _:  # pragma: no cover - mypy proves every item is matched
                     assert_never(item)
-        self._handle(self.vm.preview(ALL.name))
-        self._show_selection()  # the view-model's first step
-        self._draw_all()
 
     def _add_node(self, parent: UiNode[Keys], node: TreeNode) -> None:
         """A step id: a leaf, or its variants under it."""
@@ -424,6 +446,11 @@ class CsorchestratorTui(App[None]):
         return self.vm.state().follow
 
     def _draw(self, changes: Changes) -> None:
+        if changes.everything:  # the tree may be built again: the selection shown after it
+            self._draw_all()
+            if changes.selection:
+                self._show_selection()
+            return
         if changes.selection:
             self._show_selection()
         if (
@@ -462,6 +489,16 @@ class CsorchestratorTui(App[None]):
         self._draw_graph()
 
     def _draw_all(self) -> None:
+        state = self.vm.state()
+        shown = frozenset(k for k in state.rows if state.shown(k))
+        if shown != self._built_with:
+            tree = self.query_one("#steps", Tree)
+            with tree.prevent(Tree.NodeHighlighted):  # the cursor moved by the new tree: not the user's choice
+                self._build_tree(shown)
+                selected = state.selected
+                if len(selected) == 1 and selected[0] in self._step_nodes:
+                    tree.move_cursor(self._step_nodes[selected[0]])
+        self.query_one("#only-running", Checkbox).value = state.only_running
         for key in self._step_nodes:
             self._draw_step(key)
         self._draw_run()
@@ -511,6 +548,8 @@ class CsorchestratorTui(App[None]):
         return "\n".join(lines)
 
     def _draw_step(self, key: StepKey) -> None:
+        if key not in self._step_nodes:  # not shown
+            return
         state = self.vm.state()
         row = state.row(key)
         line = presentation.row_line(row, short=key in self._variants)
@@ -944,6 +983,14 @@ class CsorchestratorTui(App[None]):
     def action_follow(self) -> None:
         self.vm.set_follow(True)
 
+    def action_only_running(self) -> None:
+        self.vm.set_only_running(not self.vm.state().only_running)
+
+    @on(Checkbox.Changed, "#only-running")
+    def _only_running(self, event: Checkbox.Changed) -> None:
+        if event.value != self.vm.state().only_running:
+            self.vm.set_only_running(event.value)
+
     @on(Select.Changed, "#clean")
     def _clean(self, event: Select.Changed) -> None:
         """A menu: what was chosen is done, then the prompt comes back."""
@@ -979,3 +1026,9 @@ class CsorchestratorTui(App[None]):
 def run_tui(session: Session) -> int:
     CsorchestratorTui(session).run()
     return 0
+
+
+def _only(node: TreeNode, shown: frozenset[StepKey]) -> TreeNode | None:
+    """``node`` with its steps shown, or ``None``."""
+    keys = tuple(k for k in node.keys if k in shown)
+    return TreeNode(node.step_id, keys) if keys else None

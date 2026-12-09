@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self._items: dict[StepKey, QTreeWidgetItem] = {}
         self._variants: set[StepKey] = set()
         self._groups: dict[StepKey, tuple[QTreeWidgetItem, GroupNode]] = {}  # each step of a group: its group's item
+        self._containers: list[tuple[QTreeWidgetItem, tuple[StepKey, ...]]] = []  # groups, step ids with variants
         self._runs_shown: tuple[str, ...] = ()
         self.setWindowTitle(presentation.window_title(session.recipe.name))
         self.resize(1200, 750)
@@ -178,6 +179,11 @@ class MainWindow(QMainWindow):
         self.follow_button.setToolTip(presentation.FOLLOW_TIP)
         self.follow_button.toggled.connect(self._follow_toggled)
         bar.addWidget(self.follow_button)
+        self.only_running_button = QPushButton(presentation.ONLY_RUNNING)
+        self.only_running_button.setCheckable(True)
+        self.only_running_button.setToolTip(presentation.ONLY_RUNNING_TIP)
+        self.only_running_button.toggled.connect(self.vm.set_only_running)
+        bar.addWidget(self.only_running_button)
         self.shown = QComboBox()
         self.shown.setMinimumContentsLength(40)
         self.shown.addItem(presentation.LIVE_RUN, None)
@@ -188,6 +194,7 @@ class MainWindow(QMainWindow):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(list(presentation.STEP_COLUMNS))
         self.tree.setColumnWidth(0, 260)
+        self.tree.setColumnWidth(1, 220)
         self.tree.currentItemChanged.connect(self._selection_changed)
         root = self.tree.invisibleRootItem()
         for tree_item in self.vm.state().tree:
@@ -201,6 +208,7 @@ class MainWindow(QMainWindow):
                         self._add_node(parent, node)
                     for key in tree_item.keys:
                         self._groups[key] = (parent, tree_item)
+                    self._containers.append((parent, tree_item.keys))
                 case TreeNode():
                     self._add_node(root, tree_item)
                 case _:  # pragma: no cover - mypy proves every item is matched
@@ -292,6 +300,7 @@ class MainWindow(QMainWindow):
         variants = QTreeWidgetItem(parent, [node.step_id])
         variants.setData(0, KEY_ROLE, node.keys)
         variants.setExpanded(True)
+        self._containers.append((variants, node.keys))
         for key in node.keys:
             self._items[key] = self._item(variants, key)
             self._variants.add(key)
@@ -417,6 +426,7 @@ class MainWindow(QMainWindow):
     def _draw_all(self) -> None:
         for key in self._items:
             self._draw_step(key)
+        self._draw_shown()
         self._draw_run()
         self._draw_runs()
         self._draw_details()
@@ -432,12 +442,13 @@ class MainWindow(QMainWindow):
         if changed:
             name += f" {presentation.CHANGED_MARK}"
         item.setText(0, f"{presentation.decision_mark(row.decision)} {mark} {name}")
-        item.setText(1, presentation.status_text(row))
-        item.setText(2, presentation.duration(row.duration_s))
+        item.setText(1, presentation.plan_text(row))
+        item.setText(2, presentation.status_text(row))
+        item.setText(3, presentation.duration(row.duration_s))
         item.setToolTip(0, "\n".join([row.title or row.label, *(s.describe() for s in changed)]))
         self.graph.draw_step(row)
         colour = COLOURS[presentation.tone(row)]
-        for column in range(3):
+        for column in range(len(presentation.STEP_COLUMNS)):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
         if key in self._groups:
             group_item, group = self._groups[key]
@@ -906,6 +917,17 @@ class MainWindow(QMainWindow):
     def _graph_clicked(self, key: StepKey) -> None:
         """A box of the graph clicked: the step selected, as a click on its row of the tree."""
         self.tree.setCurrentItem(self._items[key])
+
+    def _draw_shown(self) -> None:
+        """The steps the tree shows (only what runs, or every one); a group or a step id without any, hidden."""
+        state = self.vm.state()
+        for key, item in self._items.items():
+            item.setHidden(not state.shown(key))
+        for container, keys in self._containers:
+            container.setHidden(not any(state.shown(k) for k in keys))
+        self.only_running_button.blockSignals(True)
+        self.only_running_button.setChecked(state.only_running)
+        self.only_running_button.blockSignals(False)
 
     def _follow_toggled(self, on: bool) -> None:
         self.vm.set_follow(on)

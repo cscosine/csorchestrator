@@ -393,9 +393,14 @@ class ViewState:
     removable: bool = False  # one's own profile, and a selected step it runs: remove_from_profile
     selected: tuple[StepKey, ...] = ()  # what the details show and the step commands act on
     follow: bool = True  # the selection follows the running step, until the developer selects one
+    only_running: bool = False  # the tree shows only the steps the plan runs
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
+
+    def shown(self, key: StepKey) -> bool:
+        """The tree shows the step: every one, or (``only_running``) those the plan runs."""
+        return not self.only_running or isinstance(self.rows[key].decision, Selected)
 
     @property
     def read_only(self) -> bool:
@@ -527,6 +532,7 @@ class RunViewModel:
         first = next(iter(self._rows), None)
         self._selected: tuple[StepKey, ...] = (first,) if first is not None else ()  # the first step, from the start
         self._follow = True
+        self._only_running = False
         self._load_last()
         self._refresh_checkouts(disk=True, baseline="the window opened")
         self._pending = _Pending()  # the first state is drawn whole: nothing changed yet
@@ -554,6 +560,7 @@ class RunViewModel:
                 removable=own and any(self._in_profile(k) for k in self._selected),
                 selected=self._selected,
                 follow=self._follow,
+                only_running=self._only_running,
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -609,6 +616,27 @@ class RunViewModel:
             if on and running is not None and self._viewed is None:
                 self._move_selection(running)
         self._notify()
+
+    def set_only_running(self, on: bool) -> None:
+        """The tree shows only the steps the plan runs, or every step."""
+        with self._lock:
+            if on != self._only_running:
+                self._only_running = on
+                self._pending.everything = True
+                self._keep_selection_shown()
+        self._notify()
+
+    def _keep_selection_shown(self) -> None:
+        """Only what runs: a selection of hidden steps moves to the first step shown, told to the UI. Under the
+        lock."""
+        if not self._only_running or any(
+            isinstance(self._rows[k].decision, Selected) for k in self._selected if k in self._rows
+        ):
+            return
+        first = next((k for k, r in self._rows.items() if isinstance(r.decision, Selected)), None)
+        if first is not None:
+            self._selected = (first,)
+            self._pending.selection = True
 
     def _move_selection(self, key: StepKey) -> None:
         """Following the run (under the lock): the selection on ``key``, told to the UI."""
@@ -1422,6 +1450,7 @@ class RunViewModel:
                 self._logs[row.key].clear()
             self._rows[row.key] = dataclasses.replace(row, decision=entry.decision)
         self._pending.everything = True
+        self._keep_selection_shown()
         if status:
             self._pending.lines.clear()
 

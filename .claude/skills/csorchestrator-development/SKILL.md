@@ -78,6 +78,9 @@ foundation    file system, git, hashing, processes
 - Profiles composed in the UIs: `save_selection`, `add_to_profile`, `remove_from_profile` edit the current
   profile's selections in the session (`_edits`, applied by `_edited()` and `_plan`, unsaved like the checkout
   choices, dropped by Discard, Save and another profile); `ViewState.addable` / `removable` drive the menu.
+- What the tree shows: `ViewState.shown(key)` (`only_running`, `set_only_running`); the GUI hides items, the TUI
+  builds its tree again (under `prevent(Tree.NodeHighlighted)`: the cursor the new tree moves is not the user's
+  choice). The words of a row: `presentation.plan_text`, `row_line`, `group_line`.
 - A kind's rules: `validate` (the step), `validate_against` (the recipe), `validate_run` (one action on the
   configurations a profile asks: e.g. a partial `delete-build` of a multi-config build refused).
 - `CsCMakeBuild` (`domain.cscmake_build`): a csCMake project in one variant (csCMake's folders, presets and

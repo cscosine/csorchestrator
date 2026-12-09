@@ -27,6 +27,7 @@ from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.window import _children  # noqa: E402
 from csorchestrator.application.presentation import ProfileAction  # noqa: E402
+from csorchestrator.application.session import Session  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
@@ -123,8 +124,9 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     assert window.selected == (SLEEP,) and "status: running" in window.details_text()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
     assert window.selected == (RELEASE,)  # followed the run to its last step
-    assert window._items[SHELL].text(0) == "+ ✔ shell" and window._items[SHELL].text(1) == "success"
-    assert window._items[LONG].text(2).endswith("s") and window.run_button.isEnabled()
+    shell = window._items[SHELL]
+    assert shell.text(0) == "+ ✔ shell" and shell.text(1) == "run" and shell.text(2) == "success"
+    assert window._items[LONG].text(3).endswith("s") and window.run_button.isEnabled()
 
     window.tree.setCurrentItem(window._items[LONG])
     assert window.selected == (LONG,) and not window.follow_button.isChecked()
@@ -165,7 +167,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     assert window.selected == (SLEEP,)
     window.stop_button.click()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.INTERRUPTED)
-    assert window._items[SLEEP].text(1) == "interrupted"
+    assert window._items[SLEEP].text(2) == "interrupted"
 
     answers.yes = True
     window.clean_actions["history"].trigger()
@@ -241,12 +243,12 @@ def test_a_group_of_checkouts_and_their_modes(
     session, _ = checkout_session(tmp_path)
     window = MainWindow(session)
     item, group = window._groups[ALPHA]
-    assert group.keys == CHECKOUTS and item.text(0) == "checkout  3 steps"
+    assert group.keys == CHECKOUTS and item.text(0) == "checkout  3 steps · 3 run"
     assert "on disk: not checked out" in window.details_text()
 
     window.run_button.click()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
-    assert item.text(0) == "checkout  3 steps  3 ✔"
+    assert item.text(0) == "checkout  3 steps · 3 run  3 ✔"
     window.tree.setCurrentItem(window._items[StepKey("sleep")])
     qt.processEvents()
     assert window.choices.isHidden()  # not a checkout
@@ -412,4 +414,26 @@ def test_the_selected_steps_in_a_profile(qt: QApplication, tmp_path: Path, monke
     _until(qt, lambda: window.vm.state().unsaved)
     assert actions[ProfileAction.REMOVE].isEnabled() and actions[ProfileAction.SAVE].isEnabled()
     window.vm.discard_choices()  # nothing to ask on closing
+    window.close()
+
+
+def test_only_what_runs(qt: QApplication, tmp_path: Path) -> None:
+    """The runs column says what runs; Only what runs hides the rest (a step id or a group without any, too)."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / LOCAL_FILE).write_text('[profiles.mine]\nselect = [{ step = "one" }]\n', encoding="utf-8")
+    session = Session.open(builds.BUILDS_RECIPE, project, tmp_path / "workspace").value
+    assert session is not None
+    window = MainWindow(session)
+    window.show()
+    window.vm.preview("mine")
+    qt.processEvents()
+    _until(qt, lambda: window._items[builds.ONE].text(1) == "run · debug, release")
+    assert window._items[builds.TWO].text(1) == "not in the profile"
+    window.only_running_button.click()
+    _until(qt, lambda: window._items[builds.TWO].isHidden())
+    twice = window._items[builds.TWICE_GCC].parent()  # the step id over its variants
+    assert twice is not None and twice.isHidden() and not window._items[builds.ONE].isHidden()
+    window.only_running_button.click()
+    _until(qt, lambda: not window._items[builds.TWO].isHidden())
     window.close()

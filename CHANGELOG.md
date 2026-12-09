@@ -296,6 +296,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   CMake download, is output like the rest). In the UIs a clean moves its places aside at once (the workspace can be
   used again, a build's state on disk is read again) and deletes them on a thread; a place not deleted is a notice,
   deleted by the next clean of its area (`engine.clean.move_aside_plan` / `delete_aside`).
+- S2e-4a: the tree shows what runs. A step's runs column (the GUI's second column, the TUI's line) says what the
+  plan does with it: its actions and configurations (`build, install · debug, release`), or why it does not run
+  (`not in the profile`, `done by ...`); before a run, a step that runs is drawn plainly, the others dimmed. A group
+  line counts what runs (`checkout  11 steps · 4 run`). "Only what runs" (a button in the GUI, a box and `o` in the
+  TUI) hides the rest; a selection hidden moves to the first step shown.
 
 ## v0.1.5 (2026-12-02)
 

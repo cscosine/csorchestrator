@@ -20,8 +20,9 @@ from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import PlanCode, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.domain.step import Action
+from csorchestrator.domain.step import Action, ActionRun
 from csorchestrator.engine.run_record import StepOutcome
+from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
 
 OWN = Path(Path.cwd().anchor, "me", "core")  # absolute on every platform (with a drive on Windows)
 
@@ -49,6 +50,24 @@ def test_marks_and_lines() -> None:
     assert presentation.tone(done) is Tone.GOOD and presentation.tone(_row()) is Tone.MUTED
     last = _row(last=LastOutcome(outcome=StepOutcome.FAILED, run_id="r1", action="run"))
     assert presentation.status_text(last) == "last: failed"
+
+
+def test_what_the_plan_runs() -> None:
+    """The runs column: actions and configurations, or why not; a step that runs is plain before the run."""
+    build, install = Action(name="build", description=""), Action(name="install", description="")
+    both = (DEBUG, RELEASE)
+    same = _row(decision=Selected((ActionRun(build, both), ActionRun(install, both))))
+    assert presentation.plan_text(same) == "build, install · debug, release"
+    differ = _row(decision=Selected((ActionRun(build, both), ActionRun(install, (DEBUG,)))))
+    assert presentation.plan_text(differ) == "build (debug, release), install (debug)"
+    plain = _row(decision=Selected((ActionRun(build),)))
+    assert presentation.plan_text(plain) == "build" and presentation.row_line(plain) == "+   build [debug]  build"
+    skipped = _row(decision=Skipped(SkipReason.NOT_IN_PROFILE))
+    assert presentation.plan_text(skipped) == "not in the profile" and presentation.plan_text(_row()) == ""
+    assert presentation.plan_text(_row(decision=Reused(StepKey("other")))) == "done by 'other'"
+    assert presentation.tone(plain) is Tone.NEUTRAL and presentation.tone(skipped) is Tone.MUTED
+    group = GroupNode("build", (TreeNode("build", (KEY,)),))
+    assert presentation.group_line(group, [plain, skipped]) == "build  2 steps · 1 run"
 
 
 def test_details() -> None:

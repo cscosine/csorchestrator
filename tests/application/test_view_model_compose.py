@@ -109,3 +109,17 @@ def test_only_ones_own_profile_is_changed(tmp_path: Path) -> None:
     assert presentation.ProfileAction.SAVE_SELECTION in actions and presentation.ProfileAction.REMOVE not in actions
     assert _codes(vm.remove_from_profile(ONE)) == [ViewCode.NOT_OWN]
     assert _codes(vm.add_to_profile(ONE)) == [ViewCode.NOT_OWN]
+
+
+def test_only_what_runs(tmp_path: Path) -> None:
+    vm = _vm(tmp_path, '[profiles.mine]\nselect = [{ step = "one" }]\n')
+    vm.preview("mine")
+    state = vm.state()
+    assert not state.only_running and all(state.shown(k) for k in state.rows)
+    vm.select(TWO)
+    vm.set_only_running(True)
+    state = vm.state()
+    assert state.only_running and [k for k in state.rows if state.shown(k)] == [ONE]
+    assert state.selected == (ONE,)  # the selection hidden: on the first step shown
+    changes = vm.take_changes()
+    assert changes.everything and changes.selection  # the tree drawn again, the selection shown

@@ -9,6 +9,7 @@ from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static, Tree
 
 from csorchestrator.application.presentation import ProfileAction
+from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import (
     LIVE,
@@ -447,5 +448,30 @@ def test_the_selected_steps_in_a_profile(tmp_path: Path) -> None:
             menu.value = ProfileAction.ADD.value
             await _until(pilot, lambda: app.vm.state().unsaved)
             assert ProfileAction.REMOVE in {str(v) for _, v in app._profile_menu}
+
+    asyncio.run(scenario())
+
+
+def test_only_what_runs(tmp_path: Path) -> None:
+    """o (or the box) shows only the steps the profile runs; the tree is built again with them."""
+    session = builds_session(tmp_path)
+    (session.project / LOCAL_FILE).write_text('[profiles.mine]\nselect = [{ step = "one" }]\n', encoding="utf-8")
+    opened = Session.open(session.recipe, session.project, session.workspace).value
+    assert opened is not None
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(opened)
+        async with app.run_test(size=(160, 50)) as pilot:
+            app.query_one("#profile", Select).value = "mine"
+            await _until(pilot, lambda: "run · debug, release" in str(app._step_nodes[builds.ONE].label))
+            assert "not in the profile" in str(app._step_nodes[builds.TWO].label)
+            await pilot.press("o")
+            await _until(pilot, lambda: set(app._step_nodes) == {builds.ONE})
+            assert app.query_one("#only-running", Checkbox).value
+            await pilot.pause()
+            assert app.vm.state().selected == (builds.ONE,)  # the hidden selection moved, not taken back
+            assert app.query_one(Tree).cursor_node is app._step_nodes[builds.ONE]
+            app.query_one("#only-running", Checkbox).value = False
+            await _until(pilot, lambda: builds.TWO in app._step_nodes)
 
     asyncio.run(scenario())
