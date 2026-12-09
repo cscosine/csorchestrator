@@ -3,18 +3,20 @@ from pathlib import Path
 import pytest
 
 from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
+from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import (
     ALL,
     AllSteps,
     GroupTarget,
     NamedActions,
+    OnlyCompilers,
     OnlyVariants,
     Profile,
     Selection,
     StepTarget,
     TagTarget,
 )
-from csorchestrator.domain.scope import Variant
 from csorchestrator.engine.profiles import (
     LOCAL_FILE,
     LocalFile,
@@ -56,7 +58,7 @@ select = [
             description="two libraries, tests in debug",
             selections=(
                 Selection(target=StepTarget("build/csCore"), actions=NamedActions(("build", "install"))),
-                Selection(target=TagTarget("tests"), variants=OnlyVariants(frozenset({Variant("debug")}))),
+                Selection(target=TagTarget("tests"), variants=(OnlyVariants(frozenset({"debug"})),)),
                 Selection(target=AllSteps()),
             ),
         ),
@@ -164,3 +166,37 @@ def test_a_group_is_selected_as_a_tag(tmp_path: Path) -> None:
     (profile,) = load_local_profiles(tmp_path).value or ()
     (selection,) = profile.selections
     assert selection.target == GroupTarget("checkout") and selection.target.describe() == "group 'checkout'"
+
+
+def test_compilers_and_configurations_of_a_selection(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        """
+[profiles.gcc-debug]
+select = [
+  { step = "b", actions = ["build", "test"], variants = ["v"], compilers = ["gcc"], configurations = ["debug"] },
+]
+""",
+    )
+    (profile,) = load_local_profiles(tmp_path).value or ()
+    assert profile.selections == (
+        Selection(
+            target=StepTarget("b"),
+            actions=NamedActions(("build", "test")),
+            variants=(OnlyVariants(frozenset({"v"})), OnlyCompilers(frozenset({Compiler.GCC}))),
+            configurations=OnlyConfigurations(frozenset({Configuration("debug")})),
+        ),
+    )
+
+
+def test_an_unknown_compiler_is_an_error(tmp_path: Path) -> None:
+    _write(tmp_path, '[profiles.p]\nselect = [{ all = true, compilers = ["tcc"] }]\n')
+    (error,) = load_local_profiles(tmp_path).errors
+    assert error.code == ProfilesCode.VALUE_INVALID and "unknown compiler 'tcc'" in error.message
+    assert error.hint == "the compilers: gcc, clang, appleclang, msvc, msvcclang"
+
+
+@pytest.mark.parametrize("key", ["compilers", "configurations"])
+def test_compilers_and_configurations_are_lists_of_names(tmp_path: Path, key: str) -> None:
+    _write(tmp_path, f'[profiles.p]\nselect = [{{ all = true, {key} = "debug" }}]\n')
+    assert [d.code for d in load_local_profiles(tmp_path).errors] == [ProfilesCode.VALUE_INVALID]

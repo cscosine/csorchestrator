@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Generic, TypeVar
 
 from csorchestrator.domain.claims import Claim, ClaimTable
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import RunEvent, Status, StepOutput, Stream
 from csorchestrator.domain.plan import Plan, PlanEntry
@@ -41,12 +42,16 @@ class RunInfo:
 
 
 class StepContext:
-    """What every handler gets: the step and action, its output, its claims, the stop request (``info.token``)."""
+    """What every handler gets: the step and action, the configurations the action runs on (none for a step
+    without configurations; in the step's order), its output, its claims, the stop request (``info.token``)."""
 
-    def __init__(self, *, info: RunInfo, step: Step, action: Action) -> None:
+    def __init__(
+        self, *, info: RunInfo, step: Step, action: Action, configurations: tuple[Configuration, ...] = ()
+    ) -> None:
         self.info = info
         self.step = step
         self.action = action
+        self.configurations = configurations
         self._claim_problems: list[Diagnostic] = []
 
     @property
@@ -77,7 +82,7 @@ class BackendRun(ABC, Generic[C]):
     variant of the matrix (e.g. the workflow being written), and the maker of their contexts."""
 
     @abstractmethod
-    def context(self, step: Step, action: Action) -> C: ...
+    def context(self, step: Step, action: Action, configurations: tuple[Configuration, ...] = ()) -> C: ...
 
     def finish(self, status: Status) -> Result[None]:
         """The end of the run (e.g. write the workflow); nothing by default."""

@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from csorchestrator.backends.local import LocalBackend, LocalContext
 from csorchestrator.domain.claims import Claim, Folder
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Step
@@ -20,6 +21,16 @@ class FakeCode(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class Echo(Step):
     lines: tuple[str, ...] = ("hello",)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Configured(Step):
+    """Prints the configurations its action runs on."""
+
+    built: tuple[Configuration, ...] = (Configuration("debug"), Configuration("release"))
+
+    def configurations(self) -> tuple[Configuration, ...]:
+        return self.built
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +79,12 @@ backend = LocalBackend("test")
 def _echo(step: Echo, context: LocalContext) -> Result[None]:
     for line in step.lines:
         context.output(f"{context.action.name}: {line}")
+    return Result.success(None)
+
+
+@backend.handles(Configured)
+def _configured(step: Configured, context: LocalContext) -> Result[None]:
+    context.output(f"{context.action.name}: " + ", ".join(c.name for c in context.configurations))
     return Result.success(None)
 
 

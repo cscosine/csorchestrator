@@ -1,9 +1,11 @@
+from csorchestrator.domain.configuration import EVERY_CONFIGURATION
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion, Platform
 from csorchestrator.domain.profile import (
     ALL,
     DEFAULT,
-    EVERY_VARIANT,
     AllSteps,
     KeyTarget,
+    OnlyCompilers,
     OnlyVariants,
     Selection,
     StepTarget,
@@ -35,13 +37,37 @@ def test_a_key_target_is_one_step_in_one_scope() -> None:
 
 def test_variant_filters() -> None:
     debug, release = Variant("debug"), Variant("release")
-    only_debug = OnlyVariants(frozenset({debug}))
+    only_debug = OnlyVariants(frozenset({"debug"}))
     assert only_debug.admits(PerVariant(debug)) and not only_debug.admits(PerVariant(release))
     assert only_debug.admits(COMMON)  # shared by every variant
-    assert EVERY_VARIANT.admits(PerVariant(release)) and EVERY_VARIANT.named() == frozenset()
-    assert only_debug.named() == {debug}
+    assert only_debug.unknown(frozenset({debug})) == ()
+    assert only_debug.unknown(frozenset({release})) == ("no step is in variant 'debug'",)
+
+
+def test_compiler_filters_keep_build_variants_of_those_compilers() -> None:
+    gcc, clang = _build_variant(Compiler.GCC), _build_variant(Compiler.CLANG)
+    only_gcc = OnlyCompilers(frozenset({Compiler.GCC}))
+    assert only_gcc.admits(PerVariant(gcc)) and not only_gcc.admits(PerVariant(clang))
+    assert not only_gcc.admits(PerVariant(Variant("named-only")))  # no platform, no compiler
+    assert only_gcc.admits(COMMON)
+    assert only_gcc.unknown(frozenset({clang})) == ("no step is in a variant of compiler 'gcc'",)
+
+
+def _build_variant(compiler: Compiler) -> Variant:
+    platform = Platform(
+        host=Host.LINUX,
+        os_version=OsVersion.UBUNTU_24_04,
+        architecture=Architecture.X64,
+        compiler=compiler,
+        generator=Generator.NINJA,
+    )
+    return Variant(f"linux-{compiler.value}", platform)
+
+
+def test_which_generators_are_multi_config() -> None:
+    assert [g for g in Generator if not g.multi_config] == [Generator.NINJA]
 
 
 def test_all_selects_every_step_with_its_default_action_in_every_variant() -> None:
     assert ALL.name == "all" and ALL.selections == (Selection(target=AllSteps(), actions=DEFAULT),)
-    assert ALL.selections[0].variants == EVERY_VARIANT
+    assert ALL.selections[0].variants == () and ALL.selections[0].configurations == EVERY_CONFIGURATION

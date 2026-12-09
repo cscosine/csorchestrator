@@ -20,11 +20,13 @@ from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import COMMON, Scope
-from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.step import Action, ActionRun, Step
 
 _STEP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]*$")
 _ACTION_NAME = re.compile(r"^[a-z][a-z0-9\-]*$")
 _TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+_NAME_HINT = "letters, digits and _ . -, starting with a letter or a digit"
+"""What ``_TAG`` admits: tags, groups, configurations."""
 
 T = TypeVar("T")
 
@@ -38,6 +40,9 @@ class PlanCode(StrEnum):
     STEP_ACTION_INVALID = "step.action.invalid"
     STEP_TAG_INVALID = "step.tag.invalid"
     STEP_GROUP_INVALID = "step.group.invalid"
+    STEP_CONFIGURATION_INVALID = "step.configuration.invalid"
+    STEP_CONFIGURATION_DUPLICATE = "step.configuration.duplicate"
+    STEP_CONFIGURATIONS_CRASHED = "step.configurations.crashed"
     STEP_ACTION_DUPLICATE = "step.action.duplicate"
     STEP_NEEDS_UNKNOWN = "step.needs.unknown"
     NEEDS_CYCLE = "plan.needs.cycle"
@@ -62,10 +67,16 @@ class SkipReason(Enum):
 
 @dataclass(frozen=True)
 class Selected:
-    actions: tuple[Action, ...]
+    """Runs these actions, in this order, each on its configurations."""
+
+    runs: tuple[ActionRun, ...]
+
+    @property
+    def actions(self) -> tuple[Action, ...]:
+        return tuple(r.action for r in self.runs)
 
     def describe(self) -> str:
-        return "runs: " + ", ".join(a.name for a in self.actions)
+        return "runs: " + ", ".join(r.describe() for r in self.runs)
 
 
 @dataclass(frozen=True)
@@ -98,6 +109,10 @@ class PlanEntry:
     @property
     def actions(self) -> tuple[Action, ...]:
         return self.decision.actions if isinstance(self.decision, Selected) else ()
+
+    @property
+    def runs(self) -> tuple[ActionRun, ...]:
+        return self.decision.runs if isinstance(self.decision, Selected) else ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -212,7 +227,7 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
                 PlanCode.STEP_TAG_INVALID,
                 f"invalid tag {tag!r}",
                 step=step.key,
-                hint="letters, digits and _ . -, starting with a letter or a digit",
+                hint=_NAME_HINT,
             )
         )
     if step.group is not None and not _TAG.match(step.group):
@@ -221,7 +236,31 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
                 PlanCode.STEP_GROUP_INVALID,
                 f"invalid group {step.group!r}",
                 step=step.key,
-                hint="letters, digits and _ . -, starting with a letter or a digit",
+                hint=_NAME_HINT,
+            )
+        )
+    configured = _guarded(
+        step.configurations,
+        PlanCode.STEP_CONFIGURATIONS_CRASHED,
+        f"the configurations of {type(step).__qualname__}",
+        step.key,
+    )
+    diagnostics += configured.diagnostics
+    configurations = [c.name for c in configured.value or ()]
+    for name in configurations:
+        if not _TAG.match(name):
+            diagnostics.append(
+                Diagnostic.error(
+                    PlanCode.STEP_CONFIGURATION_INVALID,
+                    f"invalid configuration name {name!r}",
+                    step=step.key,
+                    hint=_NAME_HINT,
+                )
+            )
+    for name in sorted({n for n in configurations if configurations.count(n) > 1}):
+        diagnostics.append(
+            Diagnostic.error(
+                PlanCode.STEP_CONFIGURATION_DUPLICATE, f"two configurations are named {name!r}", step=step.key
             )
         )
     names = [a.name for a in step.actions]
@@ -297,17 +336,17 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
     chosen = resolved.value
     steps = run_order(steps).value or ()  # validated: no cycle
 
-    first: dict[tuple[type[Step], frozenset[Claim], tuple[Action, ...]], StepKey] = {}
+    first: dict[tuple[type[Step], frozenset[Claim], tuple[ActionRun, ...]], StepKey] = {}
     entries: list[PlanEntry] = []
     for step in steps:
-        actions = chosen.get(step.key)
+        runs = chosen.get(step.key)
         decision: Decision
-        if actions is None:
+        if runs is None:
             decision = Skipped(SkipReason.NOT_IN_PROFILE)
         else:
-            work = (type(step), frozenset(claims[step.key]), actions)
+            work = (type(step), frozenset(claims[step.key]), runs)
             earlier = first.setdefault(work, step.key) if claims[step.key] else step.key
-            decision = Selected(actions) if earlier == step.key else Reused(by=earlier)
+            decision = Selected(runs) if earlier == step.key else Reused(by=earlier)
         entries.append(PlanEntry(step=step, decision=decision))
     keys = [s.key for s in steps]
     warnings = [

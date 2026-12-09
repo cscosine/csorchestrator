@@ -1,12 +1,15 @@
 from pathlib import Path
 
 from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
+from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import (
     AllSteps,
     GroupTarget,
     KeyTarget,
     NamedActions,
+    OnlyCompilers,
     OnlyVariants,
     Profile,
     Selection,
@@ -24,8 +27,13 @@ EVERY_KIND = Profile(
     selections=(
         Selection(target=StepTarget("build/csCore"), actions=NamedActions(("configure", "install"))),
         Selection(target=KeyTarget(StepKey("build/csLie", PerVariant(Variant("debug"))))),
-        Selection(target=TagTarget("libs"), variants=OnlyVariants(frozenset({Variant("release"), Variant("debug")}))),
+        Selection(target=TagTarget("libs"), variants=(OnlyVariants(frozenset({"release", "debug"})),)),
         Selection(target=GroupTarget("checkout"), actions=NamedActions(("status",))),
+        Selection(
+            target=AllSteps(),
+            variants=(OnlyCompilers(frozenset({Compiler.GCC, Compiler.CLANG})),),
+            configurations=OnlyConfigurations(frozenset({Configuration("release"), Configuration("debug")})),
+        ),
         Selection(target=AllSteps()),
     ),
     checkouts=(
@@ -41,13 +49,14 @@ def test_every_kind_of_selection_and_choice_reads_back_the_same(tmp_path: Path) 
     assert text.splitlines()[:3] == ["[profiles.mine]", 'description = "the \\"debug\\" builds"', "select = ["]
     assert '    { step = "build/csLie", variants = ["debug"] },' in text
     assert '[profiles.mine.repos."build/csLie"]' in text
+    assert '    { all = true, compilers = ["clang", "gcc"], configurations = ["debug", "release"] },' in text
     path = save_profile(tmp_path, EVERY_KIND, taken={"all"}, comment="saved by a test").value
     assert path == tmp_path / LOCAL_FILE
     (loaded,) = (load_local(tmp_path).value or ()).profiles  # type: ignore[union-attr]
     assert loaded.checkouts == EVERY_KIND.checkouts
     assert loaded.selections[0] == EVERY_KIND.selections[0]
     assert loaded.selections[1] == Selection(  # a step in one variant: the step, in that variant
-        target=StepTarget("build/csLie"), variants=OnlyVariants(frozenset({Variant("debug")}))
+        target=StepTarget("build/csLie"), variants=(OnlyVariants(frozenset({"debug"})),)
     )
     assert loaded.selections[2:] == EVERY_KIND.selections[2:]
 

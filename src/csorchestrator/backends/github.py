@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.step import Action, Step
 
@@ -28,13 +29,21 @@ class GitHubRun(BackendRun["GitHubContext"]):
         self.info = info
         self.fragments: list[Fragment] = []
 
-    def context(self, step: Step, action: Action) -> "GitHubContext":
-        return GitHubContext(info=self.info, step=step, action=action, run_state=self)
+    def context(self, step: Step, action: Action, configurations: tuple[Configuration, ...] = ()) -> "GitHubContext":
+        return GitHubContext(info=self.info, step=step, action=action, configurations=configurations, run_state=self)
 
 
 class GitHubContext(StepContext):
-    def __init__(self, *, info: RunInfo, step: Step, action: Action, run_state: GitHubRun) -> None:
-        super().__init__(info=info, step=step, action=action)
+    def __init__(
+        self,
+        *,
+        info: RunInfo,
+        step: Step,
+        action: Action,
+        configurations: tuple[Configuration, ...] = (),
+        run_state: GitHubRun,
+    ) -> None:
+        super().__init__(info=info, step=step, action=action, configurations=configurations)
         self.run_state = run_state
 
     def add(self, *workflow_steps: WorkflowStep) -> None:

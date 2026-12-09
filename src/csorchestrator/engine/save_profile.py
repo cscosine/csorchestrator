@@ -9,11 +9,12 @@ load is never saved.
 
 import json
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import TypeVar
 
+from csorchestrator.domain.configuration import AllConfigurations, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.profile import (
     AllSteps,
@@ -21,6 +22,7 @@ from csorchestrator.domain.profile import (
     GroupTarget,
     KeyTarget,
     NamedActions,
+    OnlyCompilers,
     OnlyVariants,
     Profile,
     Selection,
@@ -28,7 +30,7 @@ from csorchestrator.domain.profile import (
     TagTarget,
 )
 from csorchestrator.domain.result import Result
-from csorchestrator.engine.profiles import LOCAL_FILE, parse_local
+from csorchestrator.engine.profiles import LOCAL_FILE, ProfileKey, RepoKey, SelectKey, Table, parse_local
 from csorchestrator.foundation.files import write_text_atomic
 
 T = TypeVar("T")
@@ -48,11 +50,9 @@ def save_profile(project: Path, profile: Profile, *, taken: Collection[str], com
     """Append ``profile`` to the developer's file in ``project``, under ``comment``; ``taken``: the names in use (a
     name is never redefined). The path of the file."""
     if not _NAME.fullmatch(profile.name):
-        return _failure(
-            SaveCode.NAME, f"profile name {profile.name!r}: letters, digits, '-' and '_' only", hint="e.g. my-debug"
-        )
+        return _bad_name(profile.name)
     if profile.name in taken:
-        return _failure(SaveCode.TAKEN, f"there is already a profile {profile.name!r}", hint="choose another name")
+        return _taken(profile.name)
     text = profile_text(profile)
     if text.value is None:
         return Result.failure(text.diagnostics)
@@ -82,11 +82,9 @@ def edit_profile(
     the names in use besides ``name``. A profile written in another form is refused: edited in the file by hand."""
     if profile is not None:
         if not _NAME.fullmatch(profile.name):
-            return _failure(
-                SaveCode.NAME, f"profile name {profile.name!r}: letters, digits, '-' and '_' only", hint="e.g. my-debug"
-            )
+            return _bad_name(profile.name)
         if profile.name != name and profile.name in taken:
-            return _failure(SaveCode.TAKEN, f"there is already a profile {profile.name!r}", hint="choose another name")
+            return _taken(profile.name)
     path = project / LOCAL_FILE
     try:
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
@@ -123,7 +121,7 @@ def edit_profile(
     return Result.success(path)
 
 
-_HEADER = re.compile(r'^\s*\[\s*profiles\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\s*[.\]]')
+_HEADER = re.compile(rf'^\s*\[\s*{Table.PROFILES}\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\s*[.\]]')
 _ANY_HEADER = re.compile(r"^\s*\[")
 
 
@@ -160,9 +158,9 @@ def _blocks(lines: list[str], name: str) -> list[tuple[int, int]]:
 
 def profile_text(profile: Profile) -> Result[str]:
     """The TOML of ``profile``: its table, its selections, its choices per checkout."""
-    lines = [f"[profiles.{_key(profile.name)}]"]
+    lines = [f"[{Table.PROFILES}.{_key(profile.name)}]"]
     if profile.description:
-        lines.append(f"description = {_string(profile.description)}")
+        lines.append(f"{ProfileKey.DESCRIPTION} = {_string(profile.description)}")
     selections = []
     for selection in profile.selections:
         table = _selection(selection)
@@ -171,50 +169,77 @@ def profile_text(profile: Profile) -> Result[str]:
                 SaveCode.NOT_SAVABLE, f"profile {profile.name!r}: {selection.target.describe()} cannot be saved"
             )
         selections.append(table)
-    lines.append("select = [" + "".join(f"\n    {s}," for s in selections) + ("\n]" if selections else "]"))
+    lines.append(
+        f"{ProfileKey.SELECT} = [" + "".join(f"\n    {s}," for s in selections) + ("\n]" if selections else "]")
+    )
     for step_id, choice in profile.checkouts:
         values = []
         if choice.local_path is not None:
-            values.append(f"path = {_string(choice.local_path.as_posix())}")
+            values.append(f"{RepoKey.PATH} = {_string(choice.local_path.as_posix())}")
         if choice.ref is not None:
-            values.append(f"ref = {_string(choice.ref)}")
+            values.append(f"{RepoKey.REF} = {_string(choice.ref)}")
         if choice.mode is not None:
-            values.append(f"mode = {_string(choice.mode.value)}")
+            values.append(f"{RepoKey.MODE} = {_string(choice.mode.value)}")
         if choice.depth is not None:
-            values.append(f"depth = {choice.depth}")
+            values.append(f"{RepoKey.DEPTH} = {choice.depth}")
         if values:
-            lines += ["", f"[profiles.{_key(profile.name)}.repos.{_key(step_id)}]", *values]
+            header = f"[{Table.PROFILES}.{_key(profile.name)}.{ProfileKey.REPOS}.{_key(step_id)}]"
+            lines += ["", header, *values]
     return Result.success("\n".join(lines) + "\n")
 
 
 def _selection(selection: Selection) -> str | None:
-    """``{ step = "build", actions = ["install"], variants = ["debug"] }``; ``None``: a target the file cannot say."""
+    """``{ step = "build", actions = ["install"], variants = ["linux"], configurations = ["debug"] }``; ``None``: a
+    target or a filter the file cannot say."""
     fields: list[str] = []
-    variants = selection.variants.named() if isinstance(selection.variants, OnlyVariants) else frozenset()
+    variants: frozenset[str] = frozenset()
+    compilers: frozenset[str] = frozenset()
+    for variant_filter in selection.variants:
+        match variant_filter:
+            case OnlyVariants(names=variant_names):
+                variants |= variant_names
+            case OnlyCompilers(compilers=more):
+                compilers |= {c.value for c in more}
+            case _:
+                return None
     match selection.target:
         case StepTarget(step_id=step_id):
-            fields.append(f"step = {_string(step_id)}")
+            fields.append(f"{SelectKey.STEP} = {_string(step_id)}")
         case KeyTarget(key=key):  # one step in one scope: the step, in the variants of its scope
-            fields.append(f"step = {_string(key.id)}")
-            variants = variants | key.scope.variants()
+            fields.append(f"{SelectKey.STEP} = {_string(key.id)}")
+            variants = variants | {v.name for v in key.scope.variants()}
         case TagTarget(tag=tag):
-            fields.append(f"tag = {_string(tag)}")
+            fields.append(f"{SelectKey.TAG} = {_string(tag)}")
         case GroupTarget(group=group):
-            fields.append(f"group = {_string(group)}")
+            fields.append(f"{SelectKey.GROUP} = {_string(group)}")
         case AllSteps():
-            fields.append("all = true")
+            fields.append(f"{SelectKey.ALL} = true")
         case _:
             return None
     match selection.actions:
         case NamedActions(names=names):
-            fields.append("actions = [" + ", ".join(_string(n) for n in names) + "]")
+            fields.append(_list(SelectKey.ACTIONS, names))
         case DefaultAction():
             pass
         case _:
             return None
     if variants:
-        fields.append("variants = [" + ", ".join(_string(v.name) for v in sorted(variants, key=lambda v: v.name)) + "]")
+        fields.append(_list(SelectKey.VARIANTS, sorted(variants)))
+    if compilers:
+        fields.append(_list(SelectKey.COMPILERS, sorted(compilers)))
+    match selection.configurations:
+        case OnlyConfigurations(configurations=configurations):
+            fields.append(_list(SelectKey.CONFIGURATIONS, [c.name for c in sorted(configurations)]))
+        case AllConfigurations():
+            pass
+        case _:
+            return None
     return "{ " + ", ".join(fields) + " }"
+
+
+def _list(key: SelectKey, values: Sequence[str]) -> str:
+    """``key = ["a", "b"]``."""
+    return f"{key} = [" + ", ".join(_string(v) for v in values) + "]"
 
 
 def _key(name: str) -> str:
@@ -224,6 +249,14 @@ def _key(name: str) -> str:
 
 def _string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)  # a JSON string is a TOML basic string
+
+
+def _bad_name(name: str) -> Result[Path]:
+    return _failure(SaveCode.NAME, f"profile name {name!r}: letters, digits, '-' and '_' only", hint="e.g. my-debug")
+
+
+def _taken(name: str) -> Result[Path]:
+    return _failure(SaveCode.TAKEN, f"there is already a profile {name!r}", hint="choose another name")
 
 
 def _failure(code: SaveCode, message: str, hint: str | None = None) -> Result[T]:

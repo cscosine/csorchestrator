@@ -264,7 +264,7 @@ def test_a_selection_keeps_only_some_variants_and_every_common_step() -> None:
         Step(id="build/lie", scope=LINUX),
         Step(id="build/lie", scope=MAC),
     ]
-    linux = OnlyVariants(frozenset({LINUX.variant}))
+    linux = (OnlyVariants(frozenset({"linux"})),)
     profile = Profile(
         name="p",
         selections=(
@@ -284,12 +284,12 @@ def test_a_selection_keeps_only_some_variants_and_every_common_step() -> None:
 
 
 def test_variant_errors() -> None:
-    mac = OnlyVariants(frozenset({MAC.variant}))
-    linux = OnlyVariants(frozenset({LINUX.variant}))
+    mac = (OnlyVariants(frozenset({"mac"})),)
+    linux = (OnlyVariants(frozenset({"linux"})),)
     steps = [Step(id="a", scope=LINUX), Step(id="b", scope=MAC)]
     result = make_plan(steps, Profile(name="p", selections=(Selection(target=StepTarget("a"), variants=mac),)))
     assert [d.message for d in result.errors] == ["profile 'p': step 'a' is in none of the variants selected"]
-    other = OnlyVariants(frozenset({Variant("windows")}))
+    other = (OnlyVariants(frozenset({"windows"})),)
     result = make_plan(steps, Profile(name="p", selections=(Selection(target=StepTarget("a"), variants=other),)))
     assert [(d.code, d.hint) for d in result.errors] == [(ProfileCode.VARIANT_UNKNOWN, "the variants: linux, mac")]
     assert make_plan(steps, Profile(name="p", selections=(Selection(target=AllSteps(), variants=linux),))).ok

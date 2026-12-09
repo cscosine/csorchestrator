@@ -6,9 +6,10 @@ value is one identifier or a list of them, nothing is parsed out of a string::
     description = "the libraries I am working on"
     select = [
       { step = "build/csCore", actions = ["build", "install"] },  # actions: else the default one
-      { tag = "tests", variants = ["debug"] },                     # variants: else every one
+      { tag = "tests", variants = ["linux-gcc"] },                 # variants: else every one
+      { step = "build/csLie", compilers = ["gcc"], configurations = ["debug"] },  # of the variants, of the steps
       { group = "checkout", actions = ["status"] },                # a group of steps (Step.group)
-      { all = true, variants = ["debug"] },                        # common steps are in every variant
+      { all = true, configurations = ["debug"] },                  # steps without configurations: all of them
     ]
 
     [profiles.dev.repos.csCore]       # a checkout's choices (by step id) in this profile: the keys of [repos]
@@ -21,7 +22,7 @@ value is one identifier or a list of them, nothing is parsed out of a string::
     mode = "keep"                     # update, keep or reset
     depth = 0                         # the commits fetched: 0 the full history, 1 the last one
 
-Each later slice adds its keys (``downloads``, ``compilers``, ``configurations``); an unknown key is an error, never
+Each later slice adds its keys (``downloads``); an unknown key is an error, never
 ignored.
 """
 
@@ -32,15 +33,22 @@ from pathlib import Path
 from typing import Any
 
 from csorchestrator.domain.checkout import CheckoutChoice, CheckoutMode
+from csorchestrator.domain.configuration import (
+    EVERY_CONFIGURATION,
+    Configuration,
+    ConfigurationFilter,
+    OnlyConfigurations,
+)
 from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import (
     ALL,
     DEFAULT,
-    EVERY_VARIANT,
     ActionChoice,
     AllSteps,
     GroupTarget,
     NamedActions,
+    OnlyCompilers,
     OnlyVariants,
     Profile,
     Selection,
@@ -50,15 +58,53 @@ from csorchestrator.domain.profile import (
     VariantFilter,
 )
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.scope import Variant
 
 LOCAL_FILE = "cs-workspace.local.toml"
 BUILT_IN: tuple[Profile, ...] = (ALL,)
-_PROFILE_KEYS = {"description", "select", "repos"}
-_SELECT_KEYS = {"step", "tag", "group", "all", "actions", "variants"}
-_REPO_KEYS = {"path", "ref", "mode", "depth"}
-_PROFILE_REPO_KEYS = _REPO_KEYS  # a profile can say everything the developer's [repos] says
-_TABLES = {"profiles", "repos"}
+
+
+class Table(StrEnum):
+    """The tables of the developer's file."""
+
+    PROFILES = "profiles"
+    REPOS = "repos"
+
+
+class ProfileKey(StrEnum):
+    """The keys of a ``[profiles.<name>]`` table."""
+
+    DESCRIPTION = "description"
+    SELECT = "select"
+    REPOS = Table.REPOS.value  # a profile's own choices per checkout, as the file's [repos]
+
+
+class SelectKey(StrEnum):
+    """The keys of a selection: one target, then what it runs and where."""
+
+    STEP = "step"
+    TAG = "tag"
+    GROUP = "group"
+    ALL = "all"
+    ACTIONS = "actions"
+    VARIANTS = "variants"
+    COMPILERS = "compilers"
+    CONFIGURATIONS = "configurations"
+
+
+TARGET_KEYS = (SelectKey.STEP, SelectKey.TAG, SelectKey.GROUP, SelectKey.ALL)
+
+
+class RepoKey(StrEnum):
+    """The keys of a checkout's choices, in ``[repos.<id>]`` and ``[profiles.<name>.repos.<id>]`` alike."""
+
+    PATH = "path"
+    REF = "ref"
+    MODE = "mode"
+    DEPTH = "depth"
+
+
+def _names(keys: type[StrEnum]) -> set[str]:
+    return {str(k) for k in keys}
 
 
 class ProfilesCode(StrEnum):
@@ -106,50 +152,62 @@ def _mode(value: Any, where: str) -> Result[CheckoutMode]:
     modes = {m.value: m for m in CheckoutMode}
     if isinstance(value, str) and value in modes:
         return Result.success(modes[value])
-    return Result.failure([_invalid(where, "mode is not one of " + ", ".join(modes))])
+    return Result.failure([_invalid(where, f"{RepoKey.MODE} is not one of " + ", ".join(modes))])
 
 
-def _choice(step_id: str, table: Any, folder: Path, known: set[str], where: str) -> Result[CheckoutChoice]:
+def _choice(step_id: str, table: Any, folder: Path, where: str) -> Result[CheckoutChoice]:
     """One ``[repos.<id>]`` table; ``path`` is relative to ``folder`` (the file's)."""
     if not isinstance(table, dict):
         return Result.failure([_invalid(where, "not a table")])
-    errors = _unknown_keys(table, known, where)
+    errors = _unknown_keys(table, _names(RepoKey), where)
     local_path = ref = mode = depth = None
-    if "path" in table:
-        if isinstance(table["path"], str) and table["path"]:
-            local_path = (folder / table["path"]).resolve()
+    if RepoKey.PATH in table:
+        value = table[RepoKey.PATH]
+        if isinstance(value, str) and value:
+            local_path = (folder / value).resolve()
         else:
-            errors.append(_invalid(where, "path is not a folder"))
-    if "ref" in table:
-        if isinstance(table["ref"], str) and table["ref"]:
-            ref = table["ref"]
+            errors.append(_invalid(where, f"{RepoKey.PATH} is not a folder"))
+    if RepoKey.REF in table:
+        value = table[RepoKey.REF]
+        if isinstance(value, str) and value:
+            ref = value
         else:
-            errors.append(_invalid(where, "ref is not a branch, a tag or a commit id"))
-    if "mode" in table:
-        chosen = _mode(table["mode"], where)
+            errors.append(_invalid(where, f"{RepoKey.REF} is not a branch, a tag or a commit id"))
+    if RepoKey.MODE in table:
+        chosen = _mode(table[RepoKey.MODE], where)
         errors += chosen.errors
         mode = chosen.value
-    if "depth" in table:
-        if isinstance(table["depth"], int) and not isinstance(table["depth"], bool) and table["depth"] >= 0:
-            depth = table["depth"]
+    if RepoKey.DEPTH in table:
+        value = table[RepoKey.DEPTH]
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            depth = value
         else:
-            errors.append(_invalid(where, "depth is not a number of commits (0: the full history)"))
+            errors.append(_invalid(where, f"{RepoKey.DEPTH} is not a number of commits (0: the full history)"))
     if errors:
         return Result.failure(errors)
     return Result.success(CheckoutChoice(local_path=local_path, ref=ref, mode=mode, depth=depth))
 
 
-def _repos(tables: Any, folder: Path, known: set[str], where: str) -> Result[dict[str, CheckoutChoice]]:
+def _repos(tables: Any, folder: Path, where: str) -> Result[dict[str, CheckoutChoice]]:
     if not isinstance(tables, dict):
-        return Result.failure([_invalid(where, "repos is not a table of checkouts")])
+        return Result.failure([_invalid(where, f"{Table.REPOS} is not a table of checkouts")])
     errors: list[Diagnostic] = []
     choices: dict[str, CheckoutChoice] = {}
     for step_id, table in tables.items():
-        choice = _choice(step_id, table, folder, known, f"{where}.{step_id}")
+        choice = _choice(step_id, table, folder, f"{where}.{step_id}")
         errors += choice.errors
         if choice.value is not None:
             choices[step_id] = choice.value
     return Result.failure(errors) if errors else Result.success(choices)
+
+
+_LISTS = {
+    SelectKey.ACTIONS: "action",
+    SelectKey.VARIANTS: "variant",
+    SelectKey.COMPILERS: "compiler",
+    SelectKey.CONFIGURATIONS: "configuration",
+}
+"""The keys of a selection holding a list of names, and what each name is."""
 
 
 def _strings(value: Any) -> tuple[str, ...] | None:
@@ -164,69 +222,75 @@ def _selection(table: Any, where: str) -> Result[Selection]:
 
     if not isinstance(table, dict):
         return invalid("not a table")
-    unknown = sorted(set(table) - _SELECT_KEYS)
-    if unknown:
-        return Result.failure(
-            [
-                Diagnostic.error(
-                    ProfilesCode.KEY_UNKNOWN,
-                    f"{where}: unknown key {key!r}",
-                    hint="known keys: " + ", ".join(sorted(_SELECT_KEYS)),
-                )
-                for key in unknown
-            ]
-        )
-    targets = [key for key in ("step", "tag", "group", "all") if key in table]
+    errors = _unknown_keys(table, _names(SelectKey), where)
+    if errors:
+        return Result.failure(errors)
+    targets = [key for key in TARGET_KEYS if key in table]
     if len(targets) != 1:
-        return invalid("give one of step, tag, group, all", hint='e.g. step = "build/csCore"')
+        return invalid("give one of " + ", ".join(TARGET_KEYS), hint=f'e.g. {SelectKey.STEP} = "build/csCore"')
     target: Target
     match targets[0], table[targets[0]]:
-        case "step", str(step_id):
+        case SelectKey.STEP, str(step_id):
             target = StepTarget(step_id)
-        case "tag", str(tag):
+        case SelectKey.TAG, str(tag):
             target = TagTarget(tag)
-        case "group", str(group):
+        case SelectKey.GROUP, str(group):
             target = GroupTarget(group)
-        case "all", True:
+        case SelectKey.ALL, True:
             target = AllSteps()
         case key, _:
-            return invalid(f"{key} is not " + ("true" if key == "all" else "a string"))
+            return invalid(f"{key} is not " + ("true" if key == SelectKey.ALL else "a string"))
+
     actions: ActionChoice = DEFAULT
-    if "actions" in table:
-        names = _strings(table["actions"])
-        if not names:
-            return invalid("actions is not a list of action names")
-        actions = NamedActions(names)
-    variants: VariantFilter = EVERY_VARIANT
-    if "variants" in table:
-        names = _strings(table["variants"])
-        if not names:
-            return invalid("variants is not a list of variant names")
-        variants = OnlyVariants(frozenset(Variant(n) for n in names))
-    return Result.success(Selection(target=target, actions=actions, variants=variants))
+    variants: list[VariantFilter] = []
+    configurations: ConfigurationFilter = EVERY_CONFIGURATION
+    for key, what in _LISTS.items():
+        if key not in table:
+            continue
+        values = _strings(table[key])
+        if not values:
+            return invalid(f"{key} is not a list of {what} names")
+        match key:
+            case SelectKey.ACTIONS:
+                actions = NamedActions(values)
+            case SelectKey.VARIANTS:
+                variants.append(OnlyVariants(frozenset(values)))
+            case SelectKey.COMPILERS:
+                compilers = {c.value: c for c in Compiler}
+                unknown = [v for v in values if v not in compilers]
+                if unknown:
+                    return invalid(
+                        f"{key}: unknown compiler {unknown[0]!r}", hint="the compilers: " + ", ".join(compilers)
+                    )
+                variants.append(OnlyCompilers(frozenset(compilers[v] for v in values)))
+            case SelectKey.CONFIGURATIONS:
+                configurations = OnlyConfigurations(frozenset(Configuration(v) for v in values))
+    selection = Selection(target=target, actions=actions, variants=tuple(variants), configurations=configurations)
+    return Result.success(selection)
 
 
 def _local_profile(name: str, table: Any, path: Path) -> Result[Profile]:
-    where = f"{path.name}, [profiles.{name}]"
+    where = f"{path.name}, [{Table.PROFILES}.{name}]"
     if not isinstance(table, dict):
         return Result.failure([Diagnostic.error(ProfilesCode.VALUE_INVALID, f"{where}: not a table")])
-    errors = _unknown_keys(table, _PROFILE_KEYS, where)
-    description = table.get("description", "")
+    errors = _unknown_keys(table, _names(ProfileKey), where)
+    description = table.get(ProfileKey.DESCRIPTION, "")
     if not isinstance(description, str):
-        errors.append(Diagnostic.error(ProfilesCode.VALUE_INVALID, f"{where}: description is not a string"))
-    tables = table.get("select", [])
+        errors.append(_invalid(where, f"{ProfileKey.DESCRIPTION} is not a string"))
+    tables = table.get(ProfileKey.SELECT, [])
     if not isinstance(tables, list):
-        errors.append(Diagnostic.error(ProfilesCode.VALUE_INVALID, f"{where}: select is not a list of tables"))
+        errors.append(_invalid(where, f"{ProfileKey.SELECT} is not a list of tables"))
         tables = []
     selections: list[Selection] = []
     for i, entry in enumerate(tables):
-        selection = _selection(entry, f"{where}, select {i + 1}")
+        selection = _selection(entry, f"{where}, {ProfileKey.SELECT} {i + 1}")
         errors += [*selection.errors]
         if selection.value is not None:
             selections.append(selection.value)
     checkouts: tuple[tuple[str, CheckoutChoice], ...] = ()
-    if "repos" in table:
-        repos = _repos(table["repos"], path.parent, _PROFILE_REPO_KEYS, f"{path.name}, [profiles.{name}.repos")
+    if ProfileKey.REPOS in table:
+        where_repos = f"{path.name}, [{Table.PROFILES}.{name}.{ProfileKey.REPOS}"
+        repos = _repos(table[ProfileKey.REPOS], path.parent, where_repos)
         errors += [*repos.errors]
         if repos.value is not None:
             checkouts = tuple(repos.value.items())
@@ -256,21 +320,23 @@ def parse_local(text: str, path: Path) -> Result[LocalFile]:
         return Result.failure([Diagnostic.error(ProfilesCode.FILE_INVALID, f"cannot read {path}: {e}")])
     errors = [
         Diagnostic.error(
-            ProfilesCode.KEY_UNKNOWN, f"{path.name}: unknown table {key!r}", hint="known: " + ", ".join(sorted(_TABLES))
+            ProfilesCode.KEY_UNKNOWN,
+            f"{path.name}: unknown table {key!r}",
+            hint="known: " + ", ".join(sorted(_names(Table))),
         )
-        for key in sorted(set(data) - _TABLES)
+        for key in sorted(set(data) - _names(Table))
     ]
     profiles: list[Profile] = []
-    tables = data.get("profiles", {})
+    tables = data.get(Table.PROFILES, {})
     if not isinstance(tables, dict):
-        errors.append(Diagnostic.error(ProfilesCode.VALUE_INVALID, f"{path.name}: profiles is not a table"))
+        errors.append(_invalid(path.name, f"{Table.PROFILES} is not a table"))
         tables = {}
     for name, table in tables.items():
         loaded = _local_profile(name, table, path)
         errors += [*loaded.errors]
         if loaded.value is not None:
             profiles.append(loaded.value)
-    repos = _repos(data.get("repos", {}), path.parent, _REPO_KEYS, f"{path.name}, [repos")
+    repos = _repos(data.get(Table.REPOS, {}), path.parent, f"{path.name}, [{Table.REPOS}")
     errors += [*repos.errors]
     if errors or repos.value is None:
         return Result.failure(errors)

@@ -7,6 +7,7 @@ import pytest
 from csorchestrator.backends.backend import BackendCode, BackendRun, RunInfo
 from csorchestrator.backends.local import LocalBackend, LocalCode, LocalContext, LocalRun
 from csorchestrator.domain.claims import ClaimCode, ClaimTable
+from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -32,7 +33,20 @@ from csorchestrator.engine.executor import Executor, concurrent_groups
 from csorchestrator.engine.guard import EngineCode
 from csorchestrator.engine.run_record import RunRecordSink
 from csorchestrator.foundation.cancel import CancellationToken
-from tests.engine.fakes import BARRIERS, Checkout, Echo, Fail, FakeCode, Meet, Raise, Shell, Unhandled, Unpack, backend
+from tests.engine.fakes import (
+    BARRIERS,
+    Checkout,
+    Configured,
+    Echo,
+    Fail,
+    FakeCode,
+    Meet,
+    Raise,
+    Shell,
+    Unhandled,
+    Unpack,
+    backend,
+)
 
 
 def _plan(steps: list[Step], profile: Profile = ALL) -> Plan:
@@ -328,3 +342,12 @@ def test_after_a_failure_in_a_group_the_steps_not_started_are_skipped(
     skipped = [(e.step.id, e.reason) for e in events if isinstance(e, StepSkipped)]
     assert skipped == [("b", SkipReason.EARLIER_FAILURE), ("c", SkipReason.EARLIER_FAILURE)]
     assert _finished(events).status is Status.FAILED
+
+
+def test_a_handler_gets_the_configurations_its_action_runs_on(tmp_path: Path) -> None:
+    debug = OnlyConfigurations(frozenset({Configuration("debug")}))
+    profile = Profile(name="p", selections=(Selection(target=StepTarget("b"), configurations=debug),))
+    events, _ = _run(tmp_path, [Configured(id="b")], profile)
+    assert [e.line for e in events if isinstance(e, StepOutput)] == ["run: debug"]
+    events, _ = _run(tmp_path, [Configured(id="b")])
+    assert [e.line for e in events if isinstance(e, StepOutput)] == ["run: debug, release"]

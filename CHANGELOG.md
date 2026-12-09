@@ -238,6 +238,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   the profile runs, skips, or leaves to another step). The GUI has a Graph tab beside the steps: a box per step,
   coloured by its status, an arrow per need, a click selects the step. The TUI shows the layers instead of the tree
   with `v`, coloured by status, a click on a line selects its step.
+- S2c-1: build configurations, an axis of a step's actions (not of its scope: one build per project and variant).
+  `Step.configurations()` (none by default); a selection keeps some (`Selection.configurations`,
+  `configurations = ["debug"]` in the developer's file): a step left with none is not selected, a step without
+  configurations is not filtered, a configuration no selected step has is an error. The plan says what each step
+  runs: `ActionRun` (an action on its configurations, merged across selections, in the step's order;
+  `describe`: `runs: build (debug, release)`); a handler reads them in `context.configurations`. A variant has
+  typed parts (`Variant.platform`, enums of `domain.platform` spelled as csCMake: `Host`, `OsVersion`,
+  `Architecture`, `Compiler`, `Generator` with `multi_config`); a selection's variant filters all apply: by name
+  (`variants = [...]`) and by compiler (`compilers = ["gcc"]`, an unknown compiler an error). Saved profiles write
+  them back. The keys of the developer's file are enums (`Table`, `ProfileKey`, `SelectKey`, `RepoKey`), shared by
+  the reader and the writer.
 
 ## v0.1.5 (2026-12-02)
 

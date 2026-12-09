@@ -52,8 +52,10 @@ foundation    file system, git, hashing, processes
   and its own (`Step.validate()`), the claims of every step against each other (`Step.claims()`: two steps never
   write one place differently; the same work is done once), the plan rules (`rules=`, checks across steps). What
   needs I/O is the backend's `check()`, on the selected steps only, before the first step.
-- One plan holds every variant of the matrix (`Step.scope`: `Common` or `PerVariant`); a step is its `StepKey` (id
-  and scope as fields, never encoded in the id); a backend keeps its state
+- One plan holds every variant of the matrix (`Step.scope`: `Common` or `PerVariant`; `Variant.platform` its typed
+  parts); a step is its `StepKey` (id and scope as fields, never encoded in the id). Build configurations are an
+  axis of the actions, not of the scope: `Step.configurations()`, kept per selection (`Selection.configurations`),
+  the plan's `ActionRun`s, `context.configurations` in the handler; a backend keeps its state
   across the whole run in its `BackendRun` (`begin` → `context` per action → `finish`). The executor is the same for
   every backend: it runs locally, it will write the GitHub workflow (S7), failing first and loud in both.
 - The backends are csorchestrator's (`local`, `github`; built by `api.extension.make_backend`, the command picks

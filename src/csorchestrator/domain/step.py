@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 
 from csorchestrator.domain.claims import Claim
+from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
@@ -21,6 +22,21 @@ class Action:
     @property
     def destructive(self) -> bool:
         return Effect.DESTRUCTIVE in self.effects
+
+
+@dataclass(frozen=True)
+class ActionRun:
+    """An action as a run does it: on these configurations of its step (none for a step without configurations),
+    in the step's order."""
+
+    action: Action
+    configurations: tuple[Configuration, ...] = ()
+
+    def describe(self) -> str:
+        """``build`` or ``build (debug, release)``."""
+        if not self.configurations:
+            return self.action.name
+        return f"{self.action.name} ({describe_configurations(self.configurations)})"
 
 
 DEFAULT_ACTION = Action(name="run", description="the standard workflow of the step")
@@ -76,6 +92,11 @@ class Step:
 
     def claims(self) -> tuple[Claim, ...]:
         """What this step writes (B17); none by default."""
+        return ()
+
+    def configurations(self) -> tuple[Configuration, ...]:
+        """The build configurations its actions run on, in the order they run (a profile keeps some of them); none
+        by default: its actions run once."""
         return ()
 
     def settings(self) -> tuple[tuple[str, str], ...]:

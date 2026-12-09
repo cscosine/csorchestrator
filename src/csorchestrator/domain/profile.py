@@ -8,17 +8,20 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from csorchestrator.domain.checkout import CheckoutChoice
+from csorchestrator.domain.configuration import EVERY_CONFIGURATION, Configuration, ConfigurationFilter
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Scope, Variant
-from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.step import Action, ActionRun, Step
 
 
 class ProfileCode(StrEnum):
     SELECTION_NOTHING = "profile.selection.nothing"
     ACTION_UNKNOWN = "profile.action.unknown"
     VARIANT_UNKNOWN = "profile.variant.unknown"
+    CONFIGURATION_UNKNOWN = "profile.configuration.unknown"
     EMPTY = "profile.empty"
 
 
@@ -127,52 +130,68 @@ DEFAULT = DefaultAction()
 
 
 class VariantFilter(ABC):
-    """Which variants of the matrix a selection keeps; common steps are always kept (shared by every variant)."""
+    """Which variants of the matrix a selection keeps; common steps are always kept (shared by every variant). A
+    selection's filters all apply (``Selection.variants``)."""
 
-    @abstractmethod
-    def admits(self, scope: Scope) -> bool: ...
-
-    @abstractmethod
-    def named(self) -> frozenset[Variant]:
-        """The variants it names: each must be a variant of the recipe."""
-
-
-@dataclass(frozen=True)
-class AllVariants(VariantFilter):
     def admits(self, scope: Scope) -> bool:
-        return True
+        return all(self.admits_variant(v) for v in scope.variants())  # common: no variant, needed by every one
 
-    def named(self) -> frozenset[Variant]:
-        return frozenset()
+    @abstractmethod
+    def admits_variant(self, variant: Variant) -> bool: ...
+
+    @abstractmethod
+    def unknown(self, known: frozenset[Variant]) -> tuple[str, ...]:
+        """What it names that no step of the recipe is in: one sentence each (none: all known)."""
 
 
 @dataclass(frozen=True)
 class OnlyVariants(VariantFilter):
-    variants: frozenset[Variant]
+    """The variants of these names."""
 
-    def admits(self, scope: Scope) -> bool:
-        return scope.admitted_by(self.variants)
+    names: frozenset[str]
 
-    def named(self) -> frozenset[Variant]:
-        return self.variants
+    def admits_variant(self, variant: Variant) -> bool:
+        return variant.name in self.names
+
+    def unknown(self, known: frozenset[Variant]) -> tuple[str, ...]:
+        names = {v.name for v in known}
+        return tuple(f"no step is in variant {n!r}" for n in sorted(self.names - names))
 
 
-EVERY_VARIANT = AllVariants()
+@dataclass(frozen=True)
+class OnlyCompilers(VariantFilter):
+    """The build variants of these compilers (a variant that is only a name has none)."""
+
+    compilers: frozenset[Compiler]
+
+    def admits_variant(self, variant: Variant) -> bool:
+        return variant.platform is not None and variant.platform.compiler in self.compilers
+
+    def unknown(self, known: frozenset[Variant]) -> tuple[str, ...]:
+        compilers = {v.platform.compiler for v in known if v.platform is not None}
+        missing = sorted(c.value for c in self.compilers - compilers)
+        return tuple(f"no step is in a variant of compiler {c!r}" for c in missing)
 
 
 @dataclass(frozen=True, kw_only=True)
 class Selection:
-    """Which steps (``target``), what they do (``actions``), in which variants (``variants``; common steps are in
-    every one)."""
+    """Which steps (``target``), what they do (``actions``), in which variants (``variants``: every filter applies;
+    none, every variant; common steps are in every one), on which configurations (``configurations``, of the steps
+    that have some)."""
 
     target: Target
     actions: ActionChoice = DEFAULT
-    variants: VariantFilter = EVERY_VARIANT
+    variants: tuple[VariantFilter, ...] = ()
+    configurations: ConfigurationFilter = EVERY_CONFIGURATION
+
+    def admits(self, scope: Scope) -> bool:
+        return all(f.admits(scope) for f in self.variants)
 
 
 @dataclass(frozen=True, kw_only=True)
 class Profile:
-    """Which steps run, with which actions, in which variants; the steps not selected are skipped."""
+    """Which steps run, with which actions, in which variants, on which configurations; the steps not selected are
+    skipped."""
 
     name: str
     description: str = ""
@@ -180,8 +199,10 @@ class Profile:
     checkouts: tuple[tuple[str, CheckoutChoice], ...] = ()
     """The choices for some checkouts (by step id) in this profile, over the run-wide mode: a mode, a depth."""
 
-    def resolve(self, steps: tuple[Step, ...]) -> Result[dict[StepKey, tuple[Action, ...]]]:
-        """Every problem reported at once."""
+    def resolve(self, steps: tuple[Step, ...]) -> Result[dict[StepKey, tuple[ActionRun, ...]]]:
+        """What each selected step runs: its actions, each on the configurations the selections asking for it keep
+        (merged: a step selected twice runs each action once, on every configuration asked). Every problem reported
+        at once."""
         if not self.selections:
             return Result.failure(
                 [
@@ -194,43 +215,63 @@ class Profile:
             )
         errors: list[Diagnostic] = []
         known = frozenset(v for s in steps for v in s.scope.variants())
-        chosen: dict[StepKey, list[Action]] = {}
+        chosen: dict[StepKey, dict[Action, set[Configuration]]] = {}
+        order: dict[StepKey, Step] = {}
         for selection in self.selections:
-            unknown = selection.variants.named() - known
-            for variant in sorted(unknown, key=lambda v: v.name):
-                errors.append(
-                    Diagnostic.error(
-                        ProfileCode.VARIANT_UNKNOWN,
-                        f"profile {self.name!r}: {selection.target.describe()}: no step is in variant {variant.name!r}",
-                        hint="the variants: " + ", ".join(sorted(v.name for v in known)),
-                    )
+            what = f"profile {self.name!r}: {selection.target.describe()}"
+            unknown = [problem for f in selection.variants for problem in f.unknown(known)]
+            errors += [
+                Diagnostic.error(
+                    ProfileCode.VARIANT_UNKNOWN,
+                    f"{what}: {problem}",
+                    hint="the variants: " + ", ".join(sorted(v.name for v in known)),
                 )
+                for problem in unknown
+            ]
             targeted = [s for s in steps if selection.target.matches(s)]
-            matched = [s for s in targeted if selection.variants.admits(s.scope)]
+            in_variants = [s for s in targeted if selection.admits(s.scope)]
             if not targeted:
+                errors.append(Diagnostic.error(ProfileCode.SELECTION_NOTHING, f"{what} selects no step"))
+            elif not in_variants and not unknown:
+                errors.append(
+                    Diagnostic.error(ProfileCode.SELECTION_NOTHING, f"{what} is in none of the variants selected")
+                )
+            have = frozenset(c for s in in_variants for c in s.configurations())
+            for missing in sorted(selection.configurations.named() - have):
                 errors.append(
                     Diagnostic.error(
-                        ProfileCode.SELECTION_NOTHING,
-                        f"profile {self.name!r}: {selection.target.describe()} selects no step",
+                        ProfileCode.CONFIGURATION_UNKNOWN,
+                        f"{what}: no step selected has configuration {missing.name!r}",
+                        hint=(
+                            "their configurations: " + ", ".join(sorted(c.name for c in have))
+                            if have
+                            else "the steps selected have no configurations"
+                        ),
                     )
                 )
-            elif not matched and not unknown:
-                errors.append(
-                    Diagnostic.error(
-                        ProfileCode.SELECTION_NOTHING,
-                        f"profile {self.name!r}: {selection.target.describe()} is in none of the variants selected",
-                    )
-                )
-            for step in matched:
+            for step in in_variants:
+                configurations = selection.configurations.choose(step.configurations())
+                if step.configurations() and not configurations:
+                    continue  # none of its configurations kept: not this selection's
                 resolved = selection.actions.resolve(step)
                 errors += [
                     dataclasses.replace(d, message=f"profile {self.name!r}: {d.message}") for d in resolved.errors
                 ]
-                actions = chosen.setdefault(step.key, [])
-                actions += [a for a in resolved.value or () if a not in actions]
+                order[step.key] = step
+                actions = chosen.setdefault(step.key, {})
+                for action in resolved.value or ():
+                    actions.setdefault(action, set()).update(configurations)
         if errors:
             return Result.failure(errors)
-        return Result.success({key: tuple(actions) for key, actions in chosen.items()})
+        return Result.success(
+            {
+                key: tuple(
+                    ActionRun(action, tuple(c for c in order[key].configurations() if c in configurations))
+                    for action, configurations in actions.items()
+                )
+                for key, actions in chosen.items()
+            }
+        )
 
 
 ALL = Profile(

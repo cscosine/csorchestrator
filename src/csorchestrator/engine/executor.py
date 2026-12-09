@@ -35,7 +35,7 @@ from csorchestrator.domain.events import (
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, PlanEntry, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.step import ActionRun, Step
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.foundation.cancel import CancellationToken
@@ -178,22 +178,23 @@ class Executor(Generic[C]):
             case Reused(by=by):
                 self._publish(StepReused(run_id=self.run_id, step=step.key, by=by))
                 return status
-            case Selected(actions=actions):
-                for action in actions:
-                    action_status = self._run_action(step, action, backend_run)
+            case Selected(runs=runs):
+                for run in runs:
+                    action_status = self._run_action(step, run, backend_run)
                     if action_status is not Status.SUCCESS:
                         return action_status
                 return status
             case _:  # pragma: no cover - mypy proves every decision is matched
                 assert_never(entry.decision)
 
-    def _run_action(self, step: Step, action: Action, backend_run: BackendRun[C]) -> Status:
+    def _run_action(self, step: Step, run: ActionRun, backend_run: BackendRun[C]) -> Status:
+        action = run.action
         handler = self.backend.handler_for(step)
         assert handler is not None  # the preflight checked it
         self._publish(StepStarted(run_id=self.run_id, step=step.key, action=action.name))
         started = time.monotonic()
         where = f"the {action.name!r} action of {step.key.describe()!r}"
-        context = self._guard(where, lambda: backend_run.context(step, action), step.key)
+        context = self._guard(where, lambda: backend_run.context(step, action, run.configurations), step.key)
         outcome: Result[None] | _Crashed = (
             context if isinstance(context, _Crashed) else self._guard(where, lambda: handler(step, context), step.key)
         )

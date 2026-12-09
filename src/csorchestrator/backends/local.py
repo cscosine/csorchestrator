@@ -7,6 +7,7 @@ from typing import assert_never
 
 from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
 from csorchestrator.backends.local_delete import delete_claimed
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import DELETE, Action, Step
@@ -26,13 +27,21 @@ class LocalRun(BackendRun["LocalContext"]):
     def __init__(self, info: RunInfo) -> None:
         self.info = info
 
-    def context(self, step: Step, action: Action) -> "LocalContext":
-        return LocalContext(info=self.info, step=step, action=action, run_state=self)
+    def context(self, step: Step, action: Action, configurations: tuple[Configuration, ...] = ()) -> "LocalContext":
+        return LocalContext(info=self.info, step=step, action=action, configurations=configurations, run_state=self)
 
 
 class LocalContext(StepContext):
-    def __init__(self, *, info: RunInfo, step: Step, action: Action, run_state: LocalRun) -> None:
-        super().__init__(info=info, step=step, action=action)
+    def __init__(
+        self,
+        *,
+        info: RunInfo,
+        step: Step,
+        action: Action,
+        configurations: tuple[Configuration, ...] = (),
+        run_state: LocalRun,
+    ) -> None:
+        super().__init__(info=info, step=step, action=action, configurations=configurations)
         self.run_state = run_state
 
     def run(

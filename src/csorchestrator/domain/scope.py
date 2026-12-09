@@ -4,6 +4,8 @@ there once, the steps of each variant (a build) once per variant."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from csorchestrator.domain.platform import Platform
+
 
 class Scope(ABC):
     @abstractmethod
@@ -16,10 +18,6 @@ class Scope(ABC):
     @abstractmethod
     def variants(self) -> frozenset["Variant"]:
         """The variants this scope belongs to (none: common)."""
-
-    @abstractmethod
-    def admitted_by(self, variants: frozenset["Variant"]) -> bool:
-        """Whether a step of this scope runs when a profile keeps only ``variants``."""
 
 
 @dataclass(frozen=True)
@@ -35,16 +33,15 @@ class Common(Scope):
     def variants(self) -> frozenset["Variant"]:
         return frozenset()
 
-    def admitted_by(self, variants: frozenset["Variant"]) -> bool:
-        return True  # shared by every variant: needed by whichever ones run
-
 
 @dataclass(frozen=True)
 class Variant:
-    """One combination of the matrix. Only its name in S0; its typed parts (OS, architecture, compiler, build type)
-    come with the builds (S2)."""
+    """One combination of the matrix, by its name (csCMake's id, e.g.
+    ``csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja``). ``platform``: its typed parts, for a build variant;
+    ``None`` for a variant that is only a name (the fake steps of the smoke project)."""
 
     name: str
+    platform: Platform | None = None
 
 
 @dataclass(frozen=True)
@@ -59,9 +56,6 @@ class PerVariant(Scope):
 
     def variants(self) -> frozenset[Variant]:
         return frozenset({self.variant})
-
-    def admitted_by(self, variants: frozenset[Variant]) -> bool:
-        return self.variant in variants
 
 
 COMMON = Common()
