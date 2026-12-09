@@ -24,3 +24,6 @@ CSCMAKE = PurePosixPath("csCMake")
 
 STANDALONE_WORKSPACE = "_csw"
 """The workspace of csCMake's ``standalone`` layout, in the project folder: csorchestrator's default workspace."""
+
+STATE_FOLDER = PurePosixPath(".csorchestrator")
+"""csorchestrator's own folder in a workspace: the runs, the bug reports, the recipe it was made from."""

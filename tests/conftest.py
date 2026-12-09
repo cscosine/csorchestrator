@@ -7,8 +7,17 @@
 """
 
 import shutil
+from pathlib import Path
 
 import pytest
+
+from csorchestrator.engine.recent import CONFIG_VARIABLE
+
+
+@pytest.fixture(autouse=True)
+def _own_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The developer's own files (the recent projects) of each test in its own folder, never the real ones."""
+    monkeypatch.setenv(CONFIG_VARIABLE, str(tmp_path / "config"))
 
 
 def pytest_optin_markers() -> dict[str, str]:

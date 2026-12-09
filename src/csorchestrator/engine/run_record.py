@@ -34,9 +34,10 @@ from csorchestrator.domain.events import (
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan
 from csorchestrator.domain.step import DEFAULT_ACTION, Step
+from csorchestrator.domain.workspace import STATE_FOLDER
 from csorchestrator.foundation.files import write_text_atomic
 
-RUNS = Path(".csorchestrator") / "runs"
+RUNS = Path(STATE_FOLDER) / "runs"
 RECORD = "record.json"
 LOGS = "logs"
 FROM_RECIPE = "recipe"

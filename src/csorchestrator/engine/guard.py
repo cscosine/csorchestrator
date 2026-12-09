@@ -15,8 +15,9 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import RunEvent, RunStarted
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.workspace import STATE_FOLDER
 
-BUG_REPORTS = Path(".csorchestrator") / "bug-reports"
+BUG_REPORTS = Path(STATE_FOLDER) / "bug-reports"
 
 
 class EngineCode(StrEnum):

@@ -25,7 +25,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.builds import build_states
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
 from csorchestrator.application.graph import layer_lines, layout, mermaid
-from csorchestrator.application.recipe_file import load_recipe
+from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -33,17 +33,13 @@ from csorchestrator.domain.events import Status
 from csorchestrator.domain.plan import Reused, Selected, Skipped, run_order
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
-from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
 from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
-from csorchestrator.engine.profiles import load_local
 from csorchestrator.engine.run_record import StepOutcome
-from csorchestrator.engine.workspace_link import link_workspace
 
 Confirm = Callable[[str], bool]
-WORKSPACE = STANDALONE_WORKSPACE  # the default workspace in the project folder: csCMake's standalone layout
 
 
 class ExitCode(IntEnum):
@@ -316,19 +312,9 @@ def _shell(name: str, session: Session, err: TextIO) -> ExitCode:
     return ExitCode.OK if code == 0 else ExitCode.FAILED
 
 
-def _placed_workspace(project: Path, err: TextIO) -> Path | None:
-    """``<project>/_csw``: a link to the folder the developer's file names, if it names one (B14); the link's path
-    either way, never resolved (csCMake's presets see the same one). ``None``: told on ``err``."""
-    local = load_local(project)
-    if local.value is None:
-        print("\n".join(diagnostic_lines(local.diagnostics)), file=err)
-        return None
-    if local.value.workspace is None:
-        return project / WORKSPACE
-    linked = link_workspace(project, local.value.workspace)
-    if linked.diagnostics:
-        print("\n".join(diagnostic_lines(linked.diagnostics)), file=err)
-    return linked.value
+def _tell(diagnostics: tuple[Diagnostic, ...], err: TextIO) -> None:
+    if diagnostics:
+        print("\n".join(diagnostic_lines(diagnostics)), file=err)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -402,56 +388,46 @@ def main(
     except SystemExit as e:  # argparse: --help, or a usage error it has already printed
         return ExitCode.OK if e.code == 0 else ExitCode.INVALID
     script = args.recipe or script
-    # absolute: commands run inside the workspace, a relative path would be read from there a second time
-    project = (script.parent if script is not None else Path.cwd()).resolve()
-    if args.workspace is not None:
-        workspace: Path = args.workspace.resolve()
-    else:
-        placed = _placed_workspace(project, err)
-        if placed is None:
-            return ExitCode.INVALID
-        workspace = placed
-    if workspace == project or workspace in project.parents:
-        print(
-            f"error: the workspace {workspace} is or contains the project folder {project}: it would write into the"
-            f" sources\n  hint: leave --workspace out ({WORKSPACE} in the project folder) or give a folder outside",
-            file=err,
-        )
-        return ExitCode.INVALID
+    workspace = (args.workspace or project_folder(script) / WORKSPACE).absolute()  # a bug report's, until placed
     try:
-        if args.command == "runs":  # reads the workspace only: the recipe is not loaded
-            return _runs(workspace, args, out, err, confirm)
-        if args.command == "clean":  # the workspace only, too
-            return _clean(workspace, args, out, err, confirm)
-        if recipe is None:
-            if script is None:
-                print("error: no project script: --recipe <file>", file=err)
-                return ExitCode.INVALID
-            loaded = load_recipe(script)
-            if loaded.value is None:
-                print("\n".join(diagnostic_lines(loaded.diagnostics)), file=err)
-                return ExitCode.INVALID
-            recipe = loaded.value
-        if not workspace.is_dir():
-            workspace.mkdir(parents=True)
-            print(f"workspace {workspace} created", file=err)
-        opened = Session.open(recipe, project, workspace)
-        if opened.value is None:
-            print("\n".join(diagnostic_lines(opened.diagnostics)), file=err)
-            return ExitCode.INVALID
-        if args.command in _SHELLS:
-            return _shell(args.command, opened.value, err)
-        console = _Console(session=opened.value, out=out, err=err)
-        if args.command == "run":
-            return _run(console, args, confirm)
-        if args.command == "status":
-            return _status(console)
-        return _describe(console, args)
+        return _command(args, script, recipe, out, err, confirm)
     except Exception as e:  # the guard of a command (B19)
         where = f"the command {args.command!r}"
         report = write_bug_report(workspace, where, e, traceback.format_exc(), ())
         print("\n".join(diagnostic_lines((internal_error(where, e, report),))), file=err)
         return ExitCode.INTERNAL
+
+
+def _command(
+    args: argparse.Namespace, script: Path | None, recipe: Recipe | None, out: TextIO, err: TextIO, confirm: Confirm
+) -> ExitCode:
+    if args.command in ("runs", "clean"):  # the workspace only: the recipe is not loaded
+        placed = place_workspace(project_folder(script), args.workspace)
+        _tell(placed.diagnostics, err)
+        if placed.value is None:
+            return ExitCode.INVALID
+        workspace = placed.value
+    else:
+        opened_project = open_project(script=script, workspace=args.workspace, recipe=recipe)
+        _tell(opened_project.diagnostics, err)
+        if opened_project.value is None:
+            return ExitCode.INVALID
+        workspace = opened_project.value.session.workspace
+    if args.command == "runs":
+        return _runs(workspace, args, out, err, confirm)
+    if args.command == "clean":
+        return _clean(workspace, args, out, err, confirm)
+    opened = opened_project.value
+    assert opened is not None  # runs and clean returned above
+    if args.command in _SHELLS:
+        remember_opened(opened)
+        return _shell(args.command, opened.session, err)
+    console = _Console(session=opened.session, out=out, err=err)
+    if args.command == "run":
+        return _run(console, args, confirm)
+    if args.command == "status":
+        return _status(console)
+    return _describe(console, args)
 
 
 def entry() -> None:

@@ -20,13 +20,14 @@ from pathlib import Path
 
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.workspace import STATE_FOLDER
 from csorchestrator.domain.workspace import Area as WorkspaceArea
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.files import delete_path, describe_size, move_aside, size_of
 from csorchestrator.foundation.git import Git, GitFailed
 from csorchestrator.foundation.process import Stopped
 
-STATE = Path(".csorchestrator")
+STATE = Path(STATE_FOLDER)
 """csorchestrator's own folder in the workspace: the run history, the bug reports."""
 
 

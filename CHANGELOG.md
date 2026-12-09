@@ -316,6 +316,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   nothing). A link to another folder is moved (said, the old folder left as it is); an empty `_csw` is replaced; a
   `_csw` with content is refused (hint: move its content there). `--workspace` still names a folder of its own, no
   link. A `.gitignore` must say `/_csw` (`_csw/` misses a link): the project template's.
+- S2f-2a: a workspace knows its project. Opening a project records its script in the workspace
+  (`.csorchestrator/recipe.json`); `--workspace <folder>` without `--recipe` opens the project the workspace was
+  made from; a folder that is no workspace, or whose project script is gone, is an error saying so. A workspace of
+  another project is refused (hint: another workspace, or `clean all --history`); one whose project script is gone
+  (the project moved) is taken over, said. The UIs remember the projects opened (`recent.json` in csorchestrator's
+  folder of the developer's files: `~/.config/csorchestrator`, `~/Library/Application Support/csorchestrator`,
+  `%APPDATA%\csorchestrator`, or `$CSORCHESTRATOR_CONFIG_DIR`), the last 10, for the start screen to come.
 
 ## v0.1.5 (2026-12-02)
 
