@@ -284,6 +284,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   removes what one configuration built), by a new per-action rule of the plan (`Step.validate_run`). The confirmation
   of a destructive action names its configurations and what it deletes (`build/fmt [<variant>] (delete-build on
   debug; deletes build/<variant>/fmt/debug)`), on the command line and in the UIs.
+- S2e-2: composing profiles from the UIs. The Profile menu saves the selection as a new profile (each step its
+  default action, on the configurations that are on, with the choices made here for its checkouts), and adds the
+  selection to or removes it from one's own profile: the change is shown at once and is not saved until Save, like
+  the other choices (Discard drops it; another profile too). A step selected by a tag, a group or every step is not
+  removed (refused, with a hint: edit that selection, or save the selection as a profile); a step selected by its id
+  in more variants is removed from one, the selection keeping the others (`variants = [...]` when saved). A profile
+  that would run nothing is refused.
 
 ## v0.1.5 (2026-12-02)
 

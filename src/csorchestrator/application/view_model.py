@@ -65,7 +65,17 @@ from csorchestrator.domain.events import (
 )
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason, run_order
-from csorchestrator.domain.profile import ALL, DEFAULT, ActionChoice, KeyTarget, NamedActions, Profile, Selection
+from csorchestrator.domain.profile import (
+    ALL,
+    DEFAULT,
+    ActionChoice,
+    KeyTarget,
+    NamedActions,
+    OnlyVariants,
+    Profile,
+    Selection,
+    StepTarget,
+)
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.engine.clean import Area, CleanPlan, Kept, apply_clean, plan_clean
@@ -193,6 +203,10 @@ class ViewCode(StrEnum):
     PATH_SHARED = "view.path.shared"
     OPTION_UNKNOWN = "view.option.unknown"
     NOT_OWN = "view.profile.not-own"
+    IN_PROFILE = "view.profile.in"
+    NOT_IN_PROFILE = "view.profile.not-in"
+    SELECTED_BY = "view.profile.selected-by"
+    PROFILE_EMPTY = "view.profile.empty"
 
 
 Shown = Diagnostic | RecordedDiagnostic
@@ -375,6 +389,8 @@ class ViewState:
     unsaved: bool = False  # choices made here, in no profile yet (save_profile)
     planned: tuple[Diagnostic, ...] = ()  # the warnings of the plan previewed or run last
     own: bool = False  # the current profile is one of the developer's: it can be saved over, renamed, deleted
+    addable: bool = False  # one's own profile, and a selected step it does not run: add_to_profile
+    removable: bool = False  # one's own profile, and a selected step it runs: remove_from_profile
     selected: tuple[StepKey, ...] = ()  # what the details show and the step commands act on
     follow: bool = True  # the selection follows the running step, until the developer selects one
 
@@ -486,6 +502,7 @@ class RunViewModel:
         for step in steps:
             ids.setdefault(step.id, []).append(step.key)
             groups.setdefault(step.id, step.group)
+        self._steps_by_key = {s.key: s for s in steps}
         self._graph = layout(steps)
         self._tree = make_tree(tuple((TreeNode(i, tuple(keys)), groups[i]) for i, keys in ids.items()))
         self._logs: dict[StepKey, deque[LogLine]] = {key: deque(maxlen=LOG_LINES) for key in self._rows}
@@ -499,6 +516,7 @@ class RunViewModel:
         self._viewed: _Viewed | None = None
         self._chosen: dict[str, CheckoutChoice] = {}  # per checkout id: a mode, a depth
         self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
+        self._edits: tuple[Selection, ...] | None = None  # the profile's selections as edited here, until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._off: set[Configuration] = set()  # the configurations the step commands skip (the session's)
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
@@ -517,6 +535,7 @@ class RunViewModel:
     def state(self) -> ViewState:
         with self._lock:
             viewed = self._viewed
+            own = viewed is None and self._session.own((self._profile or ALL).name)
             return ViewState(
                 run=viewed.run if viewed is not None else self._run,
                 tree=self._tree,
@@ -529,7 +548,9 @@ class RunViewModel:
                 profile=self._profile.name if self._profile is not None else None,
                 unsaved=self._unsaved(),
                 planned=self._planned if viewed is None else (),
-                own=self._session.own((self._profile or ALL).name),
+                own=own,
+                addable=own and any(not self._in_profile(k) for k in self._selected),
+                removable=own and any(self._in_profile(k) for k in self._selected),
                 selected=self._selected,
                 follow=self._follow,
             )
@@ -617,19 +638,27 @@ class RunViewModel:
         with self._lock:
             if self._profile is None or self._profile.name != profile_name:
                 self._dropped.clear()
+                self._edits = None
             edited = _without(found.value, self._dropped)
+            if self._edits is not None:
+                edited = dataclasses.replace(edited, selections=self._edits)
         return found.value, self._session.plan_for(edited, None, self._choices())
 
     def _edited(self) -> Profile | None:
-        """The current profile as edited here: the checkouts taken out of it (Defaults) gone. Under the lock."""
-        return _without(self._profile, self._dropped) if self._profile is not None else None
+        """The current profile as edited here: the checkouts taken out of it (Defaults) gone, the steps added or
+        removed. Under the lock."""
+        if self._profile is None:
+            return None
+        edited = _without(self._profile, self._dropped)
+        return dataclasses.replace(edited, selections=self._edits) if self._edits is not None else edited
 
     def _unsaved(self) -> bool:
         """Choices made here that a Save would keep (the workspace's folder alone is the session's), or a checkout
         taken out of a profile that names it. Under the lock."""
         named = {i for i, _ in self._profile.checkouts} if self._profile is not None else set()
         kept = any(dataclasses.replace(c, recipe_folder=False) != CheckoutChoice() for c in self._chosen.values())
-        return kept or bool(self._dropped & named)
+        edited = self._edits is not None and self._profile is not None and self._edits != self._profile.selections
+        return kept or bool(self._dropped & named) or edited
 
     def retry(self, *keys: StepKey) -> Request:
         """Run steps again (a step, or every variant of a step id), their default action alone, on the configurations
@@ -641,6 +670,13 @@ class RunViewModel:
         return self._step_command("extra", keys, NamedActions((action,)))
 
     def _step_command(self, name: str, keys: tuple[StepKey, ...], actions: ActionChoice) -> Request:
+        selections = self._key_selections(keys, actions)
+        if isinstance(selections, Refused):
+            return selections
+        return self._steps(keys, self._with_modes(Profile(name=name, selections=selections)))
+
+    def _key_selections(self, keys: Collection[StepKey], actions: ActionChoice) -> tuple[Selection, ...] | Refused:
+        """A selection per step, on the configurations that are on (none on: refused)."""
         selections: list[Selection] = []
         with self._lock:
             for key in keys:
@@ -655,7 +691,7 @@ class RunViewModel:
                     return Refused((diagnostic,))
                 chosen = OnlyConfigurations(on) if len(on) < len(has) else EVERY_CONFIGURATION
                 selections.append(Selection(target=KeyTarget(key), actions=actions, configurations=chosen))
-        return self._steps(keys, self._with_modes(Profile(name=name, selections=tuple(selections))))
+        return tuple(selections)
 
     def configurations_form(self, *keys: StepKey) -> ConfigurationsForm | None:
         """The configurations of the selected steps (none: no step has any), in the order of the steps."""
@@ -908,11 +944,128 @@ class RunViewModel:
 
         return Confirm(f"delete profile {name} from {LOCAL_FILE}? It cannot be undone.", go)
 
+    def save_selection(self, name: str, *keys: StepKey) -> Request:
+        """A new profile ``name`` of the selected steps: each its default action on the configurations that are on,
+        the choices made here for its checkouts; it is the current profile then."""
+        refused = self._refused() or self._known(keys)
+        if refused is not None:
+            return refused
+        selections = self._key_selections(keys, DEFAULT)
+        if isinstance(selections, Refused):
+            return selections
+        ids = {k.id for k in keys}
+        checkouts = tuple((i, c) for i, c in self._with_choices().checkouts if i in ids)
+        profile = Profile(name=name, selections=selections, checkouts=checkouts)
+        return self._saved(self._session.save_profile(profile, _saved_on()), current=name)
+
+    def add_to_profile(self, *keys: StepKey) -> Request:
+        """The selected steps the current profile (one of the developer's) does not run, added to it: each its
+        default action on the configurations that are on. Not saved yet, like a choice."""
+        refused = self._refused() or self._not_own() or self._known(keys)
+        if refused is not None:
+            return refused
+        with self._lock:
+            new = tuple(k for k in keys if not self._in_profile(k))
+            if not new:
+                what = ", ".join(k.describe() for k in keys)
+                return Refused((Diagnostic.error(ViewCode.IN_PROFILE, f"the profile runs {what} already"),))
+            added = self._key_selections(new, DEFAULT)
+            if isinstance(added, Refused):
+                return added
+            base = self._edited() or ALL
+            self._edits = (*base.selections, *added)
+            name = base.name
+        return self._edited_profile(name, f"added to profile {name}: " + ", ".join(k.describe() for k in new))
+
+    def remove_from_profile(self, *keys: StepKey) -> Request:
+        """The selected steps taken out of the current profile (one of the developer's). A step selected by its id
+        alone in more variants: the selection keeps the others; by a tag, a group or every step: refused (never
+        turned into a list). Not saved yet, like a choice."""
+        refused = self._refused() or self._not_own() or self._known(keys)
+        if refused is not None:
+            return refused
+        steps = self._steps_by_key
+        with self._lock:
+            base = self._edited() or ALL
+            selections = list(base.selections)
+            problems: list[Diagnostic] = []
+            removed: list[StepKey] = []
+            for key in keys:
+                step = steps[key]
+                matching = [s for s in selections if s.target.matches(step) and s.admits(step.scope)]
+                if not matching:
+                    continue
+                wide = [s for s in matching if not isinstance(s.target, KeyTarget | StepTarget)]
+                if wide:
+                    problems.append(
+                        Diagnostic.error(
+                            ViewCode.SELECTED_BY,
+                            f"{key.describe()} is selected by {wide[0].target.describe()} in profile {base.name}",
+                            hint=f"edit that selection in {LOCAL_FILE}, or Save the selection as… a new profile",
+                        )
+                    )
+                    continue
+                for selection in matching:
+                    index = selections.index(selection)
+                    others = [
+                        s.key
+                        for s in steps.values()
+                        if s.key != key and selection.target.matches(s) and selection.admits(s.scope)
+                    ]
+                    if others:  # by its id in more variants: the others stay
+                        names = frozenset(v.name for k in others for v in k.scope.variants())
+                        narrowed = (*selection.variants, OnlyVariants(names))
+                        selections[index] = dataclasses.replace(selection, variants=narrowed)
+                    else:
+                        del selections[index]
+                removed.append(key)
+            if problems:
+                return Refused(tuple(problems))
+            if not removed:
+                what = ", ".join(k.describe() for k in keys)
+                return Refused((Diagnostic.error(ViewCode.NOT_IN_PROFILE, f"the profile does not run {what}"),))
+            if not selections:
+                return Refused(
+                    (
+                        Diagnostic.error(
+                            ViewCode.PROFILE_EMPTY,
+                            f"profile {base.name} would run nothing",
+                            hint="Delete… the profile instead",
+                        ),
+                    )
+                )
+            self._edits = tuple(selections)
+            name = base.name
+        return self._edited_profile(name, f"removed from profile {name}: " + ", ".join(k.describe() for k in removed))
+
+    def _edited_profile(self, name: str, said: str) -> Request:
+        previewed = self.preview(name)
+        return Done(said) if isinstance(previewed, Done) else previewed
+
+    def _in_profile(self, key: StepKey) -> bool:
+        """The current profile as edited here selects ``key``. Under the lock."""
+        edited = self._edited()
+        step = self._steps_by_key.get(key)
+        if edited is None or step is None:
+            return False
+        return any(s.target.matches(step) and s.admits(step.scope) for s in edited.selections)
+
+    def _known(self, keys: tuple[StepKey, ...]) -> Refused | None:
+        unknown = [k for k in keys if k not in self._rows]
+        if unknown or not keys:
+            what = ", ".join(repr(k.describe()) for k in unknown) or "nothing"
+            return Refused((Diagnostic.error(ViewCode.STEP_UNKNOWN, f"no step {what} in the recipe"),))
+        return None
+
     def discard_choices(self) -> Request:
         """The choices made here dropped: the current profile as it is saved."""
         with self._lock:
             self._chosen.clear()
             self._dropped.clear()
+            self._edits = None
+            name = self._profile.name if self._profile is not None else None
+        if name is not None:
+            self.preview(name)  # the steps the profile runs as saved
         self._refresh_checkouts(disk=False)
         self._notify()
         return Done("the choices made here dropped")
@@ -942,6 +1095,7 @@ class RunViewModel:
             # saved: the choices are in the profile now; the workspace's folder stays, the session's only
             self._chosen = {i: CheckoutChoice(recipe_folder=True) for i, c in self._chosen.items() if c.recipe_folder}
             self._dropped.clear()
+            self._edits = None
             self._pending.everything = True
         return self.preview(current)
 

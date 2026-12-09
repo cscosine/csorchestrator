@@ -225,6 +225,9 @@ class ProfileAction(StrEnum):
     RENAME = "rename"
     DELETE = "delete"
     DISCARD = "discard"
+    ADD = "add"
+    REMOVE = "remove"
+    SAVE_SELECTION = "save-selection"
 
 
 PROFILE_ACTIONS: tuple[tuple[ProfileAction, str, str], ...] = (
@@ -234,6 +237,13 @@ PROFILE_ACTIONS: tuple[tuple[ProfileAction, str, str], ...] = (
     (ProfileAction.RENAME, "Rename…", "another name for the current profile (one of yours)"),
     (ProfileAction.DELETE, "Delete…", "the current profile deleted from cs-workspace.local.toml (one of yours)"),
     (ProfileAction.DISCARD, "Discard the choices", "the choices made here dropped: the profile as it is saved"),
+    (ProfileAction.ADD, "Add the selection", "the selected steps run by the current profile too (one of yours)"),
+    (ProfileAction.REMOVE, "Remove the selection", "the selected steps out of the current profile (one of yours)"),
+    (
+        ProfileAction.SAVE_SELECTION,
+        "Save the selection as…",
+        "a new profile of the selected steps, on the configurations that are on",
+    ),
 )
 """The Profile menu: a value, a label, a tooltip."""
 
@@ -241,6 +251,7 @@ NAME_PROMPTS = {
     ProfileAction.SAVE_AS: "Save the profile and the choices made here, as a new profile named:",
     ProfileAction.DUPLICATE: "A copy of the profile, as it is saved, named:",
     ProfileAction.RENAME: "The new name of the profile:",
+    ProfileAction.SAVE_SELECTION: "A new profile of the selected steps, named:",
 }
 """The question of the actions that need a name."""
 
@@ -256,7 +267,7 @@ LEAVE_ANSWERS: tuple[tuple[ProfileAction, str], ...] = (
 
 def profile_actions(state: ViewState) -> tuple[tuple[ProfileAction, str, str], ...]:
     """The Profile menu's entries that apply now: Save, Rename and Delete for one's own profile, Save and Discard
-    when there are choices to save."""
+    when there are choices to save, Add and Remove when the selected steps are out of or in one's own profile."""
     usable = {
         ProfileAction.SAVE: state.own and state.unsaved,
         ProfileAction.SAVE_AS: True,
@@ -264,6 +275,9 @@ def profile_actions(state: ViewState) -> tuple[tuple[ProfileAction, str, str], .
         ProfileAction.RENAME: state.own,
         ProfileAction.DELETE: state.own,
         ProfileAction.DISCARD: state.unsaved,
+        ProfileAction.ADD: state.addable,
+        ProfileAction.REMOVE: state.removable,
+        ProfileAction.SAVE_SELECTION: bool(state.selected) and not state.read_only,
     }
     return tuple(a for a in PROFILE_ACTIONS if usable[a[0]])
 

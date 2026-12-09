@@ -90,6 +90,8 @@ def _configured(step: Configured, context: LocalContext) -> Result[None]:
     return Result.success(None)
 
 
+GCC, CLANG = Variant("gcc"), Variant("clang")
+TWICE_TAGS = frozenset({"twice"})
 ONE = StepKey("one")
 TWO = StepKey("two")
 PLAIN = StepKey("plain")
@@ -106,6 +108,7 @@ BUILDS_RECIPE = Recipe(
         Configured(id="one", built=(DEBUG_CONFIGURATION, RELEASE_CONFIGURATION), extras=(SAY,)),
         Configured(id="two", built=(RELEASE_CONFIGURATION, PARANOID), extras=(SAY,)),
         Configured(id="plain", built=(), extras=(SAY,)),
+        *(Configured(id="twice", built=(), scope=PerVariant(v), tags=TWICE_TAGS) for v in (GCC, CLANG)),
         Checkout(id="csCMake", url="file:///csCMake", ref="main", folder=PurePosixPath("csCMake")),
         Checkout(id="fmt", url="file:///fmt", ref="main", folder=PurePosixPath("src/fmt")),
         FMT_BUILD,
@@ -113,3 +116,4 @@ BUILDS_RECIPE = Recipe(
     extensions=(fakes,),
 )
 FMT = StepKey("build/fmt", PerVariant(NINJA))
+TWICE_GCC, TWICE_CLANG = StepKey("twice", PerVariant(GCC)), StepKey("twice", PerVariant(CLANG))

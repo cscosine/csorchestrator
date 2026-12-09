@@ -457,12 +457,16 @@ class MainWindow(QMainWindow):
         self.choices_button.setEnabled(idle)
         self.profile.setEnabled(idle)
         self.profile_button.setEnabled(idle)
-        usable = {value for value, _, _ in presentation.profile_actions(state)}
-        for value, action in self.profile_actions.items():
-            action.setEnabled(value in usable)
+        self._draw_profile_menu()
         self.stop_button.setEnabled(self.vm.running)
         self._draw_follow()
         self._draw_profiles()
+
+    def _draw_profile_menu(self) -> None:
+        """The Profile menu's entries that apply now (they follow the selection too)."""
+        usable = {value for value, _, _ in presentation.profile_actions(self.vm.state())}
+        for value, action in self.profile_actions.items():
+            action.setEnabled(value in usable)
 
     def _draw_follow(self) -> None:
         self.follow_button.blockSignals(True)
@@ -821,6 +825,14 @@ class MainWindow(QMainWindow):
                         presentation.ProfileAction.RENAME: self.vm.rename_profile,
                     }[action]
                     self._show(named(name))
+            case presentation.ProfileAction.SAVE_SELECTION:
+                name = self.ask_profile_name(presentation.NAME_PROMPTS[action])
+                if name:
+                    self._show(self.vm.save_selection(name, *self.vm.state().selected))
+            case presentation.ProfileAction.ADD:
+                self._show(self.vm.add_to_profile(*self.vm.state().selected))
+            case presentation.ProfileAction.REMOVE:
+                self._show(self.vm.remove_from_profile(*self.vm.state().selected))
             case presentation.ProfileAction.DELETE:
                 self._show(self.vm.delete_profile())
             case presentation.ProfileAction.DISCARD:
@@ -903,6 +915,7 @@ class MainWindow(QMainWindow):
         if not isinstance(keys, tuple) or keys == self.selected:  # the window's own move, or nothing new
             return
         self.vm.select(*keys)  # the user chose: the selection stays (Follow follows the run again)
+        self._draw_profile_menu()
         self.graph.show_selection(self.selected)
         self._draw_follow()
         self._draw_details()

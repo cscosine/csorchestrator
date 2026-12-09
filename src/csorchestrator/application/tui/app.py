@@ -533,15 +533,19 @@ class CsorchestratorTui(App[None]):
         self.query_one("#clean", Select).disabled = not idle
         self.query_one("#every-choice", Select).disabled = not idle
         self.query_one("#profile", Select).disabled = not idle
+        self.query_one("#profile-menu", Select).disabled = not idle
+        self._draw_profile_menu()
+        self._draw_profiles()
+        self.query_one("#stop", Button).disabled = not self.vm.running
+
+    def _draw_profile_menu(self) -> None:
+        """The Profile menu's entries that apply now (they follow the selection too)."""
         menu = self.query_one("#profile-menu", Select)
-        menu.disabled = not idle
-        entries = tuple((label, value) for value, label, _ in presentation.profile_actions(state))
+        entries = tuple((label, value) for value, label, _ in presentation.profile_actions(self.vm.state()))
         if entries != self._profile_menu:
             self._profile_menu = entries
             with menu.prevent(Select.Changed):
                 menu.set_options(entries)
-        self._draw_profiles()
-        self.query_one("#stop", Button).disabled = not self.vm.running
 
     def _draw_profiles(self) -> None:
         """The profile picker: refreshed when a profile was saved, on the current one."""
@@ -856,6 +860,13 @@ class CsorchestratorTui(App[None]):
                 self._handle(self.vm.delete_profile())
             case presentation.ProfileAction.DISCARD:
                 self._handle(self.vm.discard_choices())
+            case presentation.ProfileAction.SAVE_SELECTION:
+                selected = self.vm.state().selected
+                self._ask_name(presentation.NAME_PROMPTS[action], lambda name: self.vm.save_selection(name, *selected))
+            case presentation.ProfileAction.ADD:
+                self._handle(self.vm.add_to_profile(*self.vm.state().selected))
+            case presentation.ProfileAction.REMOVE:
+                self._handle(self.vm.remove_from_profile(*self.vm.state().selected))
             case _:  # pragma: no cover - mypy proves every action is matched
                 assert_never(action)
         self._choices_for = None
@@ -910,6 +921,7 @@ class CsorchestratorTui(App[None]):
         if keys is None or keys == self.selected:  # nothing new
             return
         self.vm.select(*keys)  # the user chose: the selection stays (f follows the run again)
+        self._draw_profile_menu()
         self._draw_graph()
         self._draw_details()
         self._draw_log()

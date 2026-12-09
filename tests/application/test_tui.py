@@ -420,3 +420,32 @@ def test_the_configurations_of_a_build(tmp_path: Path) -> None:
             assert not list(app.query(ConfigurationBox))
 
     asyncio.run(scenario())
+
+
+def test_the_selected_steps_in_a_profile(tmp_path: Path) -> None:
+    """The Profile menu saves the selected steps as a profile, then adds steps to it."""
+    session = builds_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            menu = app.query_one("#profile-menu", Select)
+            app.query_one(Tree).move_cursor(app._step_nodes[builds.ONE])
+            await pilot.pause()
+            values = {str(v) for _, v in app._profile_menu}
+            assert ProfileAction.SAVE_SELECTION in values and ProfileAction.ADD not in values
+            menu.value = ProfileAction.SAVE_SELECTION.value
+            await pilot.pause()
+            assert isinstance(app.screen, NameScreen)
+            name = app.screen.query_one("#name", Input)
+            name.value = "mine"
+            await name.action_submit()
+            await _until(pilot, lambda: app.query_one("#profile", Select).value == "mine")
+            app.query_one(Tree).move_cursor(app._step_nodes[builds.TWO])
+            await pilot.pause()
+            assert ProfileAction.ADD in {str(v) for _, v in app._profile_menu}
+            menu.value = ProfileAction.ADD.value
+            await _until(pilot, lambda: app.vm.state().unsaved)
+            assert ProfileAction.REMOVE in {str(v) for _, v in app._profile_menu}
+
+    asyncio.run(scenario())

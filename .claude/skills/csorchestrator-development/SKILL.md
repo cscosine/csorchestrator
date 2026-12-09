@@ -75,6 +75,9 @@ foundation    file system, git, hashing, processes
 - The configurations of the step commands: `RunViewModel.configurations_form` / `set_configuration` (the session's
   toggles; retry and the extras run on those on). A row's recipe, disk and last-run parts are `StepRow.fresh()`: a
   new field of that kind goes there, or a plan or a past run drops it.
+- Profiles composed in the UIs: `save_selection`, `add_to_profile`, `remove_from_profile` edit the current
+  profile's selections in the session (`_edits`, applied by `_edited()` and `_plan`, unsaved like the checkout
+  choices, dropped by Discard, Save and another profile); `ViewState.addable` / `removable` drive the menu.
 - A kind's rules: `validate` (the step), `validate_against` (the recipe), `validate_run` (one action on the
   configurations a profile asks: e.g. a partial `delete-build` of a multi-config build refused).
 - `CsCMakeBuild` (`domain.cscmake_build`): a csCMake project in one variant (csCMake's folders, presets and

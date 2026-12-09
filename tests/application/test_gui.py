@@ -391,3 +391,25 @@ def test_the_configurations_of_a_build(qt: QApplication, tmp_path: Path) -> None
     qt.processEvents()
     assert not [b for b in window.findChildren(QCheckBox) if b.objectName().startswith("configuration-")]
     window.close()
+
+
+def test_the_selected_steps_in_a_profile(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Profile menu saves the selected steps as a profile, then adds and removes steps of it."""
+    window = MainWindow(builds_session(tmp_path))
+    window.show()
+    actions = window.profile_actions
+    window.tree.setCurrentItem(window._items[builds.ONE])
+    qt.processEvents()
+    assert actions[ProfileAction.SAVE_SELECTION].isEnabled() and not actions[ProfileAction.ADD].isEnabled()
+    monkeypatch.setattr(window, "ask_profile_name", lambda prompt: "mine")
+    actions[ProfileAction.SAVE_SELECTION].trigger()
+    _until(qt, lambda: window.profile.currentText() == "mine")
+    assert actions[ProfileAction.REMOVE].isEnabled() and not actions[ProfileAction.ADD].isEnabled()
+    window.tree.setCurrentItem(window._items[builds.TWO])
+    qt.processEvents()
+    assert actions[ProfileAction.ADD].isEnabled() and not actions[ProfileAction.REMOVE].isEnabled()
+    actions[ProfileAction.ADD].trigger()
+    _until(qt, lambda: window.vm.state().unsaved)
+    assert actions[ProfileAction.REMOVE].isEnabled() and actions[ProfileAction.SAVE].isEnabled()
+    window.vm.discard_choices()  # nothing to ask on closing
+    window.close()
