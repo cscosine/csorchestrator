@@ -6,7 +6,15 @@ from csorchestrator.backends.github_cscmake import GitHubCsCMakeCode, cscmake_fr
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.cscmake_build import FRESH, RUN, THE_PROJECT, CsCMakeBuild, FromCheckout, name_sources
+from csorchestrator.domain.cscmake_build import (
+    FRESH,
+    RUN,
+    THE_PROJECT,
+    BuildOrder,
+    CsCMakeBuild,
+    FromCheckout,
+    name_sources,
+)
 from csorchestrator.domain.plan import Plan, make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
@@ -45,22 +53,45 @@ def test_a_build_is_a_workflow_step_per_command_in_its_checkout() -> None:
     build = cscmake.build(id="build/fmt", source=FromCheckout("fmt"), variant=LINUX, configurations=(DEBUG, RELEASE))
     result, steps = _fragment(build, RUN, (DEBUG,))
     v = LINUX.name
-    runs = [f"cmake --preset {v}-debug", f"cmake --build --preset build-{v}-debug"]
-    runs += [f"cmake --build --preset install-{v}-debug", f"ctest --preset test-{v}-debug"]
     common = {"shell": "bash", "working-directory": "src/fmt"}
     assert result.ok and steps == [
-        {"name": "build/fmt: configure debug", **common, "run": runs[0]},
-        {"name": "build/fmt: debug (build, install, test)", **common, "run": "\n".join(runs[1:])},
+        {"name": "build/fmt: configure debug", **common, "run": f"cmake --preset {v}-debug"},
+        {"name": "build/fmt: build debug", **common, "run": f"cmake --build --preset build-{v}-debug"},
+        {"name": "build/fmt: install debug", **common, "run": f"cmake --build --preset install-{v}-debug"},
+        {"name": "build/fmt: test debug", **common, "run": f"ctest --preset test-{v}-debug"},
     ]
 
 
-def test_a_multi_config_build_configures_once_then_a_step_per_configuration() -> None:
+def test_a_multi_config_build_configures_once_then_goes_phase_by_phase() -> None:
     build = cscmake.build(id="build/fmt", source=FromCheckout("fmt"), variant=XCODE, configurations=(DEBUG, RELEASE))
     result, steps = _fragment(build, RUN, (DEBUG, RELEASE))
     assert result.ok and [s["name"] for s in steps] == [  # type: ignore[index]
         "build/fmt: configure",
-        "build/fmt: debug (build, install, test)",
-        "build/fmt: release (build, install, test)",
+        "build/fmt: build debug",
+        "build/fmt: build release",
+        "build/fmt: install debug",
+        "build/fmt: install release",
+        "build/fmt: test debug",
+        "build/fmt: test release",
+    ]
+
+
+def test_a_build_by_configuration_is_in_its_order_in_the_workflow() -> None:
+    build = cscmake.build(
+        id="build/fmt",
+        source=FromCheckout("fmt"),
+        variant=LINUX,
+        configurations=(DEBUG, RELEASE),
+        order=BuildOrder.BY_CONFIGURATION,
+    )
+    result, steps = _fragment(build, RUN, (DEBUG, RELEASE))
+    assert result.ok and [s["name"] for s in steps][2:] == [  # type: ignore[index]
+        "build/fmt: build debug",
+        "build/fmt: install debug",
+        "build/fmt: test debug",
+        "build/fmt: build release",
+        "build/fmt: install release",
+        "build/fmt: test release",
     ]
 
 

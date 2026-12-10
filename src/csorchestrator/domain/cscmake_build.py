@@ -19,7 +19,9 @@ csCMake layout that finds the workspace from it:
   ``<project>/_csw`` (the applications).
 
 The presets of each configuration are named by the recipe (``toolbox.cscmake`` names csCMake's). The step's actions
-run in the order it declares them, whatever the order a profile names them in.
+run in the order it declares them, whatever the order a profile names them in. Its ``run`` runs its configurations in
+the build's ``BuildOrder``: phase by phase (every configuration built before any is tested) or one configuration after
+the other.
 """
 
 import dataclasses
@@ -102,6 +104,7 @@ class BuildSetting(StrEnum):
     SOURCE = "source"
     VARIANT = "variant"
     CONFIGURATIONS = "configurations"
+    ORDER = "order"
     CONFIGURE = "configure"
     BUILD = "build"
     INSTALL = "install"
@@ -117,6 +120,16 @@ class Tool(Enum):
 
 
 _PRESET = "--preset"
+
+
+class BuildOrder(Enum):
+    """The order of the commands of a build's ``run`` on several configurations, after the configures."""
+
+    BY_PHASE = "by-phase"
+    """Every configuration built, then every one installed, then tested: every compile error before the time of the
+    tests (a long build)."""
+    BY_CONFIGURATION = "by-configuration"
+    """One configuration built, installed and tested, then the next."""
 
 
 class Phase(Enum):
@@ -160,15 +173,6 @@ def _build(phase: Phase, presets: ConfigurationPresets, preset: str, *more: str)
     return Command(Tool.CMAKE, ("--build", _PRESET, preset, *more), phase, presets.configuration)
 
 
-def _run_all(presets: ConfigurationPresets) -> tuple[Command, ...]:
-    """Build, install and test one configuration (its build folder configured)."""
-    return (
-        _build(Phase.BUILD, presets, presets.build),
-        _build(Phase.INSTALL, presets, presets.install),
-        _test(presets),
-    )
-
-
 def _test(presets: ConfigurationPresets) -> Command:
     return Command(Tool.CTEST, (_PRESET, presets.test), Phase.TEST, presets.configuration)
 
@@ -184,7 +188,7 @@ class CsCMakeCode(StrEnum):
     DELETE_SHARED = "cscmake.delete.shared"
 
 
-RUN = Action(name=DEFAULT_ACTION.name, description="configure, build, install, then test each configuration")
+RUN = Action(name=DEFAULT_ACTION.name, description="configure, build, install, then test (in the build's order)")
 CONFIGURE = Action(name="configure", description="configure the build folder (cmake --preset)")
 FRESH = Action(name="fresh", description="configure from an empty cache (cmake --preset --fresh; the objects kept)")
 BUILD = Action(name="build", description="build (configured first only when the build folder has no cache)")
@@ -205,12 +209,14 @@ DELETE_INSTALL = Action(
 
 @dataclass(frozen=True, kw_only=True)
 class CsCMakeBuild(Step):
-    """``source``: what is built. ``presets``: per configuration, in the order they run. ``source_name``: the source
-    folder's name (``${sourceDirName}``), named before the plan by ``name_sources``. The scope is the variant
-    (``PerVariant``, a build variant: its ``platform``)."""
+    """``source``: what is built. ``presets``: per configuration, in the order they run. ``order``: the order of the
+    ``run`` commands on several configurations. ``source_name``: the source folder's name (``${sourceDirName}``),
+    named before the plan by ``name_sources``. The scope is the variant (``PerVariant``, a build variant: its
+    ``platform``)."""
 
     source: BuildSource
     presets: tuple[ConfigurationPresets, ...]
+    order: BuildOrder = BuildOrder.BY_PHASE
     source_name: str | None = None
     group: str | None = Area.BUILD.value
     default: Action = RUN
@@ -399,14 +405,15 @@ class CsCMakeBuild(Step):
         )
 
     def settings(self) -> tuple[tuple[str, str], ...]:
-        """By ``BuildSetting``: the source, the variant, the configurations, their configure presets, the build and
-        install folders."""
+        """By ``BuildSetting``: the source, the variant, the configurations and their order, their configure presets,
+        the build and install folders."""
         configurations = self.configurations()
         presets = dict.fromkeys(self.presets_of(c).configure for c in configurations)
         return (
             (BuildSetting.SOURCE, f"{self.source.describe()} ({self.source_name})"),
             (BuildSetting.VARIANT, self.variant.name if self.variant is not None else ""),
             (BuildSetting.CONFIGURATIONS, describe_configurations(configurations)),
+            (BuildSetting.ORDER, self.order.value),
             (BuildSetting.CONFIGURE, ", ".join(presets)),
             (BuildSetting.BUILD, ", ".join(str(f) for f in self.build_folders(configurations))),
             (BuildSetting.INSTALL, str(self.install_folder)),
@@ -434,14 +441,7 @@ def commands(
         return [_configure(step, p) for p in {p.configure: p for p in missing}.values()]
 
     if action == RUN:
-        return (
-            *configure_all(),
-            *(
-                c
-                for p in each
-                for c in (_build(Phase.BUILD, p, p.build), _build(Phase.INSTALL, p, p.install), _test(p))
-            ),
-        )
+        return (*configure_all(), *_run(step.order, each))
     if action in (CONFIGURE, FRESH):
         return tuple(configure_all(fresh=action == FRESH))
     if action == BUILD:
@@ -454,6 +454,18 @@ def commands(
         built = [p for p in each if configured(_built_in(step, p.configuration))]
         return tuple(_build(Phase.CLEAN, p, p.build, "--target", "clean") for p in {p.build: p for p in built}.values())
     return None
+
+
+def _run(order: BuildOrder, each: Sequence[ConfigurationPresets]) -> tuple[Command, ...]:
+    """Build, install and test ``each`` (configured), in ``order``."""
+    phases: tuple[Callable[[ConfigurationPresets], Command], ...] = (
+        lambda p: _build(Phase.BUILD, p, p.build),
+        lambda p: _build(Phase.INSTALL, p, p.install),
+        _test,
+    )
+    if order is BuildOrder.BY_CONFIGURATION:
+        return tuple(phase(p) for p in each for phase in phases)
+    return tuple(phase(p) for phase in phases for p in each)
 
 
 def _built_in(step: CsCMakeBuild, configuration: Configuration) -> PurePosixPath:

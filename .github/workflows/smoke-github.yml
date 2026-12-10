@@ -81,13 +81,18 @@ jobs:
         shell: bash
         working-directory: src/eigen3
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/eigen3: release (build, install, test)"
+      - name: "build/eigen3: build release"
         shell: bash
         working-directory: src/eigen3
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-release
-          cmake --build --preset install-${{ matrix.variant }}-release
-          ctest --preset test-${{ matrix.variant }}-release
+        run: "cmake --build --preset build-${{ matrix.variant }}-release"
+      - name: "build/eigen3: install release"
+        shell: bash
+        working-directory: src/eigen3
+        run: "cmake --build --preset install-${{ matrix.variant }}-release"
+      - name: "build/eigen3: test release"
+        shell: bash
+        working-directory: src/eigen3
+        run: "ctest --preset test-${{ matrix.variant }}-release"
       - name: "build/fmt: configure debug"
         if: "${{ !matrix.multi_config }}"
         shell: bash
@@ -103,20 +108,30 @@ jobs:
         shell: bash
         working-directory: src/fmt
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt: debug (build, install, test)"
+      - name: "build/fmt: build debug"
         shell: bash
         working-directory: src/fmt
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-debug
-          cmake --build --preset install-${{ matrix.variant }}-debug
-          ctest --preset test-${{ matrix.variant }}-debug
-      - name: "build/fmt: release (build, install, test)"
+        run: "cmake --build --preset build-${{ matrix.variant }}-debug"
+      - name: "build/fmt: build release"
         shell: bash
         working-directory: src/fmt
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-release
-          cmake --build --preset install-${{ matrix.variant }}-release
-          ctest --preset test-${{ matrix.variant }}-release
+        run: "cmake --build --preset build-${{ matrix.variant }}-release"
+      - name: "build/fmt: install debug"
+        shell: bash
+        working-directory: src/fmt
+        run: "cmake --build --preset install-${{ matrix.variant }}-debug"
+      - name: "build/fmt: install release"
+        shell: bash
+        working-directory: src/fmt
+        run: "cmake --build --preset install-${{ matrix.variant }}-release"
+      - name: "build/fmt: test debug"
+        shell: bash
+        working-directory: src/fmt
+        run: "ctest --preset test-${{ matrix.variant }}-debug"
+      - name: "build/fmt: test release"
+        shell: bash
+        working-directory: src/fmt
+        run: "ctest --preset test-${{ matrix.variant }}-release"
       - name: "build/fmt-eigen: configure release"
         if: "${{ !matrix.multi_config }}"
         shell: bash
@@ -127,10 +142,15 @@ jobs:
         shell: bash
         working-directory: src/fmt-eigen
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt-eigen: release (build, install, test)"
+      - name: "build/fmt-eigen: build release"
         shell: bash
         working-directory: src/fmt-eigen
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-release
-          cmake --build --preset install-${{ matrix.variant }}-release
-          ctest --preset test-${{ matrix.variant }}-release
+        run: "cmake --build --preset build-${{ matrix.variant }}-release"
+      - name: "build/fmt-eigen: install release"
+        shell: bash
+        working-directory: src/fmt-eigen
+        run: "cmake --build --preset install-${{ matrix.variant }}-release"
+      - name: "build/fmt-eigen: test release"
+        shell: bash
+        working-directory: src/fmt-eigen
+        run: "ctest --preset test-${{ matrix.variant }}-release"

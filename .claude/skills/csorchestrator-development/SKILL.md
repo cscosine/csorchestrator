@@ -90,8 +90,8 @@ foundation    file system, git, hashing, processes
   `<workspace>/src/<name>` (layout `src`) or the project itself (layout `standalone`, workspace
   `<project>/_csw`), included from csCMake's `presets/layout/` or defined by the project itself (a fork: its own
   `cscmake-project-setup`, the layout read from its `CSCMAKE_WORKSPACE_ROOT`, `backends.local_cscmake.read_layout`);
-  its commands built once
-  (`domain.cscmake_build.commands`), run locally (`backends.local_cscmake`) or written as workflow steps
+  its commands built once, in the build's `BuildOrder`
+  (`domain.cscmake_build.commands`), run locally (`backends.local_cscmake`) or written as workflow steps, one per command
   (`backends.github_cscmake`); csCMake's naming in `toolbox.cscmake`. The sources are named before the plan
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).

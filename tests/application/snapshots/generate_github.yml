@@ -61,17 +61,27 @@ jobs:
         shell: bash
         working-directory: src/fmt
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt: debug (build, install, test)"
+      - name: "build/fmt: build debug"
         shell: bash
         working-directory: src/fmt
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-debug
-          cmake --build --preset install-${{ matrix.variant }}-debug
-          ctest --preset test-${{ matrix.variant }}-debug
-      - name: "build/fmt: release (build, install, test)"
+        run: "cmake --build --preset build-${{ matrix.variant }}-debug"
+      - name: "build/fmt: build release"
         shell: bash
         working-directory: src/fmt
-        run: |-
-          cmake --build --preset build-${{ matrix.variant }}-release
-          cmake --build --preset install-${{ matrix.variant }}-release
-          ctest --preset test-${{ matrix.variant }}-release
+        run: "cmake --build --preset build-${{ matrix.variant }}-release"
+      - name: "build/fmt: install debug"
+        shell: bash
+        working-directory: src/fmt
+        run: "cmake --build --preset install-${{ matrix.variant }}-debug"
+      - name: "build/fmt: install release"
+        shell: bash
+        working-directory: src/fmt
+        run: "cmake --build --preset install-${{ matrix.variant }}-release"
+      - name: "build/fmt: test debug"
+        shell: bash
+        working-directory: src/fmt
+        run: "ctest --preset test-${{ matrix.variant }}-debug"
+      - name: "build/fmt: test release"
+        shell: bash
+        working-directory: src/fmt
+        run: "ctest --preset test-${{ matrix.variant }}-release"

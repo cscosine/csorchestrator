@@ -17,6 +17,7 @@ from csorchestrator.domain.cscmake_build import (
     RUN,
     TEST,
     THE_PROJECT,
+    BuildOrder,
     CsCMakeBuild,
     CsCMakeCode,
     FromCheckout,
@@ -186,9 +187,13 @@ def test_its_actions_run_in_its_order_whatever_the_profile_says() -> None:
 
 
 def _words(
-    action: object, configurations: tuple[Configuration, ...], cached: bool = False, multi: bool = False
+    action: object,
+    configurations: tuple[Configuration, ...],
+    cached: bool = False,
+    multi: bool = False,
+    order: BuildOrder = BuildOrder.BY_PHASE,
 ) -> list[str]:
-    build = _one(_build(MULTI if multi else NINJA))
+    build = _one(_build(MULTI if multi else NINJA, order=order))
     planned = commands(build, action, configurations, lambda _: cached)  # type: ignore[arg-type]
     assert planned is not None
     return [" ".join(c.words) for c in planned]
@@ -213,15 +218,43 @@ def test_the_commands_of_each_action() -> None:
     assert commands(_one(_build()), DELETE, (DEBUG,), lambda _: True) is None
 
 
+def test_a_run_goes_phase_by_phase_every_configuration_built_before_any_is_tested() -> None:
+    v = NINJA.name
+    assert _words(RUN, (DEBUG, RELEASE)) == [
+        f"cmake --preset {v}-debug",
+        f"cmake --preset {v}-release",
+        f"cmake --build --preset build-{v}-debug",
+        f"cmake --build --preset build-{v}-release",
+        f"cmake --build --preset install-{v}-debug",
+        f"cmake --build --preset install-{v}-release",
+        f"ctest --preset test-{v}-debug",
+        f"ctest --preset test-{v}-release",
+    ]
+
+
+def test_a_run_by_configuration_finishes_one_before_the_next() -> None:
+    v = NINJA.name
+    assert _words(RUN, (DEBUG, RELEASE), order=BuildOrder.BY_CONFIGURATION) == [
+        f"cmake --preset {v}-debug",
+        f"cmake --preset {v}-release",
+        f"cmake --build --preset build-{v}-debug",
+        f"cmake --build --preset install-{v}-debug",
+        f"ctest --preset test-{v}-debug",
+        f"cmake --build --preset build-{v}-release",
+        f"cmake --build --preset install-{v}-release",
+        f"ctest --preset test-{v}-release",
+    ]
+
+
 def test_a_multi_config_generator_configures_once() -> None:
     m = MULTI.name
     assert _words(RUN, (DEBUG, RELEASE), multi=True) == [
         f"cmake --preset {m}",
         f"cmake --build --preset build-{m}-debug",
-        f"cmake --build --preset install-{m}-debug",
-        f"ctest --preset test-{m}-debug",
         f"cmake --build --preset build-{m}-release",
+        f"cmake --build --preset install-{m}-debug",
         f"cmake --build --preset install-{m}-release",
+        f"ctest --preset test-{m}-debug",
         f"ctest --preset test-{m}-release",
     ]
     assert _words(BUILD, (DEBUG, RELEASE), multi=True) == [
@@ -236,6 +269,7 @@ def test_settings() -> None:
         "source": "checkout 'fmt' (fmt)",
         "variant": NINJA.name,
         "configurations": "debug, release",
+        "order": "by-phase",
         "configure": f"{NINJA.name}-debug, {NINJA.name}-release",
         "build": f"build/{NINJA.name}/fmt/debug, build/{NINJA.name}/fmt/release",
         "install": f"install/{NINJA.name}/fmt",

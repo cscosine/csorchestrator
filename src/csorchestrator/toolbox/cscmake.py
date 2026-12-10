@@ -12,7 +12,7 @@
 from collections.abc import Sequence
 
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.cscmake_build import BuildSource, ConfigurationPresets, CsCMakeBuild
+from csorchestrator.domain.cscmake_build import BuildOrder, BuildSource, ConfigurationPresets, CsCMakeBuild
 from csorchestrator.domain.platform import (
     Architecture,
     ArchitectureVariant,
@@ -84,15 +84,18 @@ def build(
     needs: tuple[str, ...] = (),
     title: str = "",
     tags: frozenset[str] = frozenset(),
+    order: BuildOrder = BuildOrder.BY_PHASE,
 ) -> CsCMakeBuild:
     """A build of ``source`` in ``variant`` with csCMake's presets. ``cscmake``: the step that puts csCMake in
-    ``<workspace>/csCMake`` (a need); ``needs``: the builds it needs, in the same variant."""
+    ``<workspace>/csCMake`` (a need); ``needs``: the builds it needs, in the same variant; ``order``: its
+    configurations phase by phase (every one built before any is tested) or one after the other."""
     return CsCMakeBuild(
         id=id,
         title=title,
         tags=tags,
         source=source,
         presets=tuple(presets(variant, c) for c in configurations),
+        order=order,
         scope=PerVariant(variant),
         needs=(*((cscmake,) if cscmake is not None else ()), *needs),
     )
