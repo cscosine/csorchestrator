@@ -3,6 +3,7 @@ from pathlib import Path
 
 from csorchestrator.backends.backend import RunInfo
 from csorchestrator.backends.github import Fragment, GitHubBackend, GitHubContext, GitHubRun
+from csorchestrator.domain.claims import ClaimTable
 from csorchestrator.domain.events import RunEvent, RunFinished, Status, StepFinished
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import make_plan
@@ -12,6 +13,7 @@ from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
 from csorchestrator.engine.guard import EngineCode
+from csorchestrator.foundation.cancel import CancellationToken
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,3 +70,21 @@ def test_a_fault_in_a_github_handler_is_a_report_not_a_crash(tmp_path: Path) -> 
     (diagnostic,) = finished.diagnostics
     assert diagnostic.code is EngineCode.INTERNAL_ERROR and "a bug in a fragment" in diagnostic.message
     assert diagnostic.hint is not None and Path(diagnostic.hint.removeprefix("bug report: ")).is_file()
+
+
+def test_the_fragments_in_the_order_of_the_plan_whatever_order_they_came_in(tmp_path: Path) -> None:
+    """Steps independent of each other run at the same time and finish in any order: the workflow keeps the plan's."""
+    plan = make_plan([Hello(id="a", who="you"), Hello(id="b", who="me")], ALL).value
+    assert plan is not None
+    info = RunInfo(
+        run_id="r",
+        plan=plan,
+        workspace=tmp_path,
+        token=CancellationToken(),
+        publish=lambda event: None,
+        claims=ClaimTable(),
+    )
+    run = GitHubRun(info)
+    for step in reversed(plan.entries):
+        run.add(Fragment(step=step.step.key, action="run", workflow_steps=()))
+    assert [f.step for f in run.fragments] == [StepKey("a"), StepKey("b")]

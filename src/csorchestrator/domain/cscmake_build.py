@@ -119,28 +119,58 @@ class Tool(Enum):
 _PRESET = "--preset"
 
 
+class Phase(Enum):
+    """What a command does, for its name (a workflow step's)."""
+
+    CONFIGURE = "configure"
+    BUILD = "build"
+    INSTALL = "install"
+    TEST = "test"
+    CLEAN = "clean"
+
+
 @dataclass(frozen=True)
 class Command:
-    """One command of a build action, run in the source folder."""
+    """One command of a build action, run in the source folder. ``configuration``: the one it is for; ``None``: a
+    multi-config generator's configure, of every configuration."""
 
     tool: Tool
     args: tuple[str, ...]
+    phase: Phase
+    configuration: Configuration | None = None
 
     @property
     def words(self) -> tuple[str, ...]:
         return (self.tool.value, *self.args)
 
+    @property
+    def title(self) -> str:
+        """``build debug``, ``configure`` (every configuration)."""
+        return self.phase.value + (f" {self.configuration.name}" if self.configuration is not None else "")
 
-def _configure(presets: ConfigurationPresets, *, fresh: bool = False) -> Command:
-    return Command(Tool.CMAKE, (_PRESET, presets.configure, *(("--fresh",) if fresh else ())))
+
+def _configure(step: "CsCMakeBuild", presets: ConfigurationPresets, *, fresh: bool = False) -> Command:
+    configuration = None if step.multi_config else presets.configuration
+    return Command(
+        Tool.CMAKE, (_PRESET, presets.configure, *(("--fresh",) if fresh else ())), Phase.CONFIGURE, configuration
+    )
 
 
-def _build(preset: str, *more: str) -> Command:
-    return Command(Tool.CMAKE, ("--build", _PRESET, preset, *more))
+def _build(phase: Phase, presets: ConfigurationPresets, preset: str, *more: str) -> Command:
+    return Command(Tool.CMAKE, ("--build", _PRESET, preset, *more), phase, presets.configuration)
+
+
+def _run_all(presets: ConfigurationPresets) -> tuple[Command, ...]:
+    """Build, install and test one configuration (its build folder configured)."""
+    return (
+        _build(Phase.BUILD, presets, presets.build),
+        _build(Phase.INSTALL, presets, presets.install),
+        _test(presets),
+    )
 
 
 def _test(presets: ConfigurationPresets) -> Command:
-    return Command(Tool.CTEST, (_PRESET, presets.test))
+    return Command(Tool.CTEST, (_PRESET, presets.test), Phase.TEST, presets.configuration)
 
 
 class CsCMakeCode(StrEnum):
@@ -396,26 +426,33 @@ def commands(
     configures = tuple(dict.fromkeys(p.configure for p in each))
 
     def configure_all(fresh: bool = False) -> list[Command]:
-        return [_configure(next(p for p in each if p.configure == name), fresh=fresh) for name in configures]
+        return [_configure(step, next(p for p in each if p.configure == name), fresh=fresh) for name in configures]
 
     def configured_first() -> list[Command]:
         """The configures of the build folders without a cache, each once."""
         missing = [p for p in each if not configured(_built_in(step, p.configuration))]
-        return [_configure(p) for p in {p.configure: p for p in missing}.values()]
+        return [_configure(step, p) for p in {p.configure: p for p in missing}.values()]
 
     if action == RUN:
-        return (*configure_all(), *(c for p in each for c in (_build(p.build), _build(p.install), _test(p))))
+        return (
+            *configure_all(),
+            *(
+                c
+                for p in each
+                for c in (_build(Phase.BUILD, p, p.build), _build(Phase.INSTALL, p, p.install), _test(p))
+            ),
+        )
     if action in (CONFIGURE, FRESH):
         return tuple(configure_all(fresh=action == FRESH))
     if action == BUILD:
-        return (*configured_first(), *(_build(p.build) for p in each))
+        return (*configured_first(), *(_build(Phase.BUILD, p, p.build) for p in each))
     if action == INSTALL:
-        return (*configured_first(), *(_build(p.install) for p in each))
+        return (*configured_first(), *(_build(Phase.INSTALL, p, p.install) for p in each))
     if action == TEST:
         return tuple(_test(p) for p in each)
     if action == CLEAN:
         built = [p for p in each if configured(_built_in(step, p.configuration))]
-        return tuple(_build(p.build, "--target", "clean") for p in {p.build: p for p in built}.values())
+        return tuple(_build(Phase.CLEAN, p, p.build, "--target", "clean") for p in {p.build: p for p in built}.values())
     return None
 
 

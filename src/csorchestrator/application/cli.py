@@ -26,6 +26,7 @@ from typing import TextIO, assert_never
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.builds import build_states
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
+from csorchestrator.application.generate import Target, generate_github, workflow_path
 from csorchestrator.application.graph import layer_lines, layout, mermaid
 from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
@@ -37,7 +38,7 @@ from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
-from csorchestrator.engine.guard import internal_error, write_bug_report
+from csorchestrator.engine.guard import csorchestrator_version, internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
 from csorchestrator.engine.move_workspace import apply_move, place_of, plan_move
 from csorchestrator.engine.run_record import StepOutcome
@@ -49,6 +50,7 @@ class ExitCode(IntEnum):
     OK = 0
     FAILED = 1  # the run failed
     INVALID = 2  # nothing ran: the command line, the recipe, the profile or the plan is wrong
+    CHANGED = 3  # generate --check: the file was out of date (written anew)
     INTERNAL = 70  # a csorchestrator bug: see the bug report
     INTERRUPTED = 130  # stopped on request (Ctrl-C)
 
@@ -95,6 +97,7 @@ def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitC
 
 
 _MARKS = {Selected: "+", Skipped: "-", Reused: "="}
+STANDARD_OUTPUT = "-"
 
 
 def _destructive(action: Action) -> str:
@@ -172,6 +175,29 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         "in every variant or the ones named (common steps are in every variant).",
     ]
     print("\n".join(lines), file=console.out, flush=True)
+    return ExitCode.OK
+
+
+def _generate(console: _Console, args: argparse.Namespace) -> ExitCode:
+    """The workflow of a profile: written to the project's ``.github/workflows`` (or ``--output``)."""
+    generated = generate_github(console.session, args.profile, csorchestrator_version())
+    console.report(generated.diagnostics)
+    if generated.value is None:
+        return ExitCode.INVALID
+    if args.output == STANDARD_OUTPUT:
+        console.out.write(generated.value)
+        return ExitCode.OK
+    path = Path(args.output) if args.output else console.session.project / workflow_path(console.session)
+    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    if before == generated.value:
+        print(f"{path} is up to date", file=console.out)
+        return ExitCode.OK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(generated.value, encoding="utf-8", newline="\n")
+    print(f"wrote {path}", file=console.out)
+    if args.check:  # a pre-commit hook: the file changed, the commit stops for it to be added
+        print(f"{path} was out of date: written anew, add it", file=console.err)
+        return ExitCode.CHANGED
     return ExitCode.OK
 
 
@@ -379,6 +405,17 @@ def _parser() -> argparse.ArgumentParser:
         "diagram (with -p: what the profile runs)",
     )
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
+    generate = commands.add_parser("generate", help="a CI workflow of a profile, from the recipe (offline)")
+    generate.add_argument("target", choices=[t.value for t in Target], help="github: a GitHub Actions workflow")
+    generate.add_argument("-p", "--profile", default=ALL.name, help=f"the profile it runs (default: {ALL.name})")
+    generate.add_argument(
+        "-o",
+        "--output",
+        help="the file to write, - for the standard output (default: .github/workflows/<recipe>.yml in the project)",
+    )
+    generate.add_argument(
+        "--check", action="store_true", help=f"exit {ExitCode.CHANGED.value} when the file was out of date (a hook)"
+    )
     clean_area = commands.add_parser("clean", help="delete an area of the workspace: the plan first, then asked")
     clean_area.add_argument(
         "area",
@@ -480,6 +517,8 @@ def _command(
         return _run(console, args, confirm)
     if args.command == "status":
         return _status(console)
+    if args.command == "generate":
+        return _generate(console, args)
     return _describe(console, args)
 
 

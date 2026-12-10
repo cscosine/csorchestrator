@@ -1,6 +1,7 @@
 """The GitHub backend: each handler adds the workflow steps of its step to the run, as fragments; S7 assembles them
 into the workflow (jobs, matrix, release). Nothing runs here: a handler describes what GitHub will run."""
 
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -27,7 +28,21 @@ class GitHubRun(BackendRun["GitHubContext"]):
 
     def __init__(self, info: RunInfo) -> None:
         self.info = info
-        self.fragments: list[Fragment] = []
+        self._added: list[Fragment] = []
+        self._lock = threading.Lock()  # steps independent of each other run at the same time
+
+    def add(self, fragment: Fragment) -> None:
+        with self._lock:
+            self._added.append(fragment)
+
+    @property
+    def fragments(self) -> list[Fragment]:
+        """In the order of the plan whatever order the steps ran in (concurrent ones finish in any): the same plan,
+        the same workflow. A step's own fragments in the order it added them."""
+        order = {entry.step.key: i for i, entry in enumerate(self.info.plan.entries)}
+        with self._lock:
+            added = list(self._added)
+        return sorted(added, key=lambda f: order.get(f.step, len(order)))
 
     def context(self, step: Step, action: Action, configurations: tuple[Configuration, ...] = ()) -> "GitHubContext":
         return GitHubContext(info=self.info, step=step, action=action, configurations=configurations, run_state=self)
@@ -48,9 +63,7 @@ class GitHubContext(StepContext):
 
     def add(self, *workflow_steps: WorkflowStep) -> None:
         """Add workflow steps for this action of this step."""
-        self.run_state.fragments.append(
-            Fragment(step=self.step.key, action=self.action.name, workflow_steps=tuple(workflow_steps))
-        )
+        self.run_state.add(Fragment(step=self.step.key, action=self.action.name, workflow_steps=tuple(workflow_steps)))
 
 
 class GitHubBackend(Backend[GitHubContext]):

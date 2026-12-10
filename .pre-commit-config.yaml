@@ -83,6 +83,13 @@ repos:
         additional_dependencies:
         - ".[dev]"
         pass_filenames: false
+      - id: smoke-github-workflow
+        name: The GitHub smoke workflow, regenerated
+        # the project's csorchestrator (the venv's, these sources): a generator change comes with its new YAML
+        entry: csorchestrator --recipe tests/github_smoke/github_smoke.py generate github --check -o .github/workflows/smoke-github.yml
+        language: system
+        files: ^(src/csorchestrator/|tests/github_smoke/|\.github/workflows/smoke-github\.yml$)
+        pass_filenames: false
   # --- project: end ---
 
   # the final check, always last (template)

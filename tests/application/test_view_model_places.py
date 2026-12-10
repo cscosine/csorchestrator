@@ -34,17 +34,21 @@ def test_the_places_of_the_project_and_of_a_build(tmp_path: Path) -> None:
     rows = vm.state().rows
     build = next(k for k, r in rows.items() if r.label.startswith("build/smokeA"))
     places = vm.places(build)
+    platform = smoke_recipe.host_variant().platform  # the smoke builds are in the host's variant
+    assert platform is not None
+    # a folder per configuration; a multi-config generator (Visual Studio on Windows): one for all of them
+    configurations = [None] if platform.generator.multi_config else [Configuration("debug"), Configuration("release")]
+    builds = [p for p in places if p.kind is PlaceKind.BUILD]
     assert [p.kind for p in places] == [
         PlaceKind.SOURCES,
-        PlaceKind.BUILD,
-        PlaceKind.BUILD,
+        *(PlaceKind.BUILD for _ in configurations),
         PlaceKind.INSTALL,
         PlaceKind.DEPLOY,
     ]
     sources = workspace.path / "src" / "smokeA"
     assert places[0].path == sources and not places[0].there and places[0].tools == ()
-    assert [p.configuration for p in places[1:3]] == [Configuration("debug"), Configuration("release")]
-    assert all(p.source == sources and p.variant is not None and p.variant in str(p.path) for p in places[1:3])
+    assert [p.configuration for p in builds] == configurations
+    assert all(p.source == sources and p.variant is not None and p.variant in str(p.path) for p in builds)
     checkout = next(k for k, r in rows.items() if r.label == "smokeA")
     assert [p.path for p in vm.places(checkout)] == [sources]
     missing = vm.open_place(Tool.FOLDER, places[1])

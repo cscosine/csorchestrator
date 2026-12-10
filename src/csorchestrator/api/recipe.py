@@ -4,6 +4,7 @@ own step kinds; the project API (S6) builds it from repositories, providers and 
 from dataclasses import dataclass
 
 from csorchestrator.api.extension import Extension
+from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.step import Step
@@ -18,3 +19,5 @@ class Recipe:
     profiles: tuple[Profile, ...] = ()
     """The project's own profiles (committed), beside csorchestrator's and the developer's."""
     rules: tuple[PlanRule, ...] = ()
+    triggers: Triggers = ON_DEMAND
+    """When its generated GitHub workflow runs (``generate github``): on demand only by default."""

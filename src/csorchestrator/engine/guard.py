@@ -25,7 +25,7 @@ class EngineCode(StrEnum):
     BUG_REPORT_UNWRITTEN = "internal.bug-report"
 
 
-def _csorchestrator_version() -> str:
+def csorchestrator_version() -> str:
     try:
         return version("csorchestrator")
     except PackageNotFoundError:  # pragma: no cover - running from a source tree without installing
@@ -50,7 +50,7 @@ def write_bug_report(
             "",
             f"where: {where}",
             f"error: {type(error).__name__}: {error}",
-            f"csorchestrator: {_csorchestrator_version()}",
+            f"csorchestrator: {csorchestrator_version()}",
             f"python: {sys.version.split()[0]} ({platform.python_implementation()})",
             f"host: {platform.platform()}",
             "",

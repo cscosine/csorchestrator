@@ -112,12 +112,15 @@ class Session:
         profile: Profile | None = None,
         mode: CheckoutMode | None = None,
         choices: Mapping[str, CheckoutChoice] | None = None,
+        *,
+        developer: bool = True,
     ) -> Result[tuple[Step, ...]]:
         """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, the
-        developer's file, the session's ``choices``."""
+        developer's file (``developer``: not for a generated workflow, the recipe's own), the session's
+        ``choices``."""
         layers = [
             dict(profile.checkouts if profile else ()),
-            dict(self.repos),
+            dict(self.repos) if developer else {},
             dict(choices or {}),
         ]
         merged: dict[str, CheckoutChoice] = {}
