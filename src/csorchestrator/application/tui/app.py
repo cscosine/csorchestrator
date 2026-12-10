@@ -12,6 +12,7 @@ its own thread and redraws what changed.
 from collections import deque
 from collections.abc import Callable, Sequence
 from enum import Enum
+from pathlib import Path
 from typing import ClassVar, assert_never
 
 from rich.console import Group, RenderableType
@@ -34,7 +35,7 @@ from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
-from csorchestrator.application.tui.dialogs import ConfirmScreen, MoveTo, NameScreen, WorkspaceScreen
+from csorchestrator.application.tui.dialogs import ConfirmScreen, MoveTo, NameScreen, PlacesScreen, WorkspaceScreen
 from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen
 from csorchestrator.application.tui.start import StartApp
@@ -204,6 +205,7 @@ class CsorchestratorTui(App[bool]):
                 ("g", "reread"),
                 ("q", "quit"),
                 ("w", "move_workspace"),
+                ("y", "copy_path"),
                 ("ctrl+o", "open_project"),
             )
         ),
@@ -1013,6 +1015,20 @@ class CsorchestratorTui(App[bool]):
 
         where = presentation.workspace_where(place, self.session.workspace)
         self.push_screen(WorkspaceScreen(where, home=place.linked), answered)
+
+    def action_copy_path(self) -> None:
+        """A folder of the project or of the selected step, its path copied (the terminal's clipboard: also over
+        ssh); the TUI opens no program of its own."""
+        places = self.vm.project_places()
+        if len(self.selected) == 1:
+            places += self.vm.places(self.selected[0])
+
+        def picked(path: Path | None) -> None:
+            if path is not None:
+                self.copy_to_clipboard(str(path))
+                self.notify(presentation.copied(path), markup=False)
+
+        self.push_screen(PlacesScreen(places), picked)
 
 
 def run_tui(session: Session | None) -> int:

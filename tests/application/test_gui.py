@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QCheckBox,
     QComboBox,
     QDialog,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-from csorchestrator.application import presentation  # noqa: E402
+from csorchestrator.application import presentation, view_model  # noqa: E402
 from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog  # noqa: E402
@@ -40,6 +41,7 @@ from csorchestrator.engine.clean import Kept  # noqa: E402
 from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
 from csorchestrator.engine.workspace_link import is_link  # noqa: E402
 from csorchestrator.toolbox import cscmake  # noqa: E402
+from csorchestrator.toolbox.opener import Launch, Tool  # noqa: E402
 from tests.application import shells as builds  # noqa: E402
 from tests.application.shells import (  # noqa: E402
     ALPHA,
@@ -525,4 +527,49 @@ def test_only_what_runs(qt: QApplication, tmp_path: Path) -> None:
     assert twice is not None and twice.isHidden() and not window._items[builds.ONE].isHidden()
     window.only_running_button.click()
     _until(qt, lambda: not window._items[builds.TWO].isHidden())
+    window.close()
+
+
+def _files_only(tool: Tool, folder: Path, **_: object) -> Launch | None:
+    """Only a file manager on this "host"."""
+    return Launch(("files", str(folder)), folder) if tool is Tool.FOLDER else None
+
+
+def test_the_folders_opened(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """File ▸ Open a folder: the project and the workspace; a step's Open ▾: its folders, each in the tools found
+    (started, never waited for) or its path copied."""
+    answers = Answers(monkeypatch)
+    window = MainWindow(builds_session(tmp_path))
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(window.vm, "_start_program", lambda command, cwd, env: started.append(tuple(command)))
+    monkeypatch.setattr(  # only a file manager on this "host"
+        view_model,
+        "launch_for",
+        lambda tool, folder, **_: Launch(("files", str(folder)), folder) if tool is Tool.FOLDER else None,
+    )
+    window.show()
+    window._draw_folders_menu()
+    assert [a.text() for a in window.folders_menu.actions()] == [
+        presentation.place_line(p) for p in window.vm.project_places()
+    ]
+    key = builds.FMT_BUILD.key
+    sources = window.vm.places(key)[0]
+    sources.path.mkdir(parents=True)
+    window.tree.setCurrentItem(window._items[key])
+    qt.processEvents()
+    button = window.open_button
+    assert button is not None and button.menu() is not None
+    menus = {a.text(): a.menu() for a in button.menu().actions()}
+    assert list(menus) == [presentation.place_line(p) for p in window.vm.places(key)]
+    menu = menus[presentation.place_line(window.vm.places(key)[0])]
+    assert isinstance(menu, QMenu)
+    of_sources = {a.text(): a for a in menu.actions()}
+    assert list(of_sources) == [presentation.TOOL_LABELS[Tool.FOLDER], presentation.COPY_PATH]
+    of_sources[presentation.COPY_PATH].trigger()
+    assert QApplication.clipboard().text() == str(sources.path)
+    of_sources[presentation.TOOL_LABELS[Tool.FOLDER]].trigger()
+    assert started == [("files", str(sources.path))] and not answers.warnings
+    window.tree.setCurrentItem(window._items[builds.ONE])
+    qt.processEvents()
+    assert window.open_button is None  # a step with no folders: no Open
     window.close()

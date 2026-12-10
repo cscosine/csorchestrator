@@ -106,3 +106,22 @@ def run_process(
     for reader in readers:
         reader.join()
     return Stopped() if token.cancelled else Exited(exit_code)
+
+
+def start_detached(command: Sequence[str], cwd: Path, env: Mapping[str, str] | None = None) -> None:
+    """Start a program that lives on its own (a terminal, an editor): not waited for, no stdin or output of ours,
+    out of our process group (it outlives csorchestrator). ``OSError``: it could not be started."""
+    options: dict[str, object] = {}
+    if sys.platform == "win32":
+        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+    else:
+        options["start_new_session"] = True
+    subprocess.Popen(  # noqa: S603 - a command of ours, from toolbox.opener
+        list(command),
+        cwd=cwd,
+        env=None if env is None else dict(env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **options,  # type: ignore[call-overload]
+    )

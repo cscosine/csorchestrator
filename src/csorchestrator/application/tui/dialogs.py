@@ -1,4 +1,4 @@
-"""The small questions of the TUI: yes or no, a name, the workspace's new folder."""
+"""The small questions of the TUI: yes or no, a name, the workspace's new folder, a path to copy."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,9 +10,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, OptionList, Static
 
 from csorchestrator.application import presentation
+from csorchestrator.application.view_model import Place
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -123,5 +124,33 @@ class WorkspaceScreen(ModalScreen[MoveTo | None]):
         self.dismiss(MoveTo(None))
 
     @on(Button.Pressed, "#cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class PlacesScreen(ModalScreen[Path | None]):
+    """The folders of the project and of the selected step: the one picked (Enter) is the path to copy; ``None``:
+    cancelled (Escape)."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", presentation.KEY_HELP["cancel"])]
+    DEFAULT_CSS = """
+    PlacesScreen { align: center middle; }
+    #dialog { width: 90%; max-width: 120; height: auto; border: thick $primary; padding: 1 2; background: $surface; }
+    #places { height: auto; max-height: 20; }
+    """
+
+    def __init__(self, places: tuple[Place, ...]) -> None:
+        super().__init__()
+        self.places = places
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Static(Text(presentation.COPY_MENU))
+            yield OptionList(*(presentation.place_line(p) for p in self.places), id="places")
+
+    @on(OptionList.OptionSelected, "#places")
+    def _picked(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(self.places[event.option_index].path)
+
     def action_cancel(self) -> None:
         self.dismiss(None)

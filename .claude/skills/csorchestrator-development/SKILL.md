@@ -115,6 +115,11 @@ foundation    file system, git, hashing, processes
   UIs driven by mouse and keys, screenshots to `$CSORCHESTRATOR_SHOTS`; manual, not in `--run-all`). Variants are
   drawn by their short names (`application.variant_names`, `StepRow.name`); `StepRow.label` stays the full one (the
   history's key).
+- The developer's tools (file manager, terminal, VS Code, the generator's IDE file) are `toolbox.opener`: `launch_for`
+  says the command per system, or `None` when the host has none (the UIs offer only what is found). The
+  view-model's `places` / `open_place` start them through its `launch` (`foundation.process.start_detached`; a test
+  passes a recording one): never part of a run, never waited for. VS Code goes through the repository's
+  `open-code.sh` / `.ps1`, not a second mechanism.
 - A Textual widget that changes while it is removed breaks: a picker the details need is mounted once and shown or
   hidden (`#step-mode`), not mounted anew at each redraw as the buttons are.
 - Commands get no stdin: a command that asks a question fails instead of hanging.

@@ -27,7 +27,7 @@ import dataclasses
 import threading
 import traceback
 from collections import deque
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, StrEnum
@@ -49,7 +49,9 @@ from csorchestrator.application.graph import Layout, layout
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.application.variant_names import short_variant_names
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
+from csorchestrator.domain.claims import Folder
 from csorchestrator.domain.configuration import EVERY_CONFIGURATION, Configuration, OnlyConfigurations
+from csorchestrator.domain.cscmake_build import CsCMakeBuild, FromCheckout
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import (
     RunEvent,
@@ -87,9 +89,12 @@ from csorchestrator.engine.history import (
     RecordedSetting,
     RecordedStep,
 )
-from csorchestrator.engine.move_workspace import MovePlan, Place, apply_move, place_of, plan_move
+from csorchestrator.engine.move_workspace import MovePlan, apply_move, place_of, plan_move
+from csorchestrator.engine.move_workspace import Place as WorkspacePlace
 from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile
 from csorchestrator.engine.run_record import FROM_RECIPE, RunState, StepOutcome
+from csorchestrator.foundation.process import start_detached
+from csorchestrator.toolbox.opener import Tool, launch_for
 
 LOG_LINES = 10_000
 """The lines of a step's log kept in memory; the whole log is in the run folder."""
@@ -207,8 +212,13 @@ class ViewCode(StrEnum):
     MOVING = "view.workspace.moving"
     NOT_MOVABLE = "view.workspace.not-movable"
     KEPT = "view.workspace.kept"
+    PLACE_MISSING = "view.place.missing"
+    TOOL_MISSING = "view.place.tool-missing"
     CLEANING = "view.workspace.cleaning"
 
+
+Launcher = Callable[[Sequence[str], Path, Mapping[str, str] | None], None]
+"""Starts a program on its own (``foundation.process.start_detached``; the tests' own records it)."""
 
 Shown = Diagnostic | RecordedDiagnostic
 """A diagnostic as shown: of this run, or read back from a past one (its code is then the recorded text)."""
@@ -469,6 +479,31 @@ Request = Started | Done | Refused | Confirm | Discard
 """What a command did: a closed set, matched by the UI (``assert_never``)."""
 
 
+class PlaceKind(Enum):
+    PROJECT = "project"
+    WORKSPACE = "workspace"
+    SOURCES = "sources"
+    BUILD = "build"
+    INSTALL = "install"
+    DEPLOY = "deploy"
+    OUTPUT = "output"  # a folder another kind of step writes (its claims)
+
+
+@dataclass(frozen=True)
+class Place:
+    """A folder the developer may want to open: what it is, where, whether it is there. ``configuration``: a build
+    folder's (``None``: a multi-config build's, of every configuration); ``source``: the repository a build is of;
+    ``variant``: a build's variant (full id); ``tools``: the tools that can open it on this host."""
+
+    kind: PlaceKind
+    path: Path
+    there: bool
+    tools: tuple[Tool, ...]
+    configuration: Configuration | None = None
+    source: Path | None = None
+    variant: str | None = None
+
+
 @dataclass(frozen=True)
 class EditorStart:
     """What the profile editor opens with (``RunViewModel.editing``): the session, the recipe's steps in run order
@@ -512,9 +547,10 @@ class _Pending:
 
 
 class RunViewModel:
-    def __init__(self, session: Session, *, wake: Wake | None = None) -> None:
+    def __init__(self, session: Session, *, wake: Wake | None = None, launch: Launcher = start_detached) -> None:
         self._session = session
         self._wake = wake
+        self._start_program = launch
         self._lock = threading.RLock()
         steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
         short = short_variant_names(v.name for s in steps for v in s.scope.variants())
@@ -1192,7 +1228,7 @@ class RunViewModel:
                 self._pending.run = True
         self._notify()
 
-    def workspace_place(self) -> Place | None:
+    def workspace_place(self) -> WorkspacePlace | None:
         """Where the workspace is: its path (``<project>/_csw``) and the folder its content is in; ``None``: a
         workspace given apart from the project (``--workspace``), its place its own."""
         if self._session.workspace != self._session.project / STANDALONE_WORKSPACE:
@@ -1274,6 +1310,86 @@ class RunViewModel:
             self._pending.everything = True
         self._refresh_checkouts(disk=True)
         self._notify()
+
+    # --- the places, opened in the developer's tools ---
+
+    def project_places(self) -> tuple[Place, ...]:
+        """The project folder and the workspace."""
+        project, workspace = self._session.project, self._session.workspace
+        return (self._place(PlaceKind.PROJECT, project), self._place(PlaceKind.WORKSPACE, workspace))
+
+    def places(self, key: StepKey) -> tuple[Place, ...]:
+        """The folders of a step as the next run has them: a checkout's sources (one's own checkout, else in the
+        workspace); a build's sources, build folders (each configuration's, or one), install and deploy; another
+        step's folders it writes."""
+        found = self._session.steps(self._edited(), None, self._choices())
+        steps = {s.key: s for s in found.value or ()}
+        step = steps.get(key)
+        if step is None:
+            return ()
+        workspace = self._session.workspace
+        if isinstance(step, Checkout):
+            return (self._place(PlaceKind.SOURCES, step.local_path or workspace / step.folder),)
+        if isinstance(step, CsCMakeBuild):
+            source = self._source_of(step, steps.values())
+            variant = step.variant.name if step.variant is not None else None
+            places = [self._place(PlaceKind.SOURCES, source, source=source, variant=variant)] if source else []
+            configurations: tuple[Configuration | None, ...] = (None,) if step.multi_config else step.configurations()
+            for configuration in configurations:
+                folder = step.build_folder(configuration or step.configurations()[0])
+                if folder is not None:
+                    places.append(
+                        self._place(PlaceKind.BUILD, workspace / folder, configuration, source=source, variant=variant)
+                    )
+            for kind, folder in ((PlaceKind.INSTALL, step.install_folder), (PlaceKind.DEPLOY, step.deploy_folder)):
+                if folder is not None:
+                    places.append(self._place(kind, workspace / folder))
+            return tuple(places)
+        folders = dict.fromkeys(c.resource.path for c in step.claims() if isinstance(c.resource, Folder))
+        return tuple(self._place(PlaceKind.OUTPUT, workspace / f) for f in folders)
+
+    def open_place(self, tool: Tool, place: Place) -> Request:
+        """``place`` opened by ``tool`` (started on its own, never waited for); refused when it is not there."""
+        if not place.there:
+            return Refused((Diagnostic.error(ViewCode.PLACE_MISSING, f"{place.path} is not there yet"),))
+        launch = launch_for(tool, place.path, project=self._session.project, source=place.source, variant=place.variant)
+        if launch is None:
+            return Refused((Diagnostic.error(ViewCode.TOOL_MISSING, f"no {tool.value} found on this host"),))
+        try:
+            self._start_program(launch.command, launch.cwd, launch.env)
+        except OSError as e:
+            return Refused((Diagnostic.error(ViewCode.TOOL_MISSING, f"{' '.join(launch.command)}: {e}"),))
+        return Done(f"{place.path} opened ({tool.value})")
+
+    def _place(
+        self,
+        kind: PlaceKind,
+        path: Path,
+        configuration: Configuration | None = None,
+        *,
+        source: Path | None = None,
+        variant: str | None = None,
+    ) -> Place:
+        there = path.is_dir()
+        project = self._session.project
+        tools = tuple(
+            t
+            for t in Tool
+            if there
+            and (t is not Tool.IDE or kind is PlaceKind.BUILD)
+            and launch_for(t, path, project=project, source=source, variant=variant) is not None
+        )
+        return Place(kind, path, there, tools, configuration, source, variant)
+
+    def _source_of(self, build: CsCMakeBuild, steps: Collection[Step]) -> Path | None:
+        match build.source:
+            case FromCheckout(step_id=step_id):
+                checkout = next((s for s in steps if isinstance(s, Checkout) and s.id == step_id), None)
+                if checkout is None:
+                    return None
+                return checkout.local_path or self._session.workspace / checkout.folder
+            case _:
+                return self._session.project
 
     @property
     def moving(self) -> bool:

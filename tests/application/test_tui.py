@@ -14,11 +14,11 @@ from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen
-from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen, WorkspaceScreen
+from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen, PlacesScreen, WorkspaceScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen, ToggleBox
 from csorchestrator.application.tui.start import StartApp
-from csorchestrator.application.view_model import RunPhase, StepStatus
+from csorchestrator.application.view_model import PlaceKind, RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import StepTarget
@@ -559,3 +559,28 @@ def test_the_workspace_moved(tmp_path: Path) -> None:
             await _until(pilot, lambda: not app.vm.moving and not is_link(link))
 
     asyncio.run(move())
+
+
+def test_a_path_copied(tmp_path: Path) -> None:
+    """``y``: the folders of the project and of the selected step; the one picked has its path copied."""
+    session = builds_session(tmp_path)
+
+    async def copy() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            app.query_one("#steps", Tree).select_node(app._step_nodes[builds.FMT_BUILD.key])
+            await _until(pilot, lambda: _selected(app) == (builds.FMT_BUILD.key,))
+            await pilot.press("y")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, PlacesScreen)
+            assert [p.kind for p in screen.places][:3] == [PlaceKind.PROJECT, PlaceKind.WORKSPACE, PlaceKind.SOURCES]
+            assert screen.query_one("#places", OptionList).option_count == len(screen.places)
+            await pilot.press("down", "down", "enter")
+            await pilot.pause()
+            assert app.clipboard == str(screen.places[2].path) and not isinstance(app.screen, PlacesScreen)
+            await pilot.press("y", "escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, PlacesScreen)
+
+    asyncio.run(copy())

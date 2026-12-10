@@ -15,6 +15,7 @@ from csorchestrator.application.view_model import (
     FromRecipe,
     GroupNode,
     Option,
+    PlaceKind,
     Reset,
     RunPhase,
     RunView,
@@ -24,6 +25,7 @@ from csorchestrator.application.view_model import (
     TreeNode,
     ViewState,
 )
+from csorchestrator.application.view_model import Place as OpenPlace
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Level
@@ -47,6 +49,7 @@ from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.engine.history import RecordedRun
 from csorchestrator.engine.move_workspace import Place
 from csorchestrator.engine.run_record import FROM_RECIPE
+from csorchestrator.toolbox.opener import Tool
 
 STATUS_MARKS = {
     StepStatus.PENDING: "·",
@@ -851,6 +854,7 @@ KEY_HELP = {
     "save_as": "save as",
     "open_project": "open",
     "move_workspace": "workspace",
+    "copy_path": "copy path",
     "open": "open",
     "forget": "forget",
 }
@@ -1039,6 +1043,40 @@ WORKSPACE_HOME = "Back in the project folder"
 MOVE_WORKSPACE_DIALOG = "The workspace's new folder (empty, or new)"
 MOVE_PROMPT = "the workspace's new folder (empty, or new): it starts empty there, what it holds now deleted"
 MOVE_THERE = "Move there"
+
+
+# --- the places, opened in the developer's tools ---
+
+OPEN_MENU = "Open"
+OPEN_TIP = "the step's folders: in the file manager, a terminal, VS Code, the IDE; or their path copied"
+PROJECT_FOLDERS = "Open a folder"
+COPY_PATH = "Copy the path"
+COPY_MENU = "Copy a path…"
+PLACE_NAMES = {
+    PlaceKind.PROJECT: "the project",
+    PlaceKind.WORKSPACE: "the workspace",
+    PlaceKind.SOURCES: "sources",
+    PlaceKind.BUILD: "build",
+    PlaceKind.INSTALL: "install",
+    PlaceKind.DEPLOY: "deploy",
+    PlaceKind.OUTPUT: "output",
+}
+TOOL_LABELS = {
+    Tool.FOLDER: "In the file manager",
+    Tool.TERMINAL: "In a terminal",
+    Tool.VSCODE: "In VS Code",
+    Tool.IDE: "The IDE's solution",
+}
+
+
+def place_line(place: OpenPlace) -> str:
+    """``build (debug)  ~/src/x/_csw/build/…``, ``(not there yet)`` when it is not."""
+    name = PLACE_NAMES[place.kind] + (f" ({place.configuration.name})" if place.configuration is not None else "")
+    return f"{name}  {_home(place.path)}" + ("" if place.there else "  (not there yet)")
+
+
+def copied(path: Path) -> str:
+    return f"copied: {path}"
 
 
 def workspace_where(place: Place | None, workspace: Path) -> str:

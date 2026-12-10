@@ -347,6 +347,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   the focus given back after a run. Both: an untouched New… editor closes without a question; a plan of a large
   recipe checked about twice as fast. Opt-in tests `pytest --run=usability` drive both UIs by mouse and keys and
   save screenshots (`$CSORCHESTRATOR_SHOTS`).
+- S2i: the folders of the project and of a step opened from the UIs. GUI: File ▸ Open a folder (the project, the
+  workspace) and a step's Open ▾ (a checkout's sources; a build's sources, build folder per configuration, install,
+  deploy; the folders another step writes), each in the file manager, a terminal (the project's `.venv` active), VS
+  Code (the repository's own `open-code.sh` / `.ps1` with the build's variant as its filter, else `code`) or the
+  IDE file the generator left in a build folder (`.sln`, `.slnx`, `.xcodeproj`), or its path copied. Only the tools
+  found on the host are offered; a folder not there yet offers only its path. The programs start on their own,
+  never waited for. TUI: `y` copies a path (the terminal may be remote: it opens nothing).
 
 ## v0.1.5 (2026-12-02)
 

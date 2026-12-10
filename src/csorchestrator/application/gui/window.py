@@ -68,6 +68,7 @@ from csorchestrator.application.view_model import (
     GroupNode,
     LogLine,
     Option,
+    Place,
     Refused,
     Request,
     Reset,
@@ -106,6 +107,7 @@ class MainWindow(QMainWindow):
         self._groups: dict[StepKey, tuple[QTreeWidgetItem, GroupNode]] = {}  # each step of a group: its group's item
         self._containers: list[tuple[QTreeWidgetItem, tuple[StepKey, ...]]] = []  # groups, step ids with variants
         self._runs_shown: tuple[str, ...] = ()
+        self.open_button: QToolButton | None = None  # the selected step's Open menu, when it has folders
         self.setWindowTitle(presentation.window_title(session.recipe.name))
         self.resize(1200, 750)
         self._build()
@@ -121,6 +123,10 @@ class MainWindow(QMainWindow):
         self.open_action.triggered.connect(lambda _=False: self.open_other())
         self.recent_menu = file_menu.addMenu(presentation.OPEN_RECENT)
         self.recent_menu.aboutToShow.connect(self._draw_recent_menu)
+        self.folders_menu = file_menu.addMenu(presentation.PROJECT_FOLDERS)
+        self.folders_menu.aboutToShow.connect(
+            lambda: self.fill_places_menu(self.folders_menu, self.vm.project_places())
+        )
         self.workspace_menu = file_menu.addMenu(presentation.WORKSPACE_MENU)
         self.workspace_menu.aboutToShow.connect(self._draw_workspace_menu)
         self.workspace_where = self.workspace_menu.addAction("")
@@ -669,6 +675,7 @@ class MainWindow(QMainWindow):
                 if widget is not None:  # detached at once: only the buttons of the selected step are left
                     widget.setParent(None)
                     widget.deleteLater()
+        self.open_button = None
         rows = self._rows()
         self._draw_sections(rows)
         if not rows:
@@ -678,6 +685,8 @@ class MainWindow(QMainWindow):
         self._add_action(presentation.RETRY, presentation.retry_tip(rows), self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
+        if len(self.selected) == 1:
+            self._add_open_button(self.vm.places(self.selected[0]))
         self._draw_choices(rows)
 
     def _draw_configurations(self) -> None:
@@ -739,6 +748,38 @@ class MainWindow(QMainWindow):
         button.setEnabled(not self.vm.running and not self.vm.state().read_only)
         button.clicked.connect(slot)
         self.action_row.addWidget(button)
+
+    def _add_open_button(self, places: tuple[Place, ...]) -> None:
+        """Open ▾: each folder of the step, in the tools that can open it, or its path copied."""
+        if not places:
+            return
+        button = QToolButton()
+        button.setText(presentation.OPEN_MENU)
+        button.setToolTip(presentation.OPEN_TIP)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        self.fill_places_menu(menu, places)
+        button.setMenu(menu)
+        self.open_button = button
+        self.action_row.addWidget(button)
+
+    def _draw_folders_menu(self) -> None:
+        self.fill_places_menu(self.folders_menu, self.vm.project_places())
+
+    def fill_places_menu(self, menu: QMenu, places: tuple[Place, ...]) -> None:
+        """A submenu per place: its tools, then Copy the path."""
+        menu.clear()
+        for place in places:
+            sub = menu.addMenu(presentation.place_line(place))
+            for tool in place.tools:
+                action = sub.addAction(presentation.TOOL_LABELS[tool])
+                action.triggered.connect(lambda _=False, t=tool, p=place: self._show(self.vm.open_place(t, p)))
+            copy = sub.addAction(presentation.COPY_PATH)
+            copy.triggered.connect(lambda _=False, p=place: self._copy_path(p.path))
+
+    def _copy_path(self, path: Path) -> None:
+        QApplication.clipboard().setText(str(path))
+        self.statusBar().showMessage(presentation.copied(path), 5000)
 
     def _draw_log(self) -> None:
         self.log.clear()
