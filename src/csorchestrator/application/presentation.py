@@ -1,6 +1,6 @@
 """How the shells write the view-model's state: the same words and marks in the TUI and the GUI, without a toolkit."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -33,6 +33,7 @@ from csorchestrator.domain.profile import (
     AllSteps,
     DefaultAction,
     GroupTarget,
+    KeyTarget,
     NamedActions,
     OnlyCompilers,
     OnlyVariants,
@@ -406,11 +407,18 @@ def row_line(row: StepRow, *, short: bool = False) -> str:
     """One line per step: decision, status mark, name, what it runs, status, duration. ``short``: drawn under its
     step id, the name of its scope is enough."""
     mark = STATUS_MARKS[row.status] if row.status is not None else " "
-    name = row.key.scope.describe() if short else row.label
+    name = step_name(row, short=short)
     if changed(row):
         name += f" {CHANGED_MARK}"
     parts = [f"{decision_mark(row.decision)} {mark} {name}", plan_text(row), status_text(row), duration(row.duration_s)]
     return "  ".join(p for p in parts if p)
+
+
+def step_name(row: StepRow, *, short: bool = False) -> str:
+    """A step's name in a tree: ``build/fmt [gcc-ninja]``; ``short`` (under its step id): its variant alone."""
+    if not short:
+        return row.name
+    return row.variant if row.variant is not None else row.key.scope.describe()
 
 
 def action_label(action: Action) -> str:
@@ -436,7 +444,8 @@ def changed(row: StepRow) -> tuple[Setting, ...]:
 
 
 def step_title(row: StepRow) -> str:
-    return row.label + (f": {row.title}" if row.title else "")
+    """The details' title: the step by its short name (its variant's full id is in its settings)."""
+    return row.name + (f": {row.title}" if row.title else "")
 
 
 def step_sections(row: StepRow) -> list[Section]:
@@ -546,8 +555,8 @@ def log_prefix(row: StepRow, shown: Sequence[StepRow]) -> str:
     if len(shown) <= 1:
         return ""
     if len({r.key.id for r in shown}) == 1:
-        return f"[{row.key.scope.describe()}] "
-    return f"[{row.label}] "
+        return f"[{step_name(row, short=True)}] "
+    return f"[{row.name}] "
 
 
 def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
@@ -827,12 +836,12 @@ def problem_where(problem: Problem) -> str:
 KEY_HELP = {
     "run": "run",
     "stop": "stop",
-    "retry": "retry selection",
-    "follow": "follow the run",
-    "only_running": "only what runs",
+    "retry": "retry",
+    "follow": "follow",
+    "only_running": "only running",
     "problems": "problems",
-    "graph": "steps / graph",
-    "reread": "read the checkouts again",
+    "graph": "graph",
+    "reread": "re-read",
     "quit": "quit",
     "cancel": "cancel",
     "stay": "stay",
@@ -840,8 +849,8 @@ KEY_HELP = {
     "remove": "remove",
     "save": "save",
     "save_as": "save as",
-    "open_project": "open another project",
-    "move_workspace": "move the workspace",
+    "open_project": "open",
+    "move_workspace": "workspace",
     "open": "open",
     "forget": "forget",
 }
@@ -862,7 +871,7 @@ def delete_ticked(n: int) -> str:
 def graph_box(row: StepRow) -> tuple[str, str]:
     """A step in the graph: its name with its marks (as in the tree), then its status and time."""
     mark = STATUS_MARKS[row.status] if row.status is not None else " "
-    name = f"{decision_mark(row.decision)} {mark} {row.label}" + (f" {CHANGED_MARK}" if changed(row) else "")
+    name = f"{decision_mark(row.decision)} {mark} {row.name}" + (f" {CHANGED_MARK}" if changed(row) else "")
     return name, "  ".join(p for p in (status_text(row), duration(row.duration_s)) if p)
 
 
@@ -945,7 +954,7 @@ def recipe_line_tone(line: RecipeLine) -> Tone:
 def profile_line_text(state: EditorState, line: ProfileLine) -> str:
     """A selection (``selection_line``), or a line of the recipe it runs, indented under it."""
     if line.line is None:
-        return selection_line(state.selections[line.selection])
+        return selection_line(state.selections[line.selection], state.variant_names)
     return "  " * line.line.depth + f"{COVERAGE_MARKS[line.line.runs]} {line.line.name}"
 
 
@@ -954,7 +963,8 @@ def profile_line_tone(line: ProfileLine) -> Tone:
     return Tone.NEUTRAL if line.line is None else Tone.MUTED
 
 
-def target_text(target: Target) -> str:
+def target_text(target: Target, variant_names: Mapping[str, str] | None = None) -> str:
+    """What a selection picks; a step in one variant by the variant's short name, when given."""
     match target:
         case TagTarget(tag=tag):
             return f"tag {tag}"
@@ -962,13 +972,18 @@ def target_text(target: Target) -> str:
             return f"group {group}"
         case AllSteps():
             return "every step"
+        case KeyTarget(key=key) if variant_names:
+            names = [variant_names.get(v.name, v.name) for v in sorted(key.scope.variants(), key=lambda v: v.name)]
+            return f"{key.id} [{', '.join(names)}]"
         case _:
             return target.describe().removeprefix("step ").strip("'")
 
 
-def selection_line(selection: Selection) -> str:
-    """``tag libs · build, install · debug · in gcc``: what a selection picks, runs, on what, where."""
-    parts = [target_text(selection.target)]
+def selection_line(selection: Selection, variant_names: Mapping[str, str] | None = None) -> str:
+    """``tag libs · build, install · debug · in gcc``: what a selection picks, runs, on what, where (the variants by
+    their short names, when given)."""
+    shown = variant_names or {}
+    parts = [target_text(selection.target, shown)]
     match selection.actions:
         case NamedActions(names=names):
             parts.append(", ".join(names))
@@ -979,10 +994,14 @@ def selection_line(selection: Selection) -> str:
     for variant_filter in selection.variants:
         match variant_filter:
             case OnlyVariants(names=variants):
-                parts.append("in " + ", ".join(sorted(variants)))
+                parts.append("in " + ", ".join(sorted(shown.get(v, v) for v in variants)))
             case OnlyCompilers(compilers=compilers):
                 parts.append("compilers " + ", ".join(sorted(c.value for c in compilers)))
     return " · ".join(parts)
+
+
+def variant_toggle(state: EditorState, variant: str) -> str:
+    return state.variant_names.get(variant, variant)
 
 
 def action_toggle(value: str | None) -> str:

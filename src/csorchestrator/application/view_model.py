@@ -47,6 +47,7 @@ from csorchestrator.application.checkouts import (
 )
 from csorchestrator.application.graph import Layout, layout
 from csorchestrator.application.session import Session, destructive_actions
+from csorchestrator.application.variant_names import short_variant_names
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
 from csorchestrator.domain.configuration import EVERY_CONFIGURATION, Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -301,10 +302,17 @@ class StepRow:
     configurations: tuple[Configuration, ...] = ()  # what its actions can run on (a build's)
     build: BuildState | None = None  # none: not a build; else its settings and its state on disk
     ran_with: tuple[RecordedSetting, ...] = ()  # the values the run shown used (Step.settings), and from where
+    variant: str | None = None  # the short name of its variant (``application.variant_names``); none: common
 
     @property
     def label(self) -> str:
+        """Its full name: the key of its outcomes in the history."""
         return self.key.describe()
+
+    @property
+    def name(self) -> str:
+        """Its name as drawn: its variant by its short name."""
+        return f"{self.key.id} [{self.variant}]" if self.variant is not None else self.label
 
     def action_named(self, name: str) -> Action | None:
         return next((a for a in self.extras if a.name == name), None)
@@ -320,6 +328,7 @@ class StepRow:
             checkout=self.checkout,
             configurations=self.configurations,
             build=self.build,
+            variant=self.variant,
         )
 
 
@@ -508,8 +517,16 @@ class RunViewModel:
         self._wake = wake
         self._lock = threading.RLock()
         steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
+        short = short_variant_names(v.name for s in steps for v in s.scope.variants())
         self._rows: dict[StepKey, StepRow] = {
-            s.key: StepRow(key=s.key, title=s.title, tags=s.tags, extras=s.extras, configurations=s.configurations())
+            s.key: StepRow(
+                key=s.key,
+                title=s.title,
+                tags=s.tags,
+                extras=s.extras,
+                configurations=s.configurations(),
+                variant=next((short[v.name] for v in s.scope.variants()), None),
+            )
             for s in steps
         }
         ids: dict[str, list[StepKey]] = {}

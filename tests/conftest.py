@@ -2,6 +2,8 @@
 
 - ``slow``: long tests; ``git``: tests that need a remote git repository (and its token in CI). Both skipped by
   default, run with ``--run=slow`` / ``--run=git`` or ``--run-all`` (as CI does).
+- ``usability``: the UIs driven as a developer does, with screenshots to review; ``--run=usability`` only (not
+  ``--run-all``: a pass made by hand, its screenshots read by a person).
 - ``requires("<tool>", ...)``: tests that need executables; skipped when one is not on PATH, unless ``--run-all``
   (CI: a missing tool is a failure, not a silent skip).
 """
@@ -22,6 +24,13 @@ def _own_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def pytest_optin_markers() -> dict[str, str]:
     return {"slow": "slow tests", "git": "needs access to a remote git repository"}
+
+
+def pytest_manual_markers() -> dict[str, str]:
+    return {
+        "usability": "the UIs driven as a developer does, at real sizes, with screenshots to review"
+        " ($CSORCHESTRATOR_SHOTS: where they go)"
+    }
 
 
 def pytest_configure(config: pytest.Config) -> None:

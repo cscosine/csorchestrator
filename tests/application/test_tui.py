@@ -121,7 +121,7 @@ def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
         app = CsorchestratorTui(session)
         async with app.run_test(size=(160, 50)) as pilot:
             assert app.selected == (SLEEP,) and "sleep: Sleep a while" in _details(app)  # the first step, at once
-            assert _label(app, SHELL).startswith("+ ") and _label(app, DEBUG).startswith("+   variant debug")
+            assert _label(app, SHELL).startswith("+ ") and _label(app, DEBUG).startswith("+   debug")
             assert "no run yet" in str(app.query_one("#run-line", Static).render())
 
             app.query_one("#profile", Select).value = "faults"  # a preview
@@ -147,7 +147,7 @@ def test_run_follow_select_extra_stop(tmp_path: Path) -> None:
             await pilot.pause()
             assert _selected(app) == (DEBUG, RELEASE)
             assert "build [debug]" in _details(app) and "build [release]" in _details(app)
-            assert _log(app)[0] == "[variant debug] line 0" and _log(app)[-1] == "[variant release] line 4"
+            assert _log(app)[0] == "[debug] line 0" and _log(app)[-1] == "[release] line 4"
             _button(app, "Retry").press()
             await _until(pilot, lambda: app.vm.state().run.profile == "retry" and not app.vm.running)
             assert _selected(app) == (DEBUG, RELEASE)  # the user's selection stays
@@ -356,8 +356,10 @@ def test_the_problems_panel(tmp_path: Path) -> None:
             problems.select_node(node.children[0])
             await _until(pilot, lambda: app.selected == (StepKey("fault/fail"),))
             assert "status: failed" in _details(app)
-            await pilot.press("p")  # the panel hidden
-            assert not app.query_one("#problems-box").display
+            await pilot.press("p")  # into the problems
+            assert app.focused is problems
+            await pilot.press("p")  # from there: the panel hidden, back to the steps
+            assert not app.query_one("#problems-box").display and app.focused is app.query_one("#steps")
             await pilot.press("g")  # the checkouts read again, in the background
             await _until(pilot, lambda: not app.vm._refreshing)
 

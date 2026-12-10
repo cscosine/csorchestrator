@@ -111,6 +111,10 @@ foundation    file system, git, hashing, processes
   place (builds hold absolute paths), the old content cleaned as `clean all --history`, never carried.
 - The shells' bar holds only what is the run's (profile, run, stop, the Clean menu); a step kind's options (a checkout's mode) are
   in the details, for the selection (a step, a group). The run-wide `--mode` is the CLI's only.
+- A layout change is checked at real sizes, on a large recipe: `pytest --run=usability` (`tests/usability`: the
+  UIs driven by mouse and keys, screenshots to `$CSORCHESTRATOR_SHOTS`; manual, not in `--run-all`). Variants are
+  drawn by their short names (`application.variant_names`, `StepRow.name`); `StepRow.label` stays the full one (the
+  history's key).
 - A Textual widget that changes while it is removed breaks: a picker the details need is mounted once and shown or
   hidden (`#step-mode`), not mounted anew at each redraw as the buttons are.
 - Commands get no stdin: a command that asks a question fails instead of hanging.

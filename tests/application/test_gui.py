@@ -118,7 +118,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     window = MainWindow(session)
     window.show()
     assert window.selected == (SLEEP,) and window.details_text().startswith("sleep: Sleep a while")
-    assert window._items[SHELL].text(0) == "+   shell" and window._items[DEBUG].text(0) == "+   variant debug"
+    assert window._items[SHELL].text(0) == "+   shell" and window._items[DEBUG].text(0) == "+   debug"
     assert "no run yet" in window.run_line.text() and not window.stop_button.isEnabled()
 
     window.profile.setCurrentText("faults")  # a preview
@@ -143,7 +143,7 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
     window.tree.setCurrentItem(group)  # the step id: both variants
     assert _selected(window) == (DEBUG, RELEASE)
     assert "build [debug]" in window.details_text() and "build [release]" in window.details_text()
-    assert _log(window)[0] == "[variant debug] line 0" and _log(window)[-1] == "[variant release] line 4"
+    assert _log(window)[0] == "[debug] line 0" and _log(window)[-1] == "[release] line 4"
     _button(window, "Retry").click()
     _until(qt, lambda: window.vm.state().run.profile == "retry" and not window.vm.running)
     assert _selected(window) == (DEBUG, RELEASE) and len(_log(window)) == 10  # the user's selection stays

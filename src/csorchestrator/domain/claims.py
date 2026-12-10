@@ -40,7 +40,8 @@ class Folder(Resource):
     """A folder and everything in it."""
 
     def covers(self, path: PurePosixPath) -> bool:
-        return path == self.path or self.path in path.parents
+        mine = self.path.parts  # a prefix of the parts: ``path.parents`` is slow, and a plan checks every pair
+        return path.parts[: len(mine)] == mine
 
     def describe(self) -> str:
         return f"folder {self.path}"

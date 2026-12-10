@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDialog,
-    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -24,11 +23,10 @@ from PySide6.QtWidgets import (
 
 from csorchestrator.application import presentation
 from csorchestrator.application.gui.colours import COLOURS
-from csorchestrator.application.profile_editor import ProfileEditor, ProfileLine, Toggle
+from csorchestrator.application.gui.flow import flow_widget
+from csorchestrator.application.profile_editor import EditorState, ProfileEditor, ProfileLine, Toggle
 from csorchestrator.application.view_model import Confirm, Discard, Done, Refused, Request, Started
 from csorchestrator.domain.configuration import Configuration
-
-BOXES_PER_LINE = 6
 
 
 class ProfileEditorDialog(QDialog):
@@ -169,7 +167,8 @@ class ProfileEditorDialog(QDialog):
         self.problems.setText("\n".join(presentation.diagnostic_lines(state.problems)))
 
     def _draw_form(self) -> None:
-        form = self.editor.state().form
+        state = self.editor.state()
+        form = state.form
         while self.form_layout.count():
             child = self.form_layout.takeAt(0)
             widget = child.widget() if child is not None else None
@@ -183,19 +182,20 @@ class ProfileEditorDialog(QDialog):
         rows: list[tuple[str, list[QCheckBox]]] = [
             (presentation.EDITOR_ACTIONS, [self._action_box(t) for t in form.actions]),
             (presentation.EDITOR_CONFIGURATIONS, [self._configuration_box(t) for t in form.configurations]),
-            (presentation.EDITOR_VARIANTS, [self._variant_box(t) for t in form.variants]),
+            (presentation.EDITOR_VARIANTS, [self._variant_box(state, t) for t in form.variants]),
         ]
         for label, boxes in rows:
             if not boxes:
                 continue
             row = QWidget()
-            grid = QGridLayout(row)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.addWidget(QLabel(label), 0, 0, Qt.AlignmentFlag.AlignTop)
-            for i, box in enumerate(boxes):
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(QLabel(label), alignment=Qt.AlignmentFlag.AlignTop)
+            holder, flow = flow_widget()  # as many on a line as fit: never wider than the dialog
+            for box in boxes:
                 self.boxes.append(box)
-                grid.addWidget(box, i // BOXES_PER_LINE, 1 + i % BOXES_PER_LINE)
-            grid.setColumnStretch(BOXES_PER_LINE + 1, 1)
+                flow.addWidget(box)
+            line.addWidget(holder, stretch=1)
             self.form_layout.addWidget(row)
 
     def _action_box(self, toggle: Toggle[str | None]) -> QCheckBox:
@@ -212,8 +212,9 @@ class ProfileEditorDialog(QDialog):
         box.toggled.connect(lambda on, value=toggle.value: self._changed(self.editor.set_configuration(value, on)))
         return box
 
-    def _variant_box(self, toggle: Toggle[str]) -> QCheckBox:
-        box = QCheckBox(toggle.value)
+    def _variant_box(self, state: EditorState, toggle: Toggle[str]) -> QCheckBox:
+        box = QCheckBox(presentation.variant_toggle(state, toggle.value))
+        box.setToolTip(toggle.value)
         box.setChecked(toggle.on)
         box.toggled.connect(lambda on, value=toggle.value: self._changed(self.editor.set_variant(value, on)))
         return box

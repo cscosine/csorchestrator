@@ -48,6 +48,7 @@ from csorchestrator.application import presentation
 from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.gui.colours import COLOURS
 from csorchestrator.application.gui.discard import DiscardDialog
+from csorchestrator.application.gui.flow import flow_widget
 from csorchestrator.application.gui.graph import GraphView
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog
 from csorchestrator.application.gui.start import StartDialog
@@ -238,7 +239,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.configuration_row = QHBoxLayout()
-        self.action_row = QHBoxLayout()
+        self.action_box, self.action_row = flow_widget()  # the step's actions wrap: never wider than the window
         self._build_choices()
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -249,7 +250,7 @@ class MainWindow(QMainWindow):
         column = QVBoxLayout(side)
         column.addWidget(self.details, stretch=3)
         column.addLayout(self.configuration_row)
-        column.addLayout(self.action_row)
+        column.addWidget(self.action_box)
         column.addWidget(self.choices)
         column.addWidget(self.log, stretch=2)
 
@@ -438,6 +439,7 @@ class MainWindow(QMainWindow):
     def _draw_all(self) -> None:
         for key in self._items:
             self._draw_step(key)
+        self.tree.resizeColumnToContents(0)  # the names whole: the columns after them have room to spare
         self._draw_shown()
         self._draw_run()
         self._draw_runs()
@@ -449,7 +451,7 @@ class MainWindow(QMainWindow):
         row = self.vm.state().row(key)
         item = self._items[key]
         mark = presentation.STATUS_MARKS[row.status] if row.status is not None else " "
-        name = row.key.scope.describe() if key in self._variants else row.label
+        name = presentation.step_name(row, short=key in self._variants)
         changed = presentation.changed(row)
         if changed:
             name += f" {presentation.CHANGED_MARK}"
@@ -676,7 +678,6 @@ class MainWindow(QMainWindow):
         self._add_action(presentation.RETRY, presentation.retry_tip(rows), self._retry)
         for action in presentation.common_extras(rows):
             self._add_action(presentation.action_label(action), action.description, self._extra_slot(action.name))
-        self.action_row.addStretch(1)
         self._draw_choices(rows)
 
     def _draw_configurations(self) -> None:

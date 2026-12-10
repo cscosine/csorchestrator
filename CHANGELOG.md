@@ -337,6 +337,16 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   written or taken out, every other line kept). The GUI: File ▸ Workspace (where it is, Move to another folder…,
   Back in the project folder); the TUI: `w`. Done on a thread, every command refused meanwhile; a workspace given
   with `--workspace` is not moved.
+- S2h: a usability pass of the UIs, on a recipe as large as tpbl's and at real sizes (GUI 1280×720 / 1920×1080, TUI
+  100×30 / 200×60). Variants by their short names in the trees, the logs and the profile editor (the parts that
+  differ between the recipe's variants, defaults left out: `linux-ubuntu24.04-gcc-ninja`; the full id in the
+  details). GUI: a step's actions and the editor's checkboxes wrap instead of widening the window (the editor fits
+  1280×720); the step names never cut. TUI: the keys move in the steps from the start (the focus was on the profile
+  picker); a compact bar, problems pane and buttons, so 100×30 is usable; the action buttons in as many columns as
+  fit; the footer's keys shorter (the quiet ones in the palette); `p` goes into the problems (again: hides them);
+  the focus given back after a run. Both: an untouched New… editor closes without a question; a plan of a large
+  recipe checked about twice as fast. Opt-in tests `pytest --run=usability` drive both UIs by mouse and keys and
+  save screenshots (`$CSORCHESTRATOR_SHOTS`).
 
 ## v0.1.5 (2026-12-02)
 

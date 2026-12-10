@@ -34,6 +34,12 @@ class ToggleKind(Enum):
     VARIANT = "variant"
 
 
+TOGGLE_WIDTH = 16
+"""The narrowest column of checkboxes."""
+TOGGLE_MARGIN = 6
+"""A checkbox's width beyond its label (the box, the spaces)."""
+
+
 class ToggleBox(Checkbox):
     """One checkbox of the picked selection: an action (``None``: the default), a configuration or a variant."""
 
@@ -58,13 +64,13 @@ class ProfileEditorScreen(ModalScreen[bool]):
     #editor-title { text-style: bold; }
     #panes { height: 1fr; }
     #left, #right { width: 1fr; }
-    #middle { width: 14; align: center middle; }
-    #middle Button { width: 12; margin-bottom: 1; }
+    #middle { width: 14; align: center middle; padding: 0 1; }
+    #middle Button { width: 100%; margin-bottom: 1; }
     #recipe, #selections { height: 1fr; }
     #form { height: auto; }
     .form-row { height: auto; }
-    .form-row Static { width: auto; margin-right: 1; }
     .form-boxes { grid-size: 3; grid-gutter: 0 1; height: auto; }
+    .form-boxes ToggleBox { width: 100%; }
     #problems { color: $error; height: auto; }
     #answers { height: auto; }
     #editor-status { width: 1fr; }
@@ -88,8 +94,10 @@ class ProfileEditorScreen(ModalScreen[bool]):
                     yield Input(placeholder=presentation.EDITOR_FILTER, id="filter")
                     yield SelectionList[object](id="recipe")
                 with Vertical(id="middle"):
-                    yield Button(presentation.EDITOR_ADD, id="add", tooltip=presentation.EDITOR_ADD_TIP)
-                    yield Button(presentation.EDITOR_REMOVE, id="remove", tooltip=presentation.EDITOR_REMOVE_TIP)
+                    yield Button(presentation.EDITOR_ADD, compact=True, id="add", tooltip=presentation.EDITOR_ADD_TIP)
+                    yield Button(
+                        presentation.EDITOR_REMOVE, compact=True, id="remove", tooltip=presentation.EDITOR_REMOVE_TIP
+                    )
                 with Vertical(id="right"):
                     yield Static(Text(presentation.EDITOR_PROFILE))
                     yield OptionList(id="selections")
@@ -97,9 +105,9 @@ class ProfileEditorScreen(ModalScreen[bool]):
             yield Static(id="problems")
             with Horizontal(id="answers"):
                 yield Static(id="editor-status")
-                yield Button(presentation.EDITOR_SAVE, variant="primary", id="save")
-                yield Button(presentation.EDITOR_SAVE_AS, id="save-as")
-                yield Button(presentation.EDITOR_CANCEL, id="cancel")
+                yield Button(presentation.EDITOR_SAVE, variant="primary", compact=True, id="save")
+                yield Button(presentation.EDITOR_SAVE_AS, compact=True, id="save-as")
+                yield Button(presentation.EDITOR_CANCEL, compact=True, id="cancel")
 
     def on_mount(self) -> None:
         self._draw()
@@ -195,12 +203,24 @@ class ProfileEditorScreen(ModalScreen[bool]):
             ),
             (
                 presentation.EDITOR_VARIANTS,
-                [ToggleBox(t.value, t.value, ToggleKind.VARIANT, on=t.on) for t in form.variants],
+                [
+                    ToggleBox(presentation.variant_toggle(state, t.value), t.value, ToggleKind.VARIANT, on=t.on)
+                    for t in form.variants
+                ],
             ),
         ]
+        width = self.query_one("#right").size.width or self.size.width // 2  # before the first layout: about half
         for label, boxes in rows:
             if boxes:
-                holder.mount(Horizontal(Static(Text(label)), Grid(*boxes, classes="form-boxes"), classes="form-row"))
+                longest = max(len(str(b.label)) for b in boxes) + TOGGLE_MARGIN
+                grid = Grid(*boxes, classes="form-boxes")
+                grid.styles.grid_size_columns = max(1, width // max(longest, TOGGLE_WIDTH))
+                holder.mount(Vertical(Static(Text(label)), grid, classes="form-row"))
+
+    def on_resize(self) -> None:
+        """The checkboxes in as many columns as fit the new width."""
+        self._form_drawn = None
+        self.call_after_refresh(self._draw_form)
 
     # --- the developer ---
 

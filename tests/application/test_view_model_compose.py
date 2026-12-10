@@ -173,3 +173,6 @@ def test_the_filter_and_cancel(tmp_path: Path) -> None:
     assert isinstance(asked, Confirm) and asked.question == "drop the edits of profile mine?"
     assert isinstance(asked.go(), Done)
     assert _runs(vm) == {"one"} and "plain" not in _text(vm)
+    new = ProfileEditor.open(vm, new=True)
+    assert isinstance(new, ProfileEditor) and new.state().changed  # a new profile: never saved yet
+    assert new.cancel() is None  # but untouched: nothing to lose, closed at once

@@ -5,6 +5,8 @@ import io
 import shutil
 from pathlib import Path
 
+import pytest
+
 from csorchestrator.application import presentation
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.application.opening import open_project, remember_opened
@@ -83,7 +85,7 @@ def test_the_recent_projects(tmp_path: Path) -> None:
     assert all(e.script != Path("/p5.py") for e in load_recent())
 
 
-def test_the_start_screen(tmp_path: Path) -> None:
+def test_the_start_screen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Open a script (then first in the recent ones), a recent one, a workspace alone; a failure is the screen's."""
     script = _project(tmp_path / "project")
     model = StartModel()
@@ -96,7 +98,10 @@ def test_the_start_screen(tmp_path: Path) -> None:
     model = StartModel()  # the next start
     [row] = model.state().recent
     assert row.openable and model.state().picked == 0 and model.state().can_open_recent
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")  # the temporary folder is in the home on Windows
     assert presentation.recent_line(row) == f"project  {script.parent.resolve()}  → {(tmp_path / 'ws').resolve()}"
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert presentation.recent_line(row) == "project  ~/project  → ~/ws"
     again = model.open_recent()
     assert again is not None and again.session.workspace == (tmp_path / "ws").resolve()
     alone = model.open_workspace(tmp_path / "ws")

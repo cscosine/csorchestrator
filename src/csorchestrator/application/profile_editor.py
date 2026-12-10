@@ -13,12 +13,13 @@ The shells draw ``state()`` with the words of ``presentation`` and forward the d
 """
 
 import dataclasses
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import Generic, TypeVar
 
 from csorchestrator.application.session import Session
+from csorchestrator.application.variant_names import short_variant_names
 from csorchestrator.application.view_model import (
     Confirm,
     Done,
@@ -136,6 +137,7 @@ class EditorState:
     right: int | None  # the selection picked on the right
     form: SelectionForm | None  # of the selection picked on the right
     problems: tuple[Diagnostic, ...]  # what keeps the profile from running
+    variant_names: Mapping[str, str]  # each variant's short name (``application.variant_names``)
 
     @property
     def can_add(self) -> bool:
@@ -176,6 +178,7 @@ class ProfileEditor:
         self._filter = ""
         self._left: tuple[Target, ...] = ()
         self._right: int | None = 0 if self._selections else None
+        self._short = short_variant_names(v.name for s in self._steps for v in s.scope.variants())
 
     @staticmethod
     def open(vm: RunViewModel, *, new: bool) -> "ProfileEditor | Refused":
@@ -202,7 +205,7 @@ class ProfileEditor:
         picked = self._picked_keys()
         return EditorState(
             name=None if self._new else self._base.name,
-            changed=self._new or tuple(self._selections) != self._base.selections,
+            changed=self._new or self._edited,
             filter=self._filter,
             recipe=self._recipe(picked),
             selections=tuple(self._selections),
@@ -211,6 +214,7 @@ class ProfileEditor:
             right=self._right,
             form=self._form(),
             problems=self._problems(),
+            variant_names=self._short,
         )
 
     # --- the developer ---
@@ -308,9 +312,14 @@ class ProfileEditor:
         saved = self._session.save_profile(self._profile(name), saved_on())
         return self._done(saved, name)
 
+    @property
+    def _edited(self) -> bool:
+        """The selections changed since the editor opened."""
+        return tuple(self._selections) != self._base.selections
+
     def cancel(self) -> Request | None:
         """``None``: nothing to lose, the window closes; else asked first."""
-        if not self.state().changed:
+        if not self._edited:  # a new profile untouched: nothing to lose either
             return None
         what = "the new profile" if self._new else f"the edits of profile {self._base.name}"
         return Confirm(f"drop {what}?", lambda: Done(f"{what} dropped"))
@@ -413,7 +422,8 @@ class ProfileEditor:
             if len(keys) > 1:
                 for key in keys:
                     for variant in sorted(v.name for v in key.scope.variants()):
-                        lines.append(RecipeLine(LineKind.VARIANT, variant, depth + 1, KeyTarget(key), (key,)))
+                        name = self._short.get(variant, variant)
+                        lines.append(RecipeLine(LineKind.VARIANT, name, depth + 1, KeyTarget(key), (key,)))
 
         for item in self._tree:
             if isinstance(item, GroupNode):

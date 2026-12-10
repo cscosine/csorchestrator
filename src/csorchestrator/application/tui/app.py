@@ -25,6 +25,7 @@ from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList
+from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Footer, Header, Input, RichLog, Select, Static, Tree
 from textual.widgets.tree import TreeNode as UiNode
 
@@ -162,7 +163,7 @@ class ActionButton(Button):
     """Retry (``step_action`` none) or an action of the selected steps."""
 
     def __init__(self, label: str, action: str | None, *, disabled: bool, tooltip: str | None = None) -> None:
-        super().__init__(label, disabled=disabled, variant="warning" if action is None else "default")
+        super().__init__(label, disabled=disabled, variant="warning" if action is None else "default", compact=True)
         self.step_action = action
         self.tooltip = tooltip
 
@@ -176,13 +177,22 @@ class ConfigurationBox(Checkbox):
         self.tooltip = presentation.configuration_tip(configuration)
 
 
+LOCKED_WHILE_BUSY = ("run", "clean", "every-choice", "profile", "profile-menu")
+"""The bar's commands disabled during a run (or while a past run is shown)."""
+QUIET = frozenset({"only_running", "reread"})
+"""Keys not in the footer (a checkbox on screen does it, or it is rare): in the palette (ctrl+p) all the same."""
+ACTION_WIDTH = 20
+SIDE_SHARE = 55  # percent: #side's width
+"""The width of a column of the action buttons: as many columns as fit."""
+
+
 class CsorchestratorTui(App[bool]):
     """Its result: True when the developer asked for another project (``ctrl+o``)."""
 
     TITLE = presentation.APP
     BINDINGS: ClassVar[list[BindingType]] = [
         *(
-            Binding(key, action, presentation.KEY_HELP[action])
+            Binding(key, action, presentation.KEY_HELP[action], show=action not in QUIET)
             for key, action in (
                 ("r", "run"),
                 ("s", "stop"),
@@ -200,10 +210,11 @@ class CsorchestratorTui(App[bool]):
     ]
     DEFAULT_CSS = """
     #bar { height: auto; padding: 0 1; }
+    #bar Select { width: 1fr; min-width: 14; }
+    #bar Button { width: auto; min-width: 8; }
     #run-row { height: auto; }
     #run-line { width: 1fr; }
     #only-running { width: auto; border: none; padding: 0 1; }
-    #bar Select { width: 28; }
     #choices { height: auto; }
     .choice-row { height: auto; }
     .choice-name { width: 20; color: $text-muted; }
@@ -214,20 +225,20 @@ class CsorchestratorTui(App[bool]):
     #choices-reset { height: auto; }
     #choices-reset Button { margin-right: 1; }
     Input.pending { background: $warning 40%; }
-    #bar #shown { width: 52; }
+    #bar #shown { width: 2fr; }
     #bar Button { margin-left: 1; }
     #run-line { height: auto; padding: 0 1; }
     #steps { width: 45%; border: round $primary; }
     #graph { width: 45%; border: round $primary; display: none; }
-    #side { width: 55%; }
-    #details-box { height: auto; max-height: 20; border: round $secondary; padding: 0 1; }
+    #side { width: 55%; }  /* SIDE_SHARE */
+    #details-box { height: auto; max-height: 40%; border: round $secondary; padding: 0 1; }
     #actions { layout: grid; grid-size: 5; grid-gutter: 0 1; grid-rows: auto; height: auto; }
     #actions Button { width: 100%; }
     #configurations { height: auto; display: none; }
     #configurations .configurations { width: auto; padding: 0 1 0 0; }
     #configurations ConfigurationBox { margin-right: 1; }
     #log { border: round $secondary; }
-    #problems-box { height: 12; border: round $warning; }
+    #problems-box { height: 20%; min-height: 6; max-height: 14; border: round $warning; }
     #problems-head { height: auto; padding: 0 1; }
     #problem-count { width: 1fr; }
     #problem-filter { width: 28; }
@@ -254,6 +265,7 @@ class CsorchestratorTui(App[bool]):
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
         self._options_shown: dict[str | None, list[tuple[str, Option]]] = {}
         self._graph_keys: list[StepKey] = []  # the step of each line of the graph
+        self._refocus: Widget | None = None  # the widget that had the focus when a run disabled it
 
     # --- layout ---
 
@@ -261,21 +273,23 @@ class CsorchestratorTui(App[bool]):
         profiles = [(a.profile.name, a.profile.name) for a in self.vm.state().profiles]
         yield Header()
         with Horizontal(id="bar"):
-            yield Select(profiles, value=ALL.name, allow_blank=False, id="profile")
-            yield Button(presentation.RUN, variant="success", id="run")
-            yield Button(presentation.STOP, variant="error", id="stop", disabled=True)
-            yield Select([], prompt=presentation.menu(presentation.PROFILE), id="profile-menu")
+            yield Select(profiles, value=ALL.name, allow_blank=False, compact=True, id="profile")
+            yield Button(presentation.RUN, variant="success", compact=True, id="run")
+            yield Button(presentation.STOP, variant="error", compact=True, id="stop", disabled=True)
+            yield Select([], prompt=presentation.menu(presentation.PROFILE), compact=True, id="profile-menu")
             yield Select(
                 [(label, value) for value, label, _ in presentation.CLEAN_CHOICES],
                 prompt=presentation.menu(presentation.CLEAN),
+                compact=True,
                 id="clean",
             )
             yield Select(
                 [(presentation.every_checkout(label), reset.value) for reset, label, _ in presentation.RESETS],
                 prompt=presentation.menu(presentation.CHOICES),
+                compact=True,
                 id="every-choice",
             )
-            yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, id="shown")
+            yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, compact=True, id="shown")
         with Horizontal(id="run-row"):
             yield Static(id="run-line")
             yield Checkbox(presentation.ONLY_RUNNING, id="only-running", tooltip=presentation.ONLY_RUNNING_TIP)
@@ -315,13 +329,20 @@ class CsorchestratorTui(App[bool]):
                     [(label, level.value) for label, level in presentation.LEVEL_FILTERS],
                     value=Level.INFO.value,
                     allow_blank=False,
+                    compact=True,
                     id="problem-filter",
                 )
             yield Tree[StepKey | None]("problems", id="problems")
-        yield Footer()
+        yield Footer(compact=True)
+
+    def on_resize(self, event: events.Resize) -> None:
+        """The action buttons in as many columns as fit the side (55% of the width)."""
+        side = event.size.width * SIDE_SHARE // 100
+        self.query_one("#actions").styles.grid_size_columns = max(2, side // ACTION_WIDTH)
 
     def on_mount(self) -> None:
         self.query_one("#steps", Tree).show_root = False
+        self.query_one("#steps", Tree).focus()  # the keys move in the steps from the start
         self._handle(self.vm.preview(ALL.name))
         self._draw_all()
         self._show_selection()  # the view-model's first step
@@ -504,11 +525,14 @@ class CsorchestratorTui(App[bool]):
             Text(presentation.view_line(run, state.viewing), style=STYLES[presentation.PHASE_TONES[run.phase]])
         )
         idle = not self.vm.running and not state.read_only
-        self.query_one("#run", Button).disabled = not idle
-        self.query_one("#clean", Select).disabled = not idle
-        self.query_one("#every-choice", Select).disabled = not idle
-        self.query_one("#profile", Select).disabled = not idle
-        self.query_one("#profile-menu", Select).disabled = not idle
+        locked: list[Widget] = [self.query_one(f"#{name}") for name in LOCKED_WHILE_BUSY]
+        if not idle and self.focused in locked:
+            self._refocus = self.focused  # disabled, it loses the focus: given back when the run ends
+        for widget in locked:
+            widget.disabled = not idle
+        if idle and self._refocus is not None:
+            self._refocus.focus()
+            self._refocus = None
         self._draw_profile_menu()
         self._draw_profiles()
         self.query_one("#stop", Button).disabled = not self.vm.running
@@ -755,8 +779,15 @@ class CsorchestratorTui(App[bool]):
         self.query_one("#graph-lines", Static).update(text)
 
     def action_problems(self) -> None:
+        """The problems: shown and focused (their keys select a step); from there, hidden, back to the steps."""
         box = self.query_one("#problems-box", Vertical)
-        box.display = not box.display
+        problems = self.query_one("#problems", Tree)
+        if box.display and self.focused is problems:
+            box.display = False
+            self.query_one("#steps", Tree).focus()
+            return
+        box.display = True
+        problems.focus()
 
     @on(Select.Changed, "#step-mode, #step-depth")
     def _picked(self, event: Select.Changed) -> None:
