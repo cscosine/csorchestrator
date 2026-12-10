@@ -113,7 +113,7 @@ def start_detached(command: Sequence[str], cwd: Path, env: Mapping[str, str] | N
     out of our process group (it outlives csorchestrator). ``OSError``: it could not be started."""
     options: dict[str, object] = {}
     if sys.platform == "win32":
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
     subprocess.Popen(  # noqa: S603 - a command of ours, from toolbox.opener

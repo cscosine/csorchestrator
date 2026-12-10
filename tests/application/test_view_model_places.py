@@ -1,16 +1,16 @@
 """The folders of the project and of a step, opened in a tool (started, never waited for) or refused when the folder
 or the tool is not there."""
 
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
+from csorchestrator.application import view_model
 from csorchestrator.application.opening import open_project
 from csorchestrator.application.view_model import Done, PlaceKind, Refused, RunViewModel, ViewCode
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.toolbox.opener import Tool
+from csorchestrator.toolbox.opener import Launch, Tool
 from tests.smoke import smoke_recipe
 
 Started = tuple[tuple[str, ...], Path]
@@ -51,16 +51,19 @@ def test_the_places_of_the_project_and_of_a_build(tmp_path: Path) -> None:
     assert isinstance(missing, Refused) and missing.diagnostics[0].code == ViewCode.PLACE_MISSING and not started
 
 
+def _files_only(tool: Tool, folder: Path, **_: object) -> Launch | None:
+    """Only a file manager on this "host" (the system's own is not looked for: the same test on every OS)."""
+    return Launch(("files", str(folder)), folder) if tool is Tool.FOLDER else None
+
+
 def test_a_place_opened_or_its_tool_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name == "xdg-open" else None)
-    monkeypatch.delenv("TERMINAL", raising=False)
+    monkeypatch.setattr(view_model, "launch_for", _files_only)
     started: list[Started] = []
     vm = _vm(tmp_path, started)
     project = vm.project_places()[0]
     assert project.tools == (Tool.FOLDER,)  # no terminal, no VS Code on this "host"
     done = vm.open_place(Tool.FOLDER, project)
-    assert isinstance(done, Done) and started == [(("/usr/bin/xdg-open", str(project.path)), project.path)]
+    assert isinstance(done, Done) and started == [(("files", str(project.path)), project.path)]
     none = vm.open_place(Tool.TERMINAL, project)
     assert isinstance(none, Refused) and none.diagnostics[0].code == ViewCode.TOOL_MISSING
 

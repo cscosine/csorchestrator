@@ -75,6 +75,39 @@ def test_the_layout_a_project_includes(tmp_path: Path) -> None:
     assert "cannot read" in str(read_layout(tmp_path / "e"))
 
 
+def _own_setup(folder: Path, environment: dict[str, str]) -> Path:
+    """A fork's setup: csCMake's common presets, its own ``cscmake-project-setup`` (values of its own)."""
+    folder.mkdir()
+    setup = {
+        "version": 10,
+        "include": ["${sourceParentDir}/../csCMake/presets/csCMakeProjectSetup-common.json"],
+        "configurePresets": [
+            {"name": "cscmake-project-setup-linux", "hidden": True},
+            {"name": "cscmake-project-setup", "hidden": True, "environment": environment, "cacheVariables": {}},
+        ],
+    }
+    (folder / PROJECT_SETUP).write_text(json.dumps(setup), encoding="utf-8")
+    return folder
+
+
+def test_the_layout_a_project_defines_itself(tmp_path: Path) -> None:
+    """A fork sets values of its own in ``cscmake-project-setup``: its layout is csCMake's with the same workspace
+    root and build folder names."""
+    long_names = {"CSCMAKE_BUILD_SUB_DIR": "$env{CSCMAKE_CSV1_SUB_DIR}"}
+    src = read_layout(_own_setup(tmp_path / "a", {"CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}/..", **long_names}))
+    assert src == Included(Layout.SRC.value)
+    sibling = read_layout(_own_setup(tmp_path / "b", {"CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}", **long_names}))
+    assert sibling == Included("sibling")
+    short = {
+        "CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}/../",
+        "CSCMAKE_BUILD_SUB_DIR": "$env{CSCMAKE_CSV1_SUB_DIR_SHORT}",
+    }
+    assert read_layout(_own_setup(tmp_path / "c", short)) == Included("src-short")
+    assert "includes no csCMake layout" in str(
+        read_layout(_own_setup(tmp_path / "d", {"CSCMAKE_WORKSPACE_ROOT": "/x"}))
+    )
+
+
 def _project_build() -> CsCMakeBuild:
     build = cscmake.build(id="build/app", source=THE_PROJECT, variant=LINUX, configurations=(DEBUG,))
     (named,) = name_sources((build,), "app")

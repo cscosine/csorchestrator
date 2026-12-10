@@ -62,7 +62,8 @@ class Included:
 
 
 def read_layout(source: Path) -> Included | str:
-    """The csCMake layout ``source`` includes in its ``csCMakeProjectSetup.json``; else why there is none."""
+    """The csCMake layout ``source`` includes in its ``csCMakeProjectSetup.json``, or defines itself; else why there
+    is none."""
     path = source / PROJECT_SETUP
     try:
         setup = json.loads(path.read_text(encoding="utf-8"))
@@ -77,7 +78,37 @@ def read_layout(source: Path) -> Included | str:
         included = PurePosixPath(include.replace("\\", "/"))
         if included.parent.parts[-len(LAYOUT_FOLDER) :] == LAYOUT_FOLDER:
             return Included(included.stem)
-    return f"{path} includes no csCMake layout"
+    own = _own_layout(setup)
+    return own if own is not None else f"{path} includes no csCMake layout"
+
+
+OWN_SETUP = "cscmake-project-setup"
+"""The configure preset a layout defines: a project that sets values of its own (a fork) defines it itself."""
+WORKSPACE_ROOTS = {
+    "${sourceParentDir}/..": "src",
+    "${sourceParentDir}": "sibling",
+    "${sourceDir}/_csw": "standalone",
+    "$penv{CSCMAKE_WORKSPACE_ROOT}": "env",
+}
+"""csCMake's layouts by their ``CSCMAKE_WORKSPACE_ROOT``; the ``-short`` ones by their ``CSCMAKE_BUILD_SUB_DIR``."""
+SHORT_SUB_DIR = "$env{CSCMAKE_CSV1_SUB_DIR_SHORT}"
+
+
+def _own_layout(setup: object) -> Included | None:
+    """The layout a project defines itself (its own ``cscmake-project-setup``, as csCMake's layouts do): the one of
+    csCMake with the same workspace root and build folder names."""
+    presets = setup.get("configurePresets", []) if isinstance(setup, dict) else []
+    for preset in presets if isinstance(presets, list) else []:
+        if not isinstance(preset, dict) or preset.get("name") != OWN_SETUP:
+            continue
+        environment = preset.get("environment", {})
+        root = environment.get("CSCMAKE_WORKSPACE_ROOT") if isinstance(environment, dict) else None
+        name = WORKSPACE_ROOTS.get(str(root).replace("\\", "/").rstrip("/")) if isinstance(root, str) else None
+        if name is None:
+            return None
+        short = environment.get("CSCMAKE_BUILD_SUB_DIR") == SHORT_SUB_DIR
+        return Included(f"{name}-short" if short else name)
+    return None
 
 
 def _layout_problem(step: CsCMakeBuild, source: Path) -> Diagnostic | None:

@@ -88,7 +88,9 @@ foundation    file system, git, hashing, processes
 - `CsCMakeBuild` (`domain.cscmake_build`): a csCMake project in one variant (csCMake's folders, presets and
   layouts; `CMakeBuild` is kept for a plain CMake build, another kind); its source a checkout in
   `<workspace>/src/<name>` (layout `src`) or the project itself (layout `standalone`, workspace
-  `<project>/_csw`); its commands built once
+  `<project>/_csw`), included from csCMake's `presets/layout/` or defined by the project itself (a fork: its own
+  `cscmake-project-setup`, the layout read from its `CSCMAKE_WORKSPACE_ROOT`, `backends.local_cscmake.read_layout`);
+  its commands built once
   (`domain.cscmake_build.commands`), run locally (`backends.local_cscmake`) or written as workflow steps
   (`backends.github_cscmake`); csCMake's naming in `toolbox.cscmake`. The sources are named before the plan
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check

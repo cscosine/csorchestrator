@@ -354,6 +354,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   IDE file the generator left in a build folder (`.sln`, `.slnx`, `.xcodeproj`), or its path copied. Only the tools
   found on the host are offered; a folder not there yet offers only its path. The programs start on their own,
   never waited for. TUI: `y` copies a path (the terminal may be remote: it opens nothing).
+- S2g-1: a build of a project that sets values of its own in `cscmake-project-setup` (a fork of a third-party
+  library: its options, the macOS deployment target) instead of including a csCMake layout: its layout is csCMake's
+  with the same `CSCMAKE_WORKSPACE_ROOT` and build folder names (`${sourceParentDir}/..`: `src`). The tpbl preview
+  (`samples/tpbl_preview`) checks out csCMake and the six forks of its two chains on their `src` branch and builds
+  them in this host's variant.
 
 ## v0.1.5 (2026-12-02)
 
