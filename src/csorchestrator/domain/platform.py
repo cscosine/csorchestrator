@@ -2,6 +2,8 @@
 ``presets/csv1/variants.json``). The build configurations are not part of it: they are an axis of a build's actions
 (``domain.configuration``)."""
 
+import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -27,7 +29,12 @@ class Architecture(Enum):
 
 
 class ArchitectureVariant(Enum):
+    """The machine an architecture's code is made for: ``GENERIC``, the baseline (it runs on every machine of the
+    architecture), or one family of machines (tuned for it, it runs only there)."""
+
     GENERIC = "generic"
+    ORIN = "orin"
+    """NVIDIA Jetson Orin (AGX, NX, Nano; JetPack 6): one CPU, Cortex-A78AE, one GPU, ``sm_87``."""
 
 
 class Compiler(Enum):
@@ -66,3 +73,37 @@ class Platform:
     generator: Generator
     architecture_variant: ArchitectureVariant = ArchitectureVariant.GENERIC
     compiler_version: CompilerVersion = CompilerVersion.DEFAULT
+
+    @property
+    def family(self) -> "Platform":
+        """The platform without its architecture variant (as ``GENERIC``): the variants of one family differ only in
+        the machine they are made for."""
+        return dataclasses.replace(self, architecture_variant=ArchitectureVariant.GENERIC)
+
+
+class Match(Enum):
+    """How a platform's code fits a target platform of its family."""
+
+    EXACT = "exact"
+    """Made for the target's machine."""
+    FALLBACK = "fallback"
+    """The generic code of the family: it runs on the target, untuned."""
+
+
+def match(candidate: Platform, target: Platform) -> Match | None:
+    """Whether ``candidate``'s code fits ``target``: of the target's architecture variant, else generic of its family;
+    ``None``: another family, or made for another machine."""
+    if candidate.family != target.family:
+        return None
+    if candidate.architecture_variant == target.architecture_variant:
+        return Match.EXACT
+    return Match.FALLBACK if candidate.architecture_variant is ArchitectureVariant.GENERIC else None
+
+
+def best_match(candidates: Sequence[Platform], target: Platform) -> Platform | None:
+    """The candidate that fits ``target`` best: the exact one, else the generic one of its family, else none (a
+    consumer's variant choosing a provider's package)."""
+    fitting = [(m, c) for c in candidates if (m := match(c, target)) is not None]
+    exact = [c for m, c in fitting if m is Match.EXACT]
+    ranked = exact or [c for _, c in fitting]
+    return ranked[0] if ranked else None
