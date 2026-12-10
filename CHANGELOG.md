@@ -377,6 +377,24 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   turn over every configuration: every compile error before the time of the tests), locally and in the workflow alike;
   `cscmake.build(..., order=BuildOrder.BY_CONFIGURATION)` finishes one configuration before the next. Its order is
   among a build's settings.
+- S2g-3: the project API, its first part (`csorchestrator.api.project`): a recipe written as repositories and their
+  relations, compiled to the steps there are and mixable with steps written by hand:
+
+  ```python
+  p = Project("libs", variants=(linux_gcc, windows_vs), git="https://github.com/me")
+  p.repo("csCMake", ref="v1.4.0", folder=cscmake.FOLDER)
+  eigen = p.repo("eigen3", ref="v5.0.1").build(CsCMake(RELEASE)).publish(Package.HEADERS)
+  fmt = p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
+  p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+  return p.recipe()
+  ```
+
+  A checkout per repository (`src/<name>`, or its `folder`), per variant a build of each built one, after what it
+  depends on. The builder is named (`CsCMake(*configurations, order=)`, other kinds to come); it says which workspace
+  folders its builds need, and the repositories there become their needs: csCMake is a repository like any other,
+  checked out in `csCMake/`. A mistake (a repository declared or built twice, a dependency on another project's or on
+  one not built, a cycle, no repository where a builder needs one) is an error before the run. What is published is
+  recorded in the recipe (`Recipe.published`); the release comes with the release store.
 
 ## v0.1.5 (2026-12-02)
 

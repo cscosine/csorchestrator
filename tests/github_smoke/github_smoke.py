@@ -11,20 +11,17 @@ the same workflow on every machine): Linux Ninja, macOS Ninja Multi-Config, Wind
     csorchestrator --recipe tests/github_smoke/github_smoke.py generate github -o .github/workflows/smoke-github.yml
 """
 
-from pathlib import PurePosixPath
-
+from csorchestrator.api.project import Project
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_workflow import Triggers
-from csorchestrator.domain.checkout import Checkout
-from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.cscmake_build import FromCheckout
+from csorchestrator.domain.package import Package
 from csorchestrator.domain.platform import Architecture, Compiler, CompilerVersion, Generator, Host, OsVersion
 from csorchestrator.domain.scope import Variant
-from csorchestrator.domain.step import Step
 from csorchestrator.toolbox import cscmake
-from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 
 WORKFLOW = ".github/workflows/smoke-github.yml"
+GIT = "https://github.com/cscosine"
 CSCMAKE_REF = "v1.4.0-rc1"
 LIBRARIES_REF = "feature/csorchestrator-1.0"
 """The forks on csCMake's ``src`` layout: their branch until third_party_base_libs moves (S7), then their tags."""
@@ -43,11 +40,6 @@ VARIANTS: tuple[Variant, ...] = (
         compiler_version=CompilerVersion.MSVC_2026,
     ),
 )
-LIBRARIES: dict[str, tuple[tuple[Configuration, ...], tuple[str, ...]]] = {  # name: configurations, needs
-    "eigen3": ((RELEASE,), ()),
-    "fmt": ((DEBUG, RELEASE), ()),
-    "fmt-eigen": ((RELEASE,), ("eigen3", "fmt")),
-}
 TRIGGERS = Triggers(
     branches=("main", "next"),
     paths=(WORKFLOW,),  # a change of the generator's output: proven on the runners
@@ -55,41 +47,10 @@ TRIGGERS = Triggers(
 )
 
 
-def _checkouts() -> tuple[Step, ...]:
-    cscmake_checkout = Checkout(
-        id="csCMake",
-        url="https://github.com/cscosine/csCMake.git",
-        ref=CSCMAKE_REF,
-        folder=PurePosixPath("csCMake"),
-        depth=1,
-    )
-    libraries = (
-        Checkout(
-            id=name,
-            url=f"https://github.com/cscosine/{name}.git",
-            ref=LIBRARIES_REF,
-            folder=PurePosixPath("src") / name,
-            depth=1,
-        )
-        for name in LIBRARIES
-    )
-    return (cscmake_checkout, *libraries)
-
-
-def _builds() -> tuple[Step, ...]:
-    return tuple(
-        cscmake.build(
-            id=f"build/{name}",
-            source=FromCheckout(name),
-            variant=variant,
-            configurations=configurations,
-            cscmake="csCMake",
-            needs=tuple(f"build/{n}" for n in needs),
-        )
-        for variant in VARIANTS
-        for name, (configurations, needs) in LIBRARIES.items()
-    )
-
-
 def create_recipe() -> Recipe:
-    return Recipe(name="smoke-github", steps=(*_checkouts(), *_builds()), triggers=TRIGGERS)
+    p = Project("smoke-github", variants=VARIANTS, git=GIT, depth=1)
+    p.repo("csCMake", ref=CSCMAKE_REF, folder=cscmake.FOLDER)
+    eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
+    fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
+    p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+    return p.recipe(triggers=TRIGGERS)

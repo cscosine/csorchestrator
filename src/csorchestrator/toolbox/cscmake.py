@@ -10,6 +10,8 @@
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.cscmake_build import BuildOrder, BuildSource, ConfigurationPresets, CsCMakeBuild
@@ -24,6 +26,11 @@ from csorchestrator.domain.platform import (
     Platform,
 )
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.workspace import CSCMAKE
+
+FOLDER = CSCMAKE
+"""Where every csCMake build finds csCMake, ``<workspace>/csCMake``: the step that puts it there (a checkout, a release
+download) is a need of each build (``CsCMake.requires``: the project API finds it by this folder)."""
 
 SCHEMA = "csv1"
 """The first word of csCMake's variant ids."""
@@ -99,3 +106,43 @@ def build(
         scope=PerVariant(variant),
         needs=(*((cscmake,) if cscmake is not None else ()), *needs),
     )
+
+
+@dataclass(frozen=True, init=False)
+class CsCMake:
+    """The csCMake builder of the project API (``Repo.build``): a repository built with csCMake's presets in
+    ``configurations``, in ``order`` (phase by phase, every configuration built before any is tested, or one
+    configuration after the other); its builds need csCMake in ``<workspace>/csCMake`` (``requires``)::
+
+        p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE))
+    """
+
+    configurations: tuple[Configuration, ...]
+    order: BuildOrder
+
+    def __init__(self, *configurations: Configuration, order: BuildOrder = BuildOrder.BY_PHASE) -> None:
+        if not configurations:
+            raise ValueError("CsCMake() names no configuration")
+        object.__setattr__(self, "configurations", tuple(dict.fromkeys(configurations)))
+        object.__setattr__(self, "order", order)
+
+    @property
+    def name(self) -> str:
+        return "csCMake"
+
+    @property
+    def requires(self) -> tuple[PurePosixPath, ...]:
+        return (FOLDER,)
+
+    def step(
+        self, *, id: str, source: BuildSource, variant: Variant, needs: tuple[str, ...], tags: frozenset[str]
+    ) -> CsCMakeBuild:
+        return build(
+            id=id,
+            source=source,
+            variant=variant,
+            configurations=self.configurations,
+            needs=needs,
+            tags=tags,
+            order=self.order,
+        )

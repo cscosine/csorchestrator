@@ -1,10 +1,11 @@
 """The recipe: what a project script gives csorchestrator. Its steps, its profiles, and the extensions handling its
-own step kinds; the project API (S6) builds it from repositories, providers and builders."""
+own step kinds; the project API (``api.project``) builds it from repositories and their relations."""
 
 from dataclasses import dataclass
 
 from csorchestrator.api.extension import Extension
 from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
+from csorchestrator.domain.package import Published
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.step import Step
@@ -21,3 +22,5 @@ class Recipe:
     rules: tuple[PlanRule, ...] = ()
     triggers: Triggers = ON_DEMAND
     """When its generated GitHub workflow runs (``generate github``): on demand only by default."""
+    published: tuple[Published, ...] = ()
+    """The repositories the project releases (``Repo.publish``): the release store's (S6)."""

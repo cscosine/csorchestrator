@@ -43,28 +43,28 @@ jobs:
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
-      - name: csCMake
+      - name: csCMake v1.4.0-rc1
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
           ref: v1.4.0-rc1
           path: csCMake
           fetch-depth: "1"
-      - name: eigen3
+      - name: eigen3 feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/eigen3
           ref: feature/csorchestrator-1.0
           path: src/eigen3
           fetch-depth: "1"
-      - name: fmt
+      - name: fmt feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt
           ref: feature/csorchestrator-1.0
           path: src/fmt
           fetch-depth: "1"
-      - name: fmt-eigen
+      - name: fmt-eigen feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt-eigen

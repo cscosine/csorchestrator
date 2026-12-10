@@ -92,9 +92,14 @@ foundation    file system, git, hashing, processes
   `cscmake-project-setup`, the layout read from its `CSCMAKE_WORKSPACE_ROOT`, `backends.local_cscmake.read_layout`);
   its commands built once, in the build's `BuildOrder`
   (`domain.cscmake_build.commands`), run locally (`backends.local_cscmake`) or written as workflow steps, one per command
-  (`backends.github_cscmake`); csCMake's naming in `toolbox.cscmake`. The sources are named before the plan
+  (`backends.github_cscmake`); csCMake's naming and its project-API builder (`CsCMake`) in `toolbox.cscmake`. The sources are named before the plan
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).
+- The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
+  `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
+  mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes
+  the build step and names the workspace folders it requires; the repositories in them are needs of each build
+  (csCMake is a repository checked out in `csCMake/`). Mistakes are `ProjectError`s before the run.
 - Enums wherever a set is known, no string literal repeated (user rule): a name used twice is a constant or an enum
   member (`domain.workspace` for the workspace's folders, `CheckoutSetting` / `BuildSetting` for a step's settings,
   `RecordKey` for the run record, read back by `engine.history`). `describe` shows a build's state on disk from
