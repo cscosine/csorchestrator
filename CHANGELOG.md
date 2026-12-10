@@ -395,6 +395,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   checked out in `csCMake/`. A mistake (a repository declared or built twice, a dependency on another project's or on
   one not built, a cycle, no repository where a builder needs one) is an error before the run. What is published is
   recorded in the recipe (`Recipe.published`); the release comes with the release store.
+- S2g-4b: a command whose output stops being read (`describe | head`) ends quietly with exit code 141, as the shell's
+  tools; it was an internal error with a bug report.
 
 ## v0.1.5 (2026-12-02)
 

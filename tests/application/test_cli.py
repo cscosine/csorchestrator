@@ -186,6 +186,19 @@ def test_a_bug_in_a_command_is_a_report(run: Cli, monkeypatch: pytest.MonkeyPatc
     assert "internal error in the command 'run': RuntimeError: cli bug" in run.err.getvalue()
 
 
+def test_a_closed_output_is_no_bug(tmp_path: Path) -> None:
+    class Closed(io.StringIO):
+        """The output of ``| head`` once it has read enough."""
+
+        def write(self, text: str) -> int:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    err = io.StringIO()
+    code = main(["--workspace", str(tmp_path), "describe"], recipe=smoke_recipe.create_recipe(), out=Closed(), err=err)
+    assert code == ExitCode.OUTPUT_CLOSED and err.getvalue() == ""
+    assert not (tmp_path / ".csorchestrator" / "bug-reports").exists()
+
+
 def test_asking_without_a_terminal_is_a_no(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
     assert not cli._ask("go?")

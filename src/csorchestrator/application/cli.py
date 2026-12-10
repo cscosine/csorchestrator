@@ -15,6 +15,7 @@ unexpected exception is a bug report and the exit code ``INTERNAL``, never a tra
 
 import argparse
 import importlib
+import os
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -52,6 +53,7 @@ class ExitCode(IntEnum):
     INVALID = 2  # nothing ran: the command line, the recipe, the profile or the plan is wrong
     CHANGED = 3  # generate --check: the file was out of date (written anew)
     INTERNAL = 70  # a csorchestrator bug: see the bug report
+    OUTPUT_CLOSED = 141  # the reader of the output stopped (``| head``): 128 + SIGPIPE, as the shell's tools
     INTERRUPTED = 130  # stopped on request (Ctrl-C)
 
 
@@ -477,11 +479,22 @@ def main(
     workspace = (args.workspace or project_folder(script) / WORKSPACE).absolute()  # a bug report's, until placed
     try:
         return _command(args, script, recipe, out, err, confirm)
+    except BrokenPipeError:  # not a bug: whoever read the output has stopped
+        _close_output(out)
+        return ExitCode.OUTPUT_CLOSED
     except Exception as e:  # the guard of a command (B19)
         where = f"the command {args.command!r}"
         report = write_bug_report(workspace, where, e, traceback.format_exc(), ())
         print("\n".join(diagnostic_lines((internal_error(where, e, report),))), file=err)
         return ExitCode.INTERNAL
+
+
+def _close_output(out: TextIO) -> None:
+    """The standard output on the null device: the interpreter's last flush at exit would fail again."""
+    if out is not sys.stdout:
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, sys.stdout.fileno())
 
 
 def _command(
