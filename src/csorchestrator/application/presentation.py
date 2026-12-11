@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import assert_never
 
 from csorchestrator.application.checkouts import ChoiceField, Setting, Verdict, depth_text
+from csorchestrator.application.graph import COMMON_MARK, STANDALONE, Graph, Node
 from csorchestrator.application.profile_editor import Coverage, EditorState, LineKind, ProfileLine, RecipeLine
 from csorchestrator.application.start import RecentRow
 from csorchestrator.application.view_model import (
@@ -822,7 +823,7 @@ DETAIL_COLUMNS = ("", "value", "from")
 PROBLEM_COLUMNS = ("problem", "seen in", "code")
 STEPS_TAB = "Steps"
 GRAPH_TAB = "Graph"
-GRAPH_TIP = "each step below the steps it needs; click one to select it"
+GRAPH_TIP = "each repository below the ones it depends on (its checkout and builds); click one to select its steps"
 NEEDS_ARROW = "←"
 
 
@@ -933,43 +934,82 @@ def delete_ticked(n: int) -> str:
     return f"Delete the {n} ticked too" if n else "Delete the ticked ones too"
 
 
-def graph_box(row: StepRow) -> tuple[str, str]:
-    """A step in the graph: its name with its marks (as in the tree), then its status and time."""
-    mark = STATUS_MARKS[row.status] if row.status is not None else " "
-    name = f"{decision_mark(row.decision)} {mark} {row.name}" + (f" {CHANGED_MARK}" if changed(row) else "")
-    return name, "  ".join(p for p in (status_text(row), duration(row.duration_s)) if p)
+NODE_TONES = (Tone.BAD, Tone.ACTIVE, Tone.WARNING, Tone.NEUTRAL, Tone.GOOD, Tone.MUTED)
+"""A node's colour: the first of its steps' tones in this order (one failed: the node failed; all done: done)."""
+
+
+def node_rows(state: ViewState, node: Node) -> list[StepRow]:
+    """A node's steps that are drawn (the variants on)."""
+    return [state.row(k) for k in node.keys if state.in_view(k)]
+
+
+def node_tone(rows: Sequence[StepRow]) -> Tone:
+    tones = {tone(row) for row in rows}
+    return next((t for t in NODE_TONES if t in tones), Tone.MUTED)
+
+
+def graph_box(node: Node, rows: Sequence[StepRow]) -> tuple[str, str]:
+    """A node of the graph: its name (marked when a checkout of it differs from the last run), then its steps: how
+    many, how many run, how many in each status."""
+    name = node.name + (f" {CHANGED_MARK}" if any(changed(row) for row in rows) else "")
+    return name, _summary("", rows, "steps")
+
+
+def node_tip(graph: Graph, name: str) -> str:
+    """A node's dependencies, both ways: ``fmt: depends on —; needed by: fmt-eigen, spdlog``."""
+    needs = ", ".join(graph.needs.get(name, ())) or "—"
+    by = ", ".join(graph.needed_by(name)) or "—"
+    common = f"; and on {COMMON_MARK} ({', '.join(graph.common)})" if graph.common else ""
+    return f"{name}\ndepends on: {needs}{common}\nneeded by: {by}"
 
 
 @dataclass(frozen=True)
 class GraphLine:
-    """A line of the graph as text (the TUI): the number of its layer on the first one, its step, the steps it
-    needs."""
+    """A line of the graph as text (the TUI): the number of its layer on the first one, its node and its steps, the
+    nodes it depends on."""
 
     layer: str
-    key: StepKey
+    keys: tuple[StepKey, ...]
     text: str
     needs: str
     tone: Tone
 
 
 def graph_lines(state: ViewState) -> list[GraphLine]:
-    """The graph a step per line, under the number of its layer, with the steps it needs."""
-    names = {key: graph_box(state.row(key))[0] for layer in state.graph.layers for key in layer}
-    width = max((len(n) for n in names.values()), default=0)
+    """The graph a node per line, under the number of its layer, with the nodes it depends on."""
+    graph = state.graph
+    boxes = {name: graph_box(node, node_rows(state, node)) for name, node in graph.nodes.items()}
+    width = max((len(f"{name}  {steps}") for name, steps in boxes.values()), default=0)
     lines: list[GraphLine] = []
-    for number, layer in enumerate(state.graph.layers, start=1):
-        for i, key in enumerate(layer):
-            needs = ", ".join(n.describe() for n in state.graph.needs[key])
-            lines.append(
-                GraphLine(
-                    layer=str(number) if i == 0 else "",
-                    key=key,
-                    text=names[key].ljust(width),
-                    needs=f"{NEEDS_ARROW} {needs}" if needs else "",
-                    tone=tone(state.row(key)),
-                )
+
+    def add(layer: str, name: str) -> None:
+        node = graph.nodes[name]
+        needs = ", ".join(graph.needs[name])
+        shown, steps = boxes[name]
+        lines.append(
+            GraphLine(
+                layer=layer,
+                keys=tuple(k for k in node.keys if state.in_view(k)),
+                text=f"{shown}  {steps}".ljust(width),
+                needs=f"{NEEDS_ARROW} {needs}" if needs else "",
+                tone=node_tone(node_rows(state, node)),
             )
+        )
+
+    for number, layer in enumerate(graph.layers, start=1):
+        for i, name in enumerate(layer):
+            add(str(number) if i == 0 else "", name)
+    if graph.standalone:  # a line of their title (no steps: a click on it selects nothing), then theirs
+        lines.append(GraphLine(layer="", keys=(), text=f"{STANDALONE}:", needs="", tone=Tone.MUTED))
+        for name in graph.standalone:
+            add("", name)
     return lines
+
+
+GRAPH_STATUS_SAMPLE = "99 steps · 99 run  99 ✔ 9 ▶"
+"""The widest status line a box of the graph makes room for."""
+DEPENDENCIES_ONLY = "Only dependencies"
+DEPENDENCIES_ONLY_TIP = "leave out the repositories that depend on none and that none depends on"
 
 
 # --- the profile editor ---

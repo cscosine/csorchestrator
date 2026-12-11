@@ -410,6 +410,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   steps drawn.
 - A plan, and a redraw of the UIs, grow with the recipe instead of its square: a recipe of 442 steps (20 variants) is
   planned in 0.1 s instead of 1.7 s, and a variant toggled in the GUI is drawn in about 0.1 s instead of 4-5 s.
+- The graph is the graph of the repositories, not of the steps: a node per repository (its checkout and its builds, in
+  every variant; a step that is neither, its own), an arrow where one depends on another (none implied by a longer
+  path). The node every other one depends on (csCMake) is a note above (`* = csCMake`); the repositories with no
+  dependency either way are apart, under the graph, or left out (the GUI's and the TUI's Only dependencies,
+  `describe --graph --dependencies-only`, also with `mermaid`). The GUI's boxes name their dependencies both ways in
+  their tooltip; the selected one's arrows are bold; a click selects a box's steps. third_party_base_libs: 22 nodes,
+  7 arrows (it was 442 boxes; its Mermaid diagram, past Mermaid's limits, is 1 KB).
 
 ## v0.1.5 (2026-12-02)
 

@@ -95,7 +95,8 @@ def test_a_highlight_of_the_apps_own_move_is_never_the_users_choice(tmp_path: Pa
 
 
 def test_the_graph_instead_of_the_tree(tmp_path: Path) -> None:
-    """v: the steps in layers instead of the tree, each line clickable; v again: the tree."""
+    """v: the repositories in layers instead of the tree, each line clickable (its steps selected); Only dependencies
+    leaves out the lines without one; v again: the tree."""
 
     async def scenario() -> None:
         app = CsorchestratorTui(smoke_session(tmp_path))
@@ -105,13 +106,16 @@ def test_the_graph_instead_of_the_tree(tmp_path: Path) -> None:
             await pilot.press("v")
             assert graph.display and not tree.display
             text = str(app.query_one("#graph-lines", Static).render())
-            assert "build [debug]" in text and "← shell" in text
-            index = app._graph_keys.index(DEBUG)
+            assert "build  2 steps" in text and "← shell" in text and "sleep" in text
+            index = app._graph_keys.index((DEBUG, RELEASE))
             await pilot.click("#graph-lines", offset=(6, index))
             await pilot.pause()
-            assert app.selected == (DEBUG,) and not app.follow and "build [debug]" in _details(app)
+            assert app.selected == (DEBUG, RELEASE) and not app.follow
+            app.query_one("#dependencies-only", Checkbox).value = True
+            await pilot.pause()
+            assert "sleep" not in str(app.query_one("#graph-lines", Static).render())
             await pilot.press("v")
-            assert not graph.display and tree.display and tree.cursor_node is app._step_nodes[DEBUG]
+            assert not graph.display and tree.display
 
     asyncio.run(scenario())
 

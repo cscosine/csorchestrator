@@ -187,24 +187,28 @@ def test_run_follow_select_extra_stop(qt: QApplication, tmp_path: Path, monkeypa
 
 
 def test_the_graph_beside_the_tree(qt: QApplication, tmp_path: Path) -> None:
-    """A box per step, an arrow per need; the boxes drawn as the steps run; a click on one selects its step."""
+    """A box per repository (a step alone: its own), an arrow per dependency; the boxes drawn as the steps run; a
+    click on one selects its steps; Only dependencies leaves out the boxes without arrows."""
     window = MainWindow(smoke_session(tmp_path))
     window.show()
-    window.steps_tabs.setCurrentWidget(window.graph)
+    window.steps_tabs.setCurrentIndex(1)
     boxes = window.graph.boxes
-    assert set(boxes) == set(window._items)
-    assert boxes[DEBUG].rect().left() > boxes[SHELL].rect().right()  # a layer to the right of the step it needs
-    assert boxes[SLEEP].pen().widthF() == 3.0  # the selection outlined
+    assert set(boxes) == set(window.vm.state().graph.nodes) and "smokeA" in boxes and "build/smokeA" not in boxes
+    assert boxes["build"].rect().left() > boxes["shell"].rect().right()  # a layer to the right of what it needs
+    assert boxes["sleep"].pen().widthF() == 3.0  # the selection outlined
     window.profile.setCurrentText("happy")
     window.run_button.click()
     _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
-    _until(qt, lambda: window.graph._names[RELEASE].text().startswith("+ ✔ build [release]"))
-    window.graph.viewport().update()
-    point = window.graph.mapFromScene(boxes[SHELL].rect().center())
-    QTest.mouseClick(window.graph.viewport(), Qt.MouseButton.LeftButton, pos=point)
-    assert window.selected == (SHELL,) and not window.vm.state().follow
-    assert window.tree.currentItem() is window._items[SHELL]  # as a click on its row
-    assert boxes[SHELL].pen().widthF() == 3.0 and boxes[SLEEP].pen().widthF() == 1.0
+    _until(qt, lambda: "2 ✔" in window.graph._statuses["build"].text())
+    for name, keys in (("shell", (SHELL,)), ("build", (DEBUG, RELEASE))):
+        window.graph.viewport().update()
+        point = window.graph.mapFromScene(boxes[name].rect().center())
+        QTest.mouseClick(window.graph.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert window.selected == keys and not window.vm.state().follow
+    assert boxes["build"].pen().widthF() == 3.0 and boxes["shell"].pen().widthF() == 1.0
+    window.dependencies_only.setChecked(True)
+    qt.processEvents()
+    assert "sleep" not in window.graph.boxes and "build" in window.graph.boxes
     window.close()
 
 

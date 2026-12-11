@@ -28,7 +28,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.builds import build_states
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
 from csorchestrator.application.generate import Target, generate_github, workflow_path
-from csorchestrator.application.graph import layer_lines, layout, mermaid
+from csorchestrator.application.graph import dependency_graph, layer_lines, mermaid
 from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
 from csorchestrator.application.presentation import variants_here_lines
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
@@ -143,11 +143,12 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         if ordered.value is None:
             return ExitCode.INVALID
         steps = ordered.value
-    if args.graph == "mermaid":
-        print(mermaid(steps, plan), end="", file=console.out, flush=True)
-        return ExitCode.OK
-    if args.graph == "layers":
-        print("\n".join(layer_lines(layout(steps))), file=console.out, flush=True)
+    if args.graph is not None:
+        graph = dependency_graph(steps, dependencies_only=args.dependencies_only)
+        if args.graph == "mermaid":
+            print(mermaid(graph, plan), end="", file=console.out, flush=True)
+        else:
+            print("\n".join(layer_lines(graph)), file=console.out, flush=True)
         return ExitCode.OK
     recipe = session.recipe
     lines = [f"recipe {recipe.name}: {len(recipe.steps)} step(s), workspace {session.workspace}"]
@@ -423,8 +424,13 @@ def _parser() -> argparse.ArgumentParser:
         nargs="?",
         const="layers",
         choices=("layers", "mermaid"),
-        help="only the graph of the steps: in layers, each step under the ones it needs (default), or a Mermaid "
-        "diagram (with -p: what the profile runs)",
+        help="only the graph of the repositories (a checkout and its builds; a step alone): in layers, each under "
+        "the ones it depends on (default), or a Mermaid diagram (with -p: what the profile runs)",
+    )
+    describe.add_argument(
+        "--dependencies-only",
+        action="store_true",
+        help="with --graph: leave out the repositories that depend on none and that none depends on",
     )
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
     generate = commands.add_parser("generate", help="a CI workflow of a profile, from the recipe (offline)")

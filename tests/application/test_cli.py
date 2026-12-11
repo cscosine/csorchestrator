@@ -82,14 +82,23 @@ def test_describe_a_profile(run: Cli) -> None:
 def test_describe_the_graph(run: Cli) -> None:
     assert run("describe", "--graph") == ExitCode.OK
     layers = [" ".join(line.split()) for line in run.out.getvalue().splitlines()]  # the columns' widths aside
-    assert layers[0] == "1 sleep" and "2 build [debug] <- shell" in layers
+    assert layers[0] == "1 shell" and "2 build <- shell" in layers and "smokeB <- smokeA" in layers
+    assert layers[-1].startswith("no dependency either way: sleep, long-output")
     assert "repo/feature-update <- cases" in layers
+    assert run("describe", "--graph", "--dependencies-only") == ExitCode.OK
+    assert "sleep" not in run.out.getvalue() and "build" in run.out.getvalue()
     assert run("describe", "--graph", "mermaid") == ExitCode.OK
     graph = run.out.getvalue()
-    assert graph.startswith("flowchart TD\n") and '    s1["shell<br/><small>Write a file</small>"]' in graph
-    assert "    s1 --> s3\n" in graph and "classDef" not in graph  # shell before build [debug]; no profile
+    assert graph.startswith("flowchart TD\n") and '    n0["shell<br/><small>1 step</small>"]' in graph
+    assert "classDef" not in graph  # no profile
     assert run("describe", "--graph", "mermaid", "-p", "faults") == ExitCode.OK
-    assert "    class s0 skipped\n" in run.out.getvalue() and "    class s5 runs\n" in run.out.getvalue()
+    ids = {
+        line.split('["')[1].split("<br/>")[0]: line.split('["')[0].strip()
+        for line in graph.splitlines()
+        if '["' in line
+    }
+    assert f"    class {ids['shell']} skipped\n" in run.out.getvalue()
+    assert f"    class {ids['fault/fail']} runs\n" in run.out.getvalue()
 
 
 CYCLE = """

@@ -358,6 +358,9 @@ class CsCMakeBuild(Step):
             ]
         return []
 
+    def built_from(self) -> str | None:
+        return self.source.step_id if isinstance(self.source, FromCheckout) else None
+
     def claims(self) -> tuple[Claim, ...]:
         """Its build folders (each configuration's, or one for all), its install and deploy folders: the same build
         twice is the same work, done once."""

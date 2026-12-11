@@ -109,6 +109,11 @@ class Step:
         """What this step writes (B17); none by default."""
         return ()
 
+    def built_from(self) -> str | None:
+        """The id of the step whose output this step builds (a build: its checkout): the graph of the recipe draws
+        them as one node, the repository. None by default."""
+        return None
+
     def deleted_by(self, action: Action, configurations: tuple[Configuration, ...]) -> tuple[Claim, ...] | None:
         """What ``action`` deletes, on these configurations: some of the claims (the local backend deletes them, for
         every kind); ``None``: ``action`` deletes nothing. By default ``delete`` deletes every claim."""

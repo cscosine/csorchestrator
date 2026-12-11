@@ -45,7 +45,7 @@ from csorchestrator.application.checkouts import (
     depth_text,
     describe_state,
 )
-from csorchestrator.application.graph import Layout, layout
+from csorchestrator.application.graph import Graph, dependency_graph
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.application.variant_names import short_variant_names
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
@@ -420,7 +420,7 @@ class ViewState:
 
     run: RunView
     tree: tuple[TreeItem, ...]
-    graph: Layout  # the steps in layers, each below the steps it needs
+    graph: Graph  # the repositories in layers, each below the ones it depends on
     rows: Mapping[StepKey, StepRow]
     profiles: tuple[Available, ...]
     history: tuple[Diagnostic, ...]  # runs whose record cannot be read
@@ -434,6 +434,7 @@ class ViewState:
     follow: bool = True  # the selection follows the running step, until the developer selects one
     only_running: bool = False  # the tree shows only the steps the plan runs
     hidden: frozenset[Variant] = frozenset()  # the variants not drawn: off, or not run on this host
+    dependencies_only: bool = False  # the graph leaves out the repositories with no dependency either way
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
@@ -604,7 +605,8 @@ class RunViewModel:
             ids.setdefault(step.id, []).append(step.key)
             groups.setdefault(step.id, step.group)
         self._steps_by_key = {s.key: s for s in steps}
-        self._graph = layout(steps)
+        self._graphs = {only: dependency_graph(steps, dependencies_only=only) for only in (False, True)}
+        self._dependencies_only = False
         self._tree = make_tree(tuple((TreeNode(i, tuple(keys)), groups[i]) for i, keys in ids.items()))
         self._logs: dict[StepKey, deque[LogLine]] = {key: deque(maxlen=LOG_LINES) for key in self._rows}
         self._run = RunView()
@@ -644,7 +646,7 @@ class RunViewModel:
             return ViewState(
                 run=viewed.run if viewed is not None else self._run,
                 tree=self._tree,
-                graph=self._graph,
+                graph=self._graphs[self._dependencies_only],
                 rows=dict(viewed.rows if viewed is not None else self._rows),
                 profiles=self._session.available,
                 history=self._history,
@@ -658,6 +660,7 @@ class RunViewModel:
                 follow=self._follow,
                 only_running=self._only_running,
                 hidden=self._hidden(),
+                dependencies_only=self._dependencies_only,
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -721,6 +724,14 @@ class RunViewModel:
                 self._only_running = on
                 self._pending.everything = True
                 self._keep_selection_shown()
+        self._notify()
+
+    def set_dependencies_only(self, on: bool) -> None:
+        """The graph without the repositories that depend on none and that none depends on, or with them."""
+        with self._lock:
+            if on != self._dependencies_only:
+                self._dependencies_only = on
+                self._pending.everything = True
         self._notify()
 
     def _hidden(self) -> frozenset[Variant]:

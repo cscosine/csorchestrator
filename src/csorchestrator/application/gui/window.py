@@ -267,7 +267,16 @@ class MainWindow(QMainWindow):
         self.graph = GraphView(self.vm.state().graph, COLOURS, self._graph_clicked)
         self.steps_tabs = QTabWidget()
         self.steps_tabs.addTab(self.tree, presentation.STEPS_TAB)
-        self.steps_tabs.addTab(self.graph, presentation.GRAPH_TAB)
+        graph_tab = QWidget()
+        graph_column = QVBoxLayout(graph_tab)
+        graph_column.setContentsMargins(4, 4, 4, 4)
+        self.dependencies_only = QCheckBox(presentation.DEPENDENCIES_ONLY)
+        self.dependencies_only.setObjectName("dependencies-only")
+        self.dependencies_only.setToolTip(presentation.DEPENDENCIES_ONLY_TIP)
+        self.dependencies_only.toggled.connect(self.vm.set_dependencies_only)
+        graph_column.addWidget(self.dependencies_only)
+        graph_column.addWidget(self.graph)
+        self.steps_tabs.addTab(graph_tab, presentation.GRAPH_TAB)
         self.steps_tabs.setTabToolTip(1, presentation.GRAPH_TIP)
         if self.variants_table is not None:
             self.steps_tabs.addTab(self.variants_table, presentation.VARIANTS_TAB)
@@ -451,6 +460,13 @@ class MainWindow(QMainWindow):
         self.graph.show_selection(selected)
 
     def _draw_all(self) -> None:
+        state = self.vm.state()
+        if state.graph is not self.graph.graph:  # with or without the standalone repositories
+            self.graph.lay_out(state.graph)
+            self.graph.show_selection(state.selected)
+        self.dependencies_only.blockSignals(True)
+        self.dependencies_only.setChecked(state.dependencies_only)
+        self.dependencies_only.blockSignals(False)
         self._draw_steps(self._items)
         self.tree.resizeColumnToContents(0)  # the names whole: the columns after them have room to spare
         self._draw_shown()
@@ -480,6 +496,7 @@ class MainWindow(QMainWindow):
             parent.setText(0, presentation.variants_line(node, [state.row(k) for k in node.keys if state.in_view(k)]))
         if variants:  # their counts in the Variants tab
             self._draw_variants()
+        self.graph.draw(state)
 
     def _draw_step(self, row: StepRow) -> None:
         key = row.key
@@ -494,7 +511,6 @@ class MainWindow(QMainWindow):
         item.setText(2, presentation.status_text(row))
         item.setText(3, presentation.duration(row.duration_s))
         item.setToolTip(0, "\n".join([row.title or row.label, *(s.describe() for s in changed)]))
-        self.graph.draw_step(row)
         colour = COLOURS[presentation.tone(row)]
         for column in range(len(presentation.STEP_COLUMNS)):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
@@ -1118,9 +1134,19 @@ class MainWindow(QMainWindow):
         run_id = self.shown.itemData(index)
         self._show(self.vm.view(run_id if isinstance(run_id, str) else None))
 
-    def _graph_clicked(self, key: StepKey) -> None:
-        """A box of the graph clicked: the step selected, as a click on its row of the tree."""
-        self.tree.setCurrentItem(self._items[key])
+    def _graph_clicked(self, name: str) -> None:
+        """A box of the graph clicked: its steps (those drawn) selected, as a click in the tree."""
+        state = self.vm.state()
+        node = state.graph.nodes[name]
+        keys = tuple(k for k in node.keys if state.in_view(k))
+        if not keys or keys == self.selected:
+            return
+        self.vm.select(*keys)
+        self._draw_profile_menu()
+        self.graph.show_selection(self.selected)
+        self._draw_follow()
+        self._draw_details()
+        self._draw_log()
 
     def _draw_shown(self) -> None:
         """The steps the tree shows (only what runs, or every one); a group or a step id without any, hidden."""

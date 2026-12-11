@@ -32,6 +32,7 @@ from textual.widgets.tree import TreeNode as UiNode
 
 from csorchestrator.application import presentation
 from csorchestrator.application.checkouts import ChoiceField
+from csorchestrator.application.graph import common_line
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.profile_editor import ProfileEditor
 from csorchestrator.application.session import Session
@@ -280,7 +281,7 @@ class CsorchestratorTui(App[bool]):
         self._profile_menu: tuple[tuple[str, str], ...] = ()
         self._problems_shown: tuple[presentation.Problem, ...] | None = None
         self._options_shown: dict[str | None, list[tuple[str, Option]]] = {}
-        self._graph_keys: list[StepKey] = []  # the step of each line of the graph
+        self._graph_keys: list[Keys] = []  # the steps of each line of the graph
         self._refocus: Widget | None = None  # the widget that had the focus when a run disabled it
 
     # --- layout ---
@@ -311,7 +312,11 @@ class CsorchestratorTui(App[bool]):
             yield Checkbox(presentation.ONLY_RUNNING, id="only-running", tooltip=presentation.ONLY_RUNNING_TIP)
         with Horizontal():
             yield Tree[Keys](self.session.recipe.name, id="steps")
-            with VerticalScroll(id="graph"):  # the steps in layers, instead of the tree (v)
+            with VerticalScroll(id="graph"):  # the repositories in layers, instead of the tree (v)
+                yield Checkbox(
+                    presentation.DEPENDENCIES_ONLY, id="dependencies-only", tooltip=presentation.DEPENDENCIES_ONLY_TIP
+                )
+                yield Static(id="graph-common")
                 yield Static(id="graph-lines")
             with VerticalScroll(id="variants"):  # the recipe's variants, instead of the tree (a)
                 view = self.vm.variants_view()
@@ -827,27 +832,37 @@ class CsorchestratorTui(App[bool]):
         self.query_one("#steps", Tree).display = not graph.display
         self._draw_graph()
 
+    @on(Checkbox.Changed, "#dependencies-only")
+    def _dependencies_only(self, event: Checkbox.Changed) -> None:
+        self.vm.set_dependencies_only(event.value)
+
     @on(events.Click, "#graph-lines")
     def _graph_clicked(self, event: events.Click) -> None:
-        """A line of the graph clicked: its step selected, as in the tree."""
-        if not 0 <= event.y < len(self._graph_keys):
+        """A line of the graph clicked: its repository's steps (those drawn) selected."""
+        if not 0 <= event.y < len(self._graph_keys) or not self._graph_keys[event.y]:
             return
-        self.vm.select(self._graph_keys[event.y])
+        self.vm.select(*self._graph_keys[event.y])
         self._show_selection()
         self._draw_details()
         self._draw_log()
         self._draw_graph()
 
     def _draw_graph(self) -> None:
-        """Drawn when shown: a step per line under the number of its layer (a click on a line selects its step)."""
+        """Drawn when shown: a repository per line under the number of its layer (a click on a line selects its
+        steps); the ones every other depends on in a note above."""
         if not self.query_one("#graph", VerticalScroll).display:
             return
-        lines = presentation.graph_lines(self.vm.state())
-        self._graph_keys = [line.key for line in lines]
+        state = self.vm.state()
+        self.query_one("#graph-common", Static).update(Text(common_line(state.graph), style=STYLES[Tone.MUTED]))
+        box = self.query_one("#dependencies-only", Checkbox)
+        with box.prevent(Checkbox.Changed):
+            box.value = state.dependencies_only
+        lines = presentation.graph_lines(state)
+        self._graph_keys = [line.keys for line in lines]
         selected = set(self.selected)
         text = Text()
         for line in lines:
-            style = Style.parse(STYLES[line.tone] or "none") + Style(reverse=line.key in selected)
+            style = Style.parse(STYLES[line.tone] or "none") + Style(reverse=bool(selected & set(line.keys)))
             text.append(f"{line.layer:>2}  ")
             text.append(line.text, style=style)
             text.append(f"  {line.needs}".rstrip() + "\n", style=STYLES[Tone.MUTED])
