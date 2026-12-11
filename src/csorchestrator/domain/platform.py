@@ -163,14 +163,20 @@ def compatible(candidate: Platform, target: Platform) -> tuple[Difference, ...] 
     return tuple(d for d, differs in found if differs)
 
 
+def avoid_order(avoid: Sequence[Difference] = ()) -> tuple[Difference, ...]:
+    """The differences in the order they are avoided: ``avoid`` first, then the others in ``Difference``'s order."""
+    return (*avoid, *(d for d in Difference if d not in avoid))
+
+
 def most_compatible(
-    candidates: Sequence[tuple[str, Platform]], target: Platform
+    candidates: Sequence[tuple[str, Platform]], target: Platform, avoid: Sequence[Difference] = ()
 ) -> tuple[str, tuple[Difference, ...]] | None:
-    """The candidate (by name) whose package fits ``target`` best, and how it differs: without the weightiest
-    difference (``Difference``'s order) if one can, then without the next, and so on; among equals the first.
-    ``None``: none fits (a consumer's variant choosing a provider's package)."""
+    """The candidate (by name) whose package fits ``target`` best, and how it differs: without the first difference
+    of ``avoid_order(avoid)`` if one can, then without the next, and so on; among equals the first. By default
+    ``Difference``'s order: the machine's own code before the consumer's compiler. ``None``: none fits (a consumer's
+    variant choosing a provider's package)."""
     fitting = [(name, d) for name, platform in candidates if (d := compatible(platform, target)) is not None]
     if not fitting:
         return None
-    order = list(Difference)
+    order = avoid_order(avoid)
     return min(fitting, key=lambda found: [d in found[1] for d in order])

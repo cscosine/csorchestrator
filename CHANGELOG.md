@@ -484,6 +484,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - csCMake in `<workspace>/src/csCMake`, a checkout as any other (csCMake v1.4.0-rc3: its `src` layout finds csCMake
   beside the project, its `standalone` layout in the workspace's `src/`): `p.repo("csCMake", ref=...)` needs no
   `folder=`. The `sibling` layout is not one csCMake has anymore.
+- S3e follow-ups: the order in which a provider's variant's differences are avoided is the recipe's:
+  `Project(..., avoid=(Difference.COMPILER,))` takes the same compiler before the machine's own code (by default the
+  machine's own code first: an `orin` clang build takes the `orin` gcc package before the generic clang one); the
+  provide step's settings show it. Each provider's variant that is not the consumer's own is an info of the provide
+  step (`provide.picked`: the variant, why, the trail), listed with its diagnostics in the GUI and the TUI.
 
 ## v0.1.5 (2026-12-02)
 

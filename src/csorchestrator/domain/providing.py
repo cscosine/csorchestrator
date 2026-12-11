@@ -26,7 +26,7 @@ from csorchestrator.domain.claims import Claim, Folder
 from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
-from csorchestrator.domain.platform import Difference, most_compatible
+from csorchestrator.domain.platform import Difference, avoid_order, most_compatible
 from csorchestrator.domain.release import Manifest, PackageBuilt
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
@@ -47,12 +47,15 @@ class ProvidingCode(StrEnum):
     PACKAGE_TWICE = "provide.package-twice"
     CONFIGURATION = "provide.configuration"
     NOT_REACHED = "provide.not-reached"
+    PICKED = "provide.picked"
+    """A provider's variant that is not the consumer's own (an info: what was taken, why, from where)."""
 
 
 class ProvideSetting(StrEnum):
     """The values of a provide step, by name (its run record)."""
 
     PROVIDERS = "providers"
+    AVOID = "avoid"
     FROM = "from"
     CONFIGURATIONS = "configurations"
 
@@ -105,6 +108,8 @@ class ProvideStep(Step):
     """This variant's system: the one of the headers packages taken."""
     configurations_needed: tuple[Configuration, ...] = ()
     """What each binaries package must hold (a multi-config consumer: every configuration it builds); none: no check."""
+    avoid: tuple[Difference, ...] = tuple(Difference)
+    """The differences of a provider's variant from this one, in the order they are avoided (``most_compatible``)."""
     folders: tuple[tuple[str, Path], ...] = ()
     """The release folders of this machine, by provider (``[providers.<name>] folder``); a provider without one: its
     GitHub release."""
@@ -131,6 +136,7 @@ class ProvideStep(Step):
         folders = "; ".join(f"{name}: {folder}" for name, folder in self.folders)
         return (
             (ProvideSetting.PROVIDERS, ", ".join(r.describe() for r in self.requests)),
+            (ProvideSetting.AVOID, ", ".join(_DIFFERENCE[d] for d in avoid_order(self.avoid))),
             (ProvideSetting.FROM, folders or "their GitHub releases"),
             (ProvideSetting.CONFIGURATIONS, describe_configurations(self.configurations_needed)),
         )
@@ -220,6 +226,7 @@ class _Chain:
         self._manifests: dict[str, Manifest] = {}  # those read with a variant fitting
         self._owner: dict[str, str] = {}  # package: its provider
         self._packages: list[Unpack] = []
+        self._notes: list[Diagnostic] = []  # the variants not the consumer's own
 
     def resolve(self) -> Result[Resolution]:
         waiting: deque[tuple[str, str, str, tuple[str, ...]]] = deque(  # provider, version, package, trail
@@ -242,7 +249,8 @@ class _Chain:
         ]
         if self._problems:
             return Result.failure(self._problems)
-        return Result.success(Resolution(tuple(self._picked.values()), tuple(self._packages)), warnings)
+        resolution = Resolution(tuple(self._picked.values()), tuple(self._packages))
+        return Result.success(resolution, [*self._notes, *warnings])
 
     def _error(self, code: ProvidingCode, message: str, hint: str | None = None) -> None:
         self._problems.append(Diagnostic.error(code, message, step=self._step.key, hint=hint))
@@ -278,6 +286,8 @@ class _Chain:
             return None
         self._picked[provider] = picked
         self._manifests[provider] = read.value
+        if picked.choice is not Choice.EXACT:
+            self._notes.append(Diagnostic.info(ProvidingCode.PICKED, picked.describe(), step=self._step.key))
         return read.value
 
     def _pick(self, provider: str, version: str, manifest: Manifest, trail: tuple[str, ...]) -> Picked | None:
@@ -302,7 +312,7 @@ class _Chain:
             return Picked(provider, version, here.name, Choice.EXACT, trail)
         platforms = manifest.expected.platforms
         best = (
-            most_compatible([(v, platforms[v]) for v in built if v in platforms], here.platform)
+            most_compatible([(v, platforms[v]) for v in built if v in platforms], here.platform, self._step.avoid)
             if here.platform is not None
             else None
         )

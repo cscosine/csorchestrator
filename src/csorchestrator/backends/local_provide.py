@@ -42,7 +42,7 @@ def run_provide(step: ProvideStep, context: LocalContext) -> Result[None]:
     if resolved.value is None:
         return Result.failure(resolved.errors)
     chain = resolved.value
-    warnings = list(resolved.warnings)
+    warnings = list(resolved.diagnostics)  # what was picked (info), what is declared and unused
     reached = {p.provider for p in chain.providers}
     warnings += [
         Diagnostic.warning(

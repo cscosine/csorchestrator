@@ -16,7 +16,7 @@ from csorchestrator.domain.cscmake_build import (
 from csorchestrator.domain.package import Package, Published, Use
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, SourceOf
 from csorchestrator.domain.plan import make_plan
-from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
+from csorchestrator.domain.platform import Architecture, Compiler, Difference, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.providing import ProviderRequest, ProvideStep
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
@@ -378,6 +378,17 @@ def test_a_published_repository_records_the_providers_packages_it_is_built_again
     assert p.published()[0].uses == (("tpbl", "fmt"), ("tpbl", "eigen3"))
     (release,) = [s for s in p.steps() if isinstance(s, ReleaseStep)]
     assert release.providers == (("tpbl", "1.0.0"),)
+
+
+def test_the_order_a_providers_variant_differences_are_avoided() -> None:
+    _, provides = _consumer(LINUX)
+    assert provides[0].avoid == tuple(Difference)  # by default the machine's own code first
+    p = _project(avoid=(Difference.COMPILER,))
+    p.repo("app", ref="main").build(CsCMake(RELEASE)).depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
+    (provide, _) = [s for s in p.steps() if isinstance(s, ProvideStep)]
+    assert provide.avoid[:2] == (Difference.COMPILER, Difference.GENERIC)
+    with pytest.raises(ProjectError, match="names a difference twice"):
+        _project(avoid=(Difference.COMPILER, Difference.COMPILER))
 
 
 def test_a_multi_config_consumer_needs_every_configuration_it_builds() -> None:

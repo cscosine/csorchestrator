@@ -4,7 +4,7 @@ against qt."""
 from collections.abc import Callable, Mapping
 
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.package import Package, Published
 from csorchestrator.domain.platform import Architecture, Compiler, Difference, Generator, Host, OsVersion
 from csorchestrator.domain.providing import (
@@ -104,6 +104,9 @@ def test_a_providers_providers_are_reached_with_their_trail() -> None:
     fw, qt = chain.providers
     assert fw == Picked("fw", "0.1.0", CLANG.name, Choice.EXACT, ("the recipe",))
     assert qt == Picked("qt", "6.11.1", GCC.name, Choice.AUTOMATIC, TRAIL_TO_QT, (Difference.COMPILER,))
+    result = resolve(_step(ProviderRequest("fw", "0.1.0", ("vis",))), _read(FW, QT))
+    (picked,) = [d for d in result.diagnostics if d.code is ProvidingCode.PICKED]  # what is not this variant: said
+    assert picked.level is Level.INFO and picked.message == qt.describe()
     assert qt.describe() == (
         f"qt 6.11.1: {GCC.name} (the most compatible: another compiler), from the recipe -> fw 0.1.0 (vis)"
     )

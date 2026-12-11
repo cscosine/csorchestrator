@@ -54,6 +54,7 @@ from csorchestrator.domain.packaging import (
     SourceOf,
 )
 from csorchestrator.domain.plan import PlanRule
+from csorchestrator.domain.platform import Difference, avoid_order
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.providing import PROVIDE_ID, ProviderRequest, ProvideStep
 from csorchestrator.domain.release import expected_release, system_of
@@ -221,7 +222,11 @@ class Project:
     """A project: its name, its variants, and its repositories (``repo``, ``self_repo``), csCMake one of them.
     ``git``: where its repositories are (``<git>/<name>.git``), unless a repository names its own ``url``.
     ``depth``: of every repository's checkout (1: the last commit; a developer's ``cs-workspace.local.toml`` can change
-    it), unless a repository names its own. ``version``: of its releases (``1.2.0-rc1``), needed to publish."""
+    it), unless a repository names its own. ``version``: of its releases (``1.2.0-rc1``), needed to publish.
+    ``avoid``: when a provider has no package of a variant of the project, the most compatible one is taken; how it
+    may differ (``Difference``), in the order the differences are avoided, the others after in their default order:
+    by default the machine's own code first (``GENERIC``), then the compiler; ``avoid=(Difference.COMPILER,)``: the
+    same compiler first."""
 
     def __init__(
         self,
@@ -231,9 +236,12 @@ class Project:
         git: str | None = None,
         depth: int | None = None,
         version: str | None = None,
+        avoid: Sequence[Difference] = (),
     ) -> None:
         if not variants:
             raise ProjectError(f"{name}: no variant to build")
+        if len(set(avoid)) != len(avoid):
+            raise ProjectError(f"{name}: avoid= names a difference twice")
         self.name = name
         self.version = version
         self._variants = tuple(variants)
@@ -241,6 +249,7 @@ class Project:
         self._depth = depth
         self._repos: list[Repo] = []
         self._providers: list[Provider] = []
+        self._avoid = avoid_order(avoid)
 
     def repo(
         self,
@@ -357,6 +366,7 @@ class Project:
                     requests=requests,
                     system=system_of(variant),
                     configurations_needed=configurations,
+                    avoid=self._avoid,
                 )
             )
         return steps

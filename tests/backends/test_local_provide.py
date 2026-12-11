@@ -108,7 +108,11 @@ def test_a_consumer_of_another_variant_takes_the_most_compatible(release: Path, 
     """A folder no provider reaches: a warning (a misspelt name)."""
     step = _provide(release, "fmt", variant=CLANG, folders=(("lisb", release),))
     status, codes, lines = _outcome(tmp_path / "consumer", step)
-    assert status is Status.SUCCESS and codes == [ProvideCode.LOCAL_RELEASE, ProvideCode.FOLDER_UNUSED]
+    assert status is Status.SUCCESS and codes == [
+        ProvidingCode.PICKED,
+        ProvideCode.LOCAL_RELEASE,
+        ProvideCode.FOLDER_UNUSED,
+    ]
     assert lines[0] == f"libs 1.2.0: {LINUX.name} (the most compatible: another compiler), from the recipe"
     assert (tmp_path / "consumer" / "libs" / CLANG.name / "fmt" / PROVIDED).is_file()
 

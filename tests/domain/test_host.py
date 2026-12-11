@@ -14,6 +14,7 @@ from csorchestrator.domain.platform import (
     Match,
     OsVersion,
     Platform,
+    avoid_order,
     compatible,
     match,
     most_compatible,
@@ -185,6 +186,15 @@ def test_a_consumer_takes_the_providers_most_compatible_package() -> None:
     only_gcc = [(GENERIC_GCC.name, _platform(GENERIC_GCC))]
     assert most_compatible(only_gcc, _platform(GENERIC_CLANG)) == (GENERIC_GCC.name, (Difference.COMPILER,))
     assert most_compatible([(ORIN_GCC.name, _platform(ORIN_GCC))], _platform(GENERIC_GCC)) is None
+    # the recipe's order: the same compiler before the machine's own code
+    same_compiler = most_compatible(packages, _platform(ORIN_CLANG), avoid=(Difference.COMPILER,))
+    assert same_compiler == (GENERIC_CLANG.name, (Difference.GENERIC,))
+    assert avoid_order((Difference.COMPILER,)) == (
+        Difference.COMPILER,
+        Difference.GENERIC,
+        Difference.COMPILER_VERSION,
+        Difference.GENERATOR,
+    )
 
 
 def _windows(compiler: Compiler, generator: Generator, version: CompilerVersion = CompilerVersion.DEFAULT) -> Platform:
