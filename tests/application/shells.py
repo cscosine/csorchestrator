@@ -1,19 +1,23 @@
 """What the tests of the TUI and the GUI share: a session of the smoke recipe in a folder of its own; a recipe of
 steps with configurations."""
 
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.session import Session
+from csorchestrator.application.view_model import ViewState
 from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.cscmake_build import FromCheckout
+from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.host import HostPlatform
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
+from csorchestrator.domain.providing import ProviderRequest, ProvideStep, ProvidingCode
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
@@ -144,3 +148,35 @@ def variants_session(tmp_path: Path) -> Session:
     session = Session.open(VARIANTS_RECIPE, project, tmp_path / "workspace", host=UBUNTU).value
     assert session is not None
     return session
+
+
+PROVIDE_GCC, PROVIDE_CLANG = (StepKey("provide", PerVariant(v)) for v in (GCC_HERE, CLANG_HERE))
+PROVIDERS_RECIPE = Recipe(
+    name="providers",
+    steps=tuple(
+        ProvideStep(
+            id="provide", scope=PerVariant(v), requests=(ProviderRequest("tpbl", "1.0.0", ("fmt",)),), system="linux"
+        )
+        for v in (GCC_HERE, CLANG_HERE)
+    ),
+)
+TAKEN = f"tpbl 1.0.0: {GCC_HERE.name}"
+WHY = "the most compatible: another compiler"
+NOTE = f"{TAKEN} ({WHY}), from the recipe"
+
+
+def providers_session(tmp_path: Path) -> Session:
+    """A provide step in two variants on a fake Ubuntu host (never run)."""
+    project = tmp_path / "project"
+    project.mkdir(parents=True)
+    session = Session.open(PROVIDERS_RECIPE, project, tmp_path / "workspace", host=UBUNTU).value
+    assert session is not None
+    return session
+
+
+def with_pick(state: ViewState) -> ViewState:
+    """The state as after a run whose clang provide step took gcc's packages (an info), gcc's own exact."""
+    row = state.row(PROVIDE_CLANG)
+    picked = Diagnostic.info(ProvidingCode.PICKED, NOTE, step=PROVIDE_CLANG)
+    rows = {**state.rows, PROVIDE_CLANG: dataclasses.replace(row, diagnostics=(picked,))}
+    return dataclasses.replace(state, rows=rows)

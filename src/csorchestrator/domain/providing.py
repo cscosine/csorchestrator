@@ -16,6 +16,7 @@ Where a release is: a folder of this machine (``folders``, the developer's ``[pr
 ``cs-workspace.local.toml``: a local release, a warning in every run); none: its GitHub release (S3g).
 """
 
+import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -172,6 +173,25 @@ class Picked:
         else:
             why = "the most compatible: " + ", ".join(_DIFFERENCE[d] for d in self.differences)
         return f"{self.provider} {self.version}: {self.variant} ({why}), from {_trail(self.trail)}"
+
+
+_PICKED = re.compile(r"(?P<taken>.+?: \S+) \((?P<why>[^()]*)\), from (?P<trail>.+)")
+
+
+@dataclass(frozen=True)
+class PickedNote:
+    """A ``provide.picked`` note read back into its parts (a recorded run keeps its text only): the provider's
+    variant taken (``tpbl 1.0.0: <variant>``), why, the trail that reached it."""
+
+    taken: str
+    why: str
+    trail: str
+
+
+def read_picked(message: str) -> PickedNote | None:
+    """The parts of a ``Picked.describe()`` text; ``None``: not one."""
+    found = _PICKED.fullmatch(message)
+    return PickedNote(found["taken"], found["why"], found["trail"]) if found else None
 
 
 @dataclass(frozen=True)

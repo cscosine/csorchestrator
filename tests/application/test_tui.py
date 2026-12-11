@@ -6,11 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from textual.pilot import Pilot
 from textual.widgets import Button, Checkbox, Input, OptionList, RichLog, Select, SelectionList, Static, Tree
 
 from csorchestrator.application.opening import Opened, open_project
-from csorchestrator.application.presentation import ProfileAction
+from csorchestrator.application.presentation import NO_PICKS, ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
 from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen, VariantBox
@@ -621,5 +622,46 @@ def test_the_variants_of_this_host(tmp_path: Path) -> None:
             assert str(panel.query(".variant-line")[1].render()).startswith("off (for this session)")
             await pilot.press("a")
             assert app.query_one(Tree).display and not panel.display
+
+    asyncio.run(scenario())
+
+
+def test_the_providers_panel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Providers panel (n) instead of the tree: a line per provider's variant taken that is not exact; chosen,
+    back to the tree on its step. A recipe without providers says so."""
+    session = builds.providers_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.pause()
+            await pilot.press("n")
+            panel = app.query_one("#providers", Tree)
+            assert panel.display and not app.query_one("#steps", Tree).display
+            assert panel.border_title == "Providers" and [str(n.label) for n in panel.root.children] == [NO_PICKS]
+            await pilot.press("n")
+            state = builds.with_pick(app.vm.state())
+            monkeypatch.setattr(app.vm, "state", lambda: state)
+            await pilot.press("n")
+            assert panel.border_title == "Providers [1]"
+            (line,) = panel.root.children
+            assert str(line.label).endswith(f"{builds.WHY} · {builds.TAKEN} · from the recipe")
+            monkeypatch.undo()  # the live state again: the selection follows
+            panel.select_node(line)
+            await _until(pilot, lambda: app.selected == (builds.PROVIDE_CLANG,))
+            assert app.query_one("#steps", Tree).display and not panel.display
+
+    asyncio.run(scenario())
+
+
+def test_no_providers_panel_without_providers(tmp_path: Path) -> None:
+    session = builds.variants_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.pause()
+            await pilot.press("n")
+            assert not app.query_one("#providers", Tree).display and app.query_one("#steps", Tree).display
 
     asyncio.run(scenario())

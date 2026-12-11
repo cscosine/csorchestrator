@@ -17,6 +17,7 @@ from csorchestrator.application.view_model import (
     GroupNode,
     Option,
     PlaceKind,
+    ProviderPick,
     Reset,
     RunPhase,
     RunView,
@@ -847,6 +848,30 @@ def configuration_tip(configuration: Configuration) -> str:
 
 VARIANTS_TAB = "Variants"
 NO_VARIANTS = "the recipe has no build variants"
+PROVIDERS_TAB = "Providers"
+PROVIDERS_TIP = "the providers' variants taken that are not the build variant's own: which, why, from where"
+PICK_COLUMNS = ("variant", "why", "provider's variant taken", "from")
+NO_PICKS = "every provider's packages are of the build variant's own (or no provide step has run)"
+NO_PROVIDERS = "the recipe has no providers"
+
+
+def providers_tab(picks: Sequence[ProviderPick]) -> str:
+    """The tab's name, with how many picks are not exact (``Providers [2]``)."""
+    return f"{PROVIDERS_TAB} [{len(picks)}]" if picks else PROVIDERS_TAB
+
+
+def pick_columns(pick: ProviderPick, state: ViewState) -> tuple[str, str, str, str]:
+    """A pick as the summary shows it: the consumer's variant (short), why, what was taken, the trail."""
+    note = pick.note
+    return step_name(state.row(pick.key), short=True), note.why, note.taken, note.trail
+
+
+def pick_line(pick: ProviderPick, state: ViewState) -> str:
+    """A pick on one line (the TUI): ``gcc-ninja: another generator · tpbl 1.0.0: <variant> · from the recipe``."""
+    variant, why, taken, trail = pick_columns(pick, state)
+    return f"{variant}: " + " · ".join(part for part in (why, taken, trail and f"from {trail}") if part)
+
+
 VARIANTS_TIP = "the recipe's variants: on or off for this session's runs (the profile is not changed); why the others \
 do not run on this host"
 VARIANT_COLUMNS = ("variant", "steps", "here")
@@ -914,6 +939,7 @@ KEY_HELP = {
     "problems": "problems",
     "graph": "graph",
     "variants": "variants",
+    "providers": "providers",
     "reread": "re-read",
     "quit": "quit",
     "cancel": "cancel",

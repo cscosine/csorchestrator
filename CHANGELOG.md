@@ -489,6 +489,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   machine's own code first: an `orin` clang build takes the `orin` gcc package before the generic clang one); the
   provide step's settings show it. Each provider's variant that is not the consumer's own is an info of the provide
   step (`provide.picked`: the variant, why, the trail), listed with its diagnostics in the GUI and the TUI.
+- A summary of the providers' variants taken that are not exact, for a recipe with providers: the GUI's Providers tab
+  (a row per pick: the variant, why, what was taken, from where; their count in the tab's name, `Providers [2]`; a
+  click selects the provide step), the TUI's Providers panel (`n`).
 
 ## v0.1.5 (2026-12-02)
 

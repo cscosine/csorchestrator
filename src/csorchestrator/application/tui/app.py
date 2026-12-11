@@ -52,6 +52,7 @@ from csorchestrator.application.view_model import (
     GroupNode,
     LogLine,
     Option,
+    ProviderPick,
     Refused,
     Request,
     Reset,
@@ -60,6 +61,7 @@ from csorchestrator.application.view_model import (
     StepRow,
     TreeNode,
     VariantRow,
+    provider_picks,
 )
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Level
@@ -214,6 +216,7 @@ class CsorchestratorTui(App[bool]):
                 ("p", "problems"),
                 ("v", "graph"),
                 ("a", "variants"),
+                ("n", "providers"),
                 ("g", "reread"),
                 ("q", "quit"),
                 ("w", "move_workspace"),
@@ -246,6 +249,7 @@ class CsorchestratorTui(App[bool]):
     #graph { width: 45%; border: round $primary; display: none; }
     #variants { width: 45%; border: round $primary; display: none; }
     #variants .variant-line { padding: 0 0 0 4; height: auto; }
+    #providers { width: 45%; border: round $primary; display: none; }
     #side { width: 55%; }  /* SIDE_SHARE */
     #details-box { height: auto; max-height: 40%; border: round $secondary; padding: 0 1; }
     #actions { layout: grid; grid-size: 5; grid-gutter: 0 1; grid-rows: auto; height: auto; }
@@ -270,6 +274,7 @@ class CsorchestratorTui(App[bool]):
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
         self._own_moves: deque[Keys] = deque()  # the cursor moves of the app, their highlights not yet handled
         self._variants: set[StepKey] = set()  # drawn under their step id
+        self._picks: tuple[ProviderPick, ...] | None = None  # those drawn in the Providers panel
         self._variant_nodes: dict[StepKey, tuple[UiNode[Keys], TreeNode]] = {}  # a variant: its step id's node
         self._built_with: frozenset[StepKey] | None = None  # the steps the tree was built with
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
@@ -323,6 +328,7 @@ class CsorchestratorTui(App[bool]):
                 for row in view.rows if view is not None else ():
                     yield VariantBox(row)
                     yield Static(classes="variant-line")
+            yield Tree[StepKey | None]("providers", id="providers")  # the providers' variants taken, inexact (n)
             with Vertical(id="side"):
                 with VerticalScroll(id="details-box"):
                     yield Static(id="details-before")
@@ -567,6 +573,7 @@ class CsorchestratorTui(App[bool]):
         if drawn:
             self._draw_graph()
             self._draw_variants()  # their counts (drawn only when the panel is shown)
+            self._draw_providers()
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -587,6 +594,7 @@ class CsorchestratorTui(App[bool]):
         self._draw_profiles()
         self.query_one("#stop", Button).disabled = not self.vm.running
         self._draw_variants()
+        self._draw_providers()
 
     def _draw_variants(self) -> None:
         """The Variants panel, when shown: each variant on or off (usable when no run is going on), here or why not,
@@ -614,8 +622,49 @@ class CsorchestratorTui(App[bool]):
         panel = self.query_one("#variants", VerticalScroll)
         panel.display = not panel.display
         self.query_one("#graph", VerticalScroll).display = False
+        self.query_one("#providers", Tree).display = False
         self.query_one("#steps", Tree).display = not panel.display
         self._draw_variants()
+
+    def _draw_providers(self) -> None:
+        """The Providers panel, when shown: a line per provider's variant taken that is not the build variant's own;
+        its title counts them."""
+        panel = self.query_one("#providers", Tree)
+        state = self.vm.state()
+        picks = provider_picks(state)
+        if picks is None or not panel.display:
+            return
+        panel.border_title = presentation.providers_tab(picks)
+        if picks == self._picks:
+            return
+        self._picks = picks
+        panel.clear()
+        panel.show_root = False
+        for pick in picks:
+            panel.root.add_leaf(presentation.pick_line(pick, state), data=pick.key)
+        if not picks:
+            panel.root.add_leaf(Text(presentation.NO_PICKS, style="dim"), data=None)
+
+    def action_providers(self) -> None:
+        """The providers' variants taken (those not exact) instead of the tree, or back to the tree."""
+        if provider_picks(self.vm.state()) is None:
+            self.notify(presentation.NO_PROVIDERS)
+            return
+        panel = self.query_one("#providers", Tree)
+        panel.display = not panel.display
+        self.query_one("#graph", VerticalScroll).display = False
+        self.query_one("#variants", VerticalScroll).display = False
+        self.query_one("#steps", Tree).display = not panel.display
+        self._picks = None
+        self._draw_providers()
+
+    @on(Tree.NodeSelected, "#providers")
+    def _pick_selected(self, event: Tree.NodeSelected[StepKey | None]) -> None:
+        """A pick chosen: back to the tree, on its provide step."""
+        key = event.node.data
+        if key is not None and key in self._step_nodes:
+            self.action_providers()
+            self.query_one("#steps", Tree).move_cursor(self._step_nodes[key])
 
     def _draw_profile_menu(self) -> None:
         """The Profile menu's entries that apply now (they follow the selection too)."""
@@ -830,6 +879,7 @@ class CsorchestratorTui(App[bool]):
         graph = self.query_one("#graph", VerticalScroll)
         graph.display = not graph.display
         self.query_one("#variants", VerticalScroll).display = False
+        self.query_one("#providers", Tree).display = False
         self.query_one("#steps", Tree).display = not graph.display
         self._draw_graph()
 

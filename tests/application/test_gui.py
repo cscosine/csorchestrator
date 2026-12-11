@@ -609,3 +609,28 @@ def test_the_variants_of_this_host(qt: QApplication, tmp_path: Path) -> None:
     assert window._items[clang].isHidden() and window.steps_tabs.tabText(2) == "Variants 1/3"
     assert clang_item.text(2) == "off (for this session)"
     window.close()
+
+
+def test_the_providers_tab(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only with providers: a row per provider's variant taken that is not exact; a click selects its step."""
+    plain = MainWindow(builds.variants_session(tmp_path))
+    assert plain.providers_table is None
+    plain.close()
+    window = MainWindow(builds.providers_session(tmp_path / "p"))
+    window.show()
+    qt.processEvents()
+    table = window.providers_table
+    assert table is not None and table.topLevelItemCount() == 0
+    index = window.steps_tabs.indexOf(table)
+    assert window.steps_tabs.tabText(index) == "Providers"
+    state = builds.with_pick(window.vm.state())
+    monkeypatch.setattr(window.vm, "state", lambda: state)
+    window._draw_providers()
+    item = table.topLevelItem(0)
+    assert item is not None and item.text(1) == builds.WHY and item.text(2) == builds.TAKEN
+    assert window.steps_tabs.tabText(index) == "Providers [1]"
+    window.steps_tabs.setCurrentWidget(table)
+    window._pick_clicked(item, 0)
+    assert window.tree.currentItem() is window._items[builds.PROVIDE_CLANG]
+    assert window.steps_tabs.currentWidget() is window.tree
+    window.close()

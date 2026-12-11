@@ -78,6 +78,7 @@ from csorchestrator.domain.profile import (
     Profile,
     Selection,
 )
+from csorchestrator.domain.providing import PROVIDE_ID, PickedNote, ProvidingCode, read_picked
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Action, Step
@@ -1934,3 +1935,26 @@ def saved_on() -> str:
 def _without(profile: Profile, dropped: Collection[str]) -> Profile:
     """``profile`` without its choices for the checkouts ``dropped``."""
     return dataclasses.replace(profile, checkouts=tuple((i, c) for i, c in profile.checkouts if i not in dropped))
+
+
+@dataclass(frozen=True)
+class ProviderPick:
+    """A provider's variant taken for a consumer's that is not the consumer's own: its provide step, what was taken,
+    why, the trail that reached it."""
+
+    key: StepKey
+    note: PickedNote
+
+
+def provider_picks(state: ViewState) -> tuple[ProviderPick, ...] | None:
+    """The picks of the provide steps in view, in the order of the steps; ``None``: the recipe has no provide step
+    (no summary to show). A note that cannot be read into its parts: all of it as what was taken."""
+    if not any(key.id == PROVIDE_ID for key in state.rows):
+        return None
+    return tuple(
+        ProviderPick(key, read_picked(d.message) or PickedNote(d.message, "", ""))
+        for key, row in state.rows.items()
+        if key.id == PROVIDE_ID and state.in_view(key)
+        for d in row.diagnostics
+        if str(d.code) == ProvidingCode.PICKED
+    )

@@ -1,7 +1,7 @@
 import dataclasses
 from pathlib import Path
 
-from csorchestrator.application import presentation
+from csorchestrator.application import presentation, view_model
 from csorchestrator.application.checkouts import CheckoutView, NextRun, Origin, Setting, Source
 from csorchestrator.application.presentation import Tone
 from csorchestrator.application.view_model import (
@@ -10,6 +10,7 @@ from csorchestrator.application.view_model import (
     LastOutcome,
     RunPhase,
     RunView,
+    RunViewModel,
     StepRow,
     StepStatus,
     TreeNode,
@@ -23,6 +24,7 @@ from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, ActionRun
 from csorchestrator.engine.run_record import StepOutcome
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+from tests.application import shells
 
 OWN = Path(Path.cwd().anchor, "me", "core")  # absolute on every platform (with a drive on Windows)
 
@@ -142,3 +144,21 @@ def test_a_checkout_a_group_and_the_logs_of_several_steps() -> None:
     assert presentation.log_prefix(core, [core]) == "" and presentation.log_prefix(core, [core, lie]) == "[core] "
     release = _row(key=StepKey("build", PerVariant(Variant("release"))))
     assert presentation.log_prefix(release, [_row(), release]) == "[variant release] "
+
+
+def test_the_providers_variants_taken(tmp_path: Path) -> None:
+    """The picks are the provide steps' PICKED notes (one per inexact provider), each with its consumer's variant;
+    a recipe without providers has none to show."""
+    assert view_model.provider_picks(RunViewModel(shells.variants_session(tmp_path)).state()) is None
+    state = RunViewModel(shells.providers_session(tmp_path / "p")).state()
+    assert view_model.provider_picks(state) == ()
+    assert presentation.providers_tab(()) == "Providers"
+    state = shells.with_pick(state)
+    picks = view_model.provider_picks(state)
+    assert picks is not None and [p.key for p in picks] == [shells.PROVIDE_CLANG]
+    assert presentation.providers_tab(picks) == "Providers [1]"
+    variant = presentation.step_name(state.row(shells.PROVIDE_CLANG), short=True)
+    assert presentation.pick_columns(picks[0], state) == (variant, shells.WHY, shells.TAKEN, "the recipe")
+    assert presentation.pick_line(picks[0], state) == f"{variant}: {shells.WHY} · {shells.TAKEN} · from the recipe"
+    hidden = dataclasses.replace(state, hidden=frozenset({shells.CLANG_HERE}))
+    assert view_model.provider_picks(hidden) == ()  # its variant off: not drawn

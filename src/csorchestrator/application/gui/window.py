@@ -69,6 +69,7 @@ from csorchestrator.application.view_model import (
     LogLine,
     Option,
     Place,
+    ProviderPick,
     Refused,
     Request,
     Reset,
@@ -76,6 +77,7 @@ from csorchestrator.application.view_model import (
     Started,
     StepRow,
     TreeNode,
+    provider_picks,
 )
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.key import StepKey
@@ -213,6 +215,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(QLabel(f"  {presentation.SHOW} "))
         bar.addWidget(self.shown)
         self._build_variants()
+        self._build_providers()
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(list(presentation.STEP_COLUMNS))
@@ -280,7 +283,10 @@ class MainWindow(QMainWindow):
         self.steps_tabs.setTabToolTip(1, presentation.GRAPH_TIP)
         if self.variants_table is not None:
             self.steps_tabs.addTab(self.variants_table, presentation.VARIANTS_TAB)
-            self.steps_tabs.setTabToolTip(2, presentation.VARIANTS_TIP)
+            self.steps_tabs.setTabToolTip(self.steps_tabs.indexOf(self.variants_table), presentation.VARIANTS_TIP)
+        if self.providers_table is not None:
+            self.steps_tabs.addTab(self.providers_table, presentation.PROVIDERS_TAB)
+            self.steps_tabs.setTabToolTip(self.steps_tabs.indexOf(self.providers_table), presentation.PROVIDERS_TIP)
         splitter = QSplitter()
         splitter.addWidget(self.steps_tabs)
         splitter.addWidget(side)
@@ -498,6 +504,7 @@ class MainWindow(QMainWindow):
             parent.setText(0, presentation.variants_line(node, [state.row(k) for k in node.keys if state.in_view(k)]))
         if variants:  # their counts in the Variants tab
             self._draw_variants()
+        self._draw_providers()
         self.graph.draw(state)
 
     def _draw_step(self, row: StepRow) -> None:
@@ -539,6 +546,51 @@ class MainWindow(QMainWindow):
             self._variant_items_by[row.variant] = item
         table.itemChanged.connect(self._variant_changed)
         self.variants_table = table
+
+    def _build_providers(self) -> None:
+        """The Providers tab: the providers' variants taken that are not the build variant's own, one row each, its
+        step selected on a click (a recipe without providers: no tab)."""
+        self.providers_table: QTreeWidget | None = None
+        self._picks: tuple[ProviderPick, ...] = ()
+        if provider_picks(self.vm.state()) is None:
+            return
+        table = QTreeWidget()
+        table.setObjectName("providers")
+        table.setHeaderLabels(list(presentation.PICK_COLUMNS))
+        table.setRootIsDecorated(False)
+        table.setToolTip(presentation.NO_PICKS)
+        for column in range(len(presentation.PICK_COLUMNS) - 1):
+            table.header().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        table.itemClicked.connect(self._pick_clicked)
+        self.providers_table = table
+
+    def _draw_providers(self) -> None:
+        """The Providers tab, drawn again when its picks changed; its name counts them."""
+        table = self.providers_table
+        state = self.vm.state()
+        picks = provider_picks(state)
+        if table is None or picks is None or picks == self._picks:
+            return
+        self._picks = picks
+        table.clear()
+        for pick in picks:
+            columns = presentation.pick_columns(pick, state)
+            item = QTreeWidgetItem(table, list(columns))
+            for column, text in enumerate(columns):
+                item.setToolTip(column, text)
+        self.steps_tabs.setTabText(self.steps_tabs.indexOf(table), presentation.providers_tab(picks))
+
+    def _pick_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
+        """A pick clicked: its provide step selected in the Steps tab (its details, its log)."""
+        table = self.providers_table
+        if table is None:
+            return
+        index = table.indexOfTopLevelItem(item)
+        key = self._picks[index].key if 0 <= index < len(self._picks) else None
+        if key in self._items:
+            self.tree.setCurrentItem(self._items[key])
+            self.tree.scrollToItem(self._items[key])
+            self.steps_tabs.setCurrentWidget(self.tree)
 
     def _variant_changed(self, item: QTreeWidgetItem, column: int) -> None:
         """A check box of the Variants tab clicked: the variant on or off for the runs."""

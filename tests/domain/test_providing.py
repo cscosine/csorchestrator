@@ -10,10 +10,12 @@ from csorchestrator.domain.platform import Architecture, Compiler, Difference, G
 from csorchestrator.domain.providing import (
     Choice,
     Picked,
+    PickedNote,
     ProviderRequest,
     ProvideStep,
     ProvidingCode,
     Resolution,
+    read_picked,
     resolve,
 )
 from csorchestrator.domain.release import Built, Manifest, PackageBuilt, Record, Where, expected_release
@@ -107,6 +109,10 @@ def test_a_providers_providers_are_reached_with_their_trail() -> None:
     result = resolve(_step(ProviderRequest("fw", "0.1.0", ("vis",))), _read(FW, QT))
     (picked,) = [d for d in result.diagnostics if d.code is ProvidingCode.PICKED]  # what is not this variant: said
     assert picked.level is Level.INFO and picked.message == qt.describe()
+    assert read_picked(qt.describe()) == PickedNote(
+        f"qt 6.11.1: {GCC.name}", "the most compatible: another compiler", "the recipe -> fw 0.1.0 (vis)"
+    )  # read back into its parts (a recorded run keeps the text)
+    assert read_picked("something else") is None
     assert qt.describe() == (
         f"qt 6.11.1: {GCC.name} (the most compatible: another compiler), from the recipe -> fw 0.1.0 (vis)"
     )
