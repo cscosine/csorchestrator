@@ -41,10 +41,11 @@ from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
-from csorchestrator.engine.guard import csorchestrator_version, internal_error, write_bug_report
+from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
 from csorchestrator.engine.move_workspace import apply_move, place_of, plan_move
 from csorchestrator.engine.run_record import StepOutcome
+from csorchestrator.foundation.version import csorchestrator_version
 from csorchestrator.toolbox import host_probe
 
 Confirm = Callable[[str], bool]

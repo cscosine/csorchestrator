@@ -13,6 +13,8 @@ class Area(Enum):
     BUILD = "build"
     INSTALL = "install"
     DEPLOY = "deploy"
+    RELEASE = "release"
+    """The archives and the record of each variant, before a release is made of them: ``release/<variant>``."""
 
     @property
     def folder(self) -> PurePosixPath:

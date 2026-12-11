@@ -29,6 +29,8 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 BRANCH = "feature/csorchestrator-1.0"
 """The forks on the ``src`` layout: a branch of each until third_party_base_libs moves (S7)."""
 GIT = "git@github.com:cscosine"
+VERSION = "0.0.0-preview"
+"""Of its releases, made in the workspace (`release/<variant>`): a preview, never published."""
 CSCMAKE_REF = "v1.4.0-rc1"
 """The first csCMake with the ``src`` layout."""
 
@@ -39,6 +41,7 @@ def create_recipe() -> Recipe:
         variants=cscmake.default_variants(),  # a run keeps those of this host
         git=GIT,
         depth=1,  # the last commit is enough (cs-workspace.local.toml: depth = 0 for all)
+        version=VERSION,
     )
     p.repo("csCMake", ref=CSCMAKE_REF, folder=cscmake.FOLDER)
     zstd = p.repo("zstd", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).publish()

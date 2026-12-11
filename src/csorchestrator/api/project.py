@@ -23,9 +23,12 @@ steps written by hand (``recipe(steps=...)``; ``Repo.checkout_id`` / ``build_id`
 
 A mistake is a ``ProjectError`` when it is made (a repository declared twice, built twice, a dependency on another
 project's repository) or when the project is compiled (a dependency on a repository not built, a cycle, a folder a
-builder requires that no repository is in). Publishing
-is recorded (``Recipe.published``, with the repositories each is built against), its effect, the release, comes with
-the release store (S3).
+builder requires that no repository is in, something published by a project without a version). Publishing is
+recorded (``Recipe.published``, with the repositories each is built against) and makes, per variant, the steps of the
+variant's part of the release (``domain.packaging``), tagged ``release``: the package of each published repository
+the variant makes (``package/<name>``, after its build), then the variant's part of the release manifest, its record
+(``release-manifest``). The release itself,
+of every variant's record, is the release store's.
 """
 
 from collections.abc import Sequence
@@ -39,11 +42,13 @@ from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import THE_PROJECT, BuildSource, FromCheckout
 from csorchestrator.domain.package import Package, Published, Use
+from csorchestrator.domain.packaging import PACKAGE_PREFIX, RECORD_ID, PackageStep, RecordStep, SourceOf
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
-from csorchestrator.domain.scope import Variant
+from csorchestrator.domain.release import expected_release, system_of
+from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
-from csorchestrator.domain.workspace import Area
+from csorchestrator.domain.workspace import CSCMAKE, Area
 
 BUILD_PREFIX = "build/"
 
@@ -53,6 +58,7 @@ class ProjectTag(StrEnum):
 
     CHECKOUT = "checkout"
     BUILD = "build"
+    RELEASE = "release"
 
 
 class ProjectError(ValueError):
@@ -94,6 +100,7 @@ class Repo:
         self._depends_on: list[Repo] = []  # every one, in the order said
         self._uses: dict[int, Use] = {}  # by id of the repository depended on
         self._published: Package | None = None
+        self._version: str | None = None
 
     @property
     def checkout_id(self) -> str | None:
@@ -134,11 +141,16 @@ class Repo:
     def _dependencies(self, use: Use) -> tuple[str, ...]:
         return tuple(r.name for r in self._depends_on if self._uses[id(r)] is use)
 
-    def publish(self, package: Package = Package.BINARIES) -> "Repo":
-        """In the project's release, as ``package``; a repository not published is built and used, not released."""
+    def publish(self, package: Package = Package.BINARIES, *, version: str | None = None) -> "Repo":
+        """In the project's release, as ``package``; a repository not published is built and used, not released.
+        ``version``: the package's, when the CMake version file it installs says another (or none); by default
+        read from that file."""
         if self._published is not None:
             raise ProjectError(f"{self.name}: publish() said twice")
+        if version is not None and not version.strip():
+            raise ProjectError(f"{self.name}: publish(version=) empty")
         self._published = package
+        self._version = version
         return self
 
 
@@ -146,7 +158,7 @@ class Project:
     """A project: its name, its variants, and its repositories (``repo``, ``self_repo``), csCMake one of them.
     ``git``: where its repositories are (``<git>/<name>.git``), unless a repository names its own ``url``.
     ``depth``: of every repository's checkout (1: the last commit; a developer's ``cs-workspace.local.toml`` can change
-    it), unless a repository names its own."""
+    it), unless a repository names its own. ``version``: of its releases (``1.2.0-rc1``), needed to publish."""
 
     def __init__(
         self,
@@ -155,10 +167,12 @@ class Project:
         variants: Sequence[Variant],
         git: str | None = None,
         depth: int | None = None,
+        version: str | None = None,
     ) -> None:
         if not variants:
             raise ProjectError(f"{name}: no variant to build")
         self.name = name
+        self.version = version
         self._variants = tuple(variants)
         self._git = git.rstrip("/") if git is not None else None
         self._depth = depth
@@ -207,7 +221,8 @@ class Project:
     # --- compiled ---
 
     def steps(self) -> tuple[Step, ...]:
-        """The repositories' checkouts, then per variant the builds, in the order declared."""
+        """The repositories' checkouts, then per variant the builds, in the order declared, then per variant its part
+        of the release."""
         self._check()
         checkouts = [r._checkout for r in self._repos if r._checkout is not None]
         builds = [
@@ -222,7 +237,57 @@ class Project:
             for repo in self._repos
             if repo._builder is not None
         ]
-        return (*checkouts, *builds)
+        return (*checkouts, *builds, *self._release_steps())
+
+    def _release_steps(self) -> list[Step]:
+        published = self.published()
+        if not published:
+            return []
+        if self.version is None:
+            names = ", ".join(p.repo for p in published)
+            raise ProjectError(f"{self.name}: publishes {names} and has no version (Project(..., version=...))")
+        expected = expected_release(self.name, self.version, published, self._variants)
+        if expected.value is None:
+            error = expected.errors[0]
+            raise ProjectError(f"{self.name}: {error.message} ({error.hint})" if error.hint else error.message)
+        by_name = {r.name: r for r in self._repos}
+        sources = tuple(SourceOf(r.name, r.checkout_id) for r in self._repos)
+        cscmake = next(iter(self._in((CSCMAKE,))), None)
+        tags = frozenset({ProjectTag.RELEASE})
+        steps: list[Step] = []
+        for variant in self._variants:
+            made = [p for p in published if expected.value.makes(variant.name, p.repo)]
+            steps += [
+                PackageStep(
+                    id=PACKAGE_PREFIX + p.repo,
+                    title=f"package {p.repo}",
+                    scope=PerVariant(variant),
+                    tags=tags,
+                    project=self.name,
+                    version=self.version,
+                    repo=p.repo,
+                    kind=p.package,
+                    build=by_name[p.repo].build_id,
+                    part=variant.name if p.package is Package.BINARIES else system_of(variant),
+                    repository=by_name[p.repo].checkout_id or by_name[p.repo].build_id,
+                    package_version=by_name[p.repo]._version,
+                )
+                for p in made
+            ]
+            steps.append(
+                RecordStep(
+                    id=RECORD_ID,
+                    title=f"release manifest of {self.name} {self.version}, this variant's part",
+                    scope=PerVariant(variant),
+                    tags=tags,
+                    project=self.name,
+                    version=self.version,
+                    packages=tuple(p.repo for p in made),
+                    sources=sources,
+                    cscmake=cscmake,
+                )
+            )
+        return steps
 
     def _in(self, folders: Sequence[PurePosixPath]) -> tuple[str, ...]:
         """The checkouts of the repositories in ``folders``."""

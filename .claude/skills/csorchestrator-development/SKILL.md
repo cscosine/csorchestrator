@@ -95,6 +95,10 @@ foundation    file system, git, hashing, processes
   (`backends.github_cscmake`); csCMake's naming and its project-API builder (`CsCMake`) in `toolbox.cscmake`. The sources are named before the plan
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).
+- A release (`domain.release`): `Expected` from the recipe, a `Record` per variant, `merge` into the `Manifest`.
+  A variant's part (`domain.packaging`, made by the project API when something is published): `PackageStep`
+  (its build's `Step.installed()` as a deterministic tar.gz, `backends.local_release`; group `package`) and
+  `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`), in `<workspace>/release/<variant>`; the GitHub handlers write nothing until S3f.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

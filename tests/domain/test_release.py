@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.release import (
     Built,
     Expected,
@@ -19,12 +20,19 @@ from csorchestrator.domain.release import (
     manifest_data,
     manifest_from_data,
     merge,
+    package_data,
+    package_file_name,
+    package_from_data,
     record_data,
     record_from_data,
 )
+from csorchestrator.toolbox import cscmake
 
-LINUX = "csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig"
-ORIN = "csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja"
+LINUX_VARIANT = cscmake.variant(
+    Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA_MULTI_CONFIG
+)
+ORIN_VARIANT = cscmake.orin_variants()[2]
+LINUX, ORIN = LINUX_VARIANT.name, ORIN_VARIANT.name
 DEBUG, RELEASE = Configuration("debug"), Configuration("release")
 PUBLISHED = (
     Published("eigen3", Package.HEADERS),
@@ -34,13 +42,16 @@ PUBLISHED = (
 
 
 def _expected() -> Expected:
-    expected = expected_release("tpbl", "0.2.0", PUBLISHED, (LINUX, ORIN)).value
+    expected = expected_release("tpbl", "0.2.0", PUBLISHED, (LINUX_VARIANT, ORIN_VARIANT)).value
     assert expected is not None
     return expected
 
 
 def _record(variant: str, *, fmt: str = "12.2.1", commit: str = "4b1e9c7", changes: bool = False) -> Record:
-    headers = "linux"  # a headers package: one archive per system, named by every variant of it
+    headers = {  # a headers package: one archive per system, made by its first variant (LINUX)
+        "eigen3": PackageBuilt("5.0.1", (RELEASE,), "tpbl-0.2.0-eigen3-5.0.1-linux.tar.gz", "e1"),
+        "fmt-eigen": PackageBuilt("1.0.0", (RELEASE,), "tpbl-0.2.0-fmt-eigen-1.0.0-linux.tar.gz", "fe"),
+    }
     return Record(
         project="tpbl",
         version="0.2.0",
@@ -52,9 +63,8 @@ def _record(variant: str, *, fmt: str = "12.2.1", commit: str = "4b1e9c7", chang
             "fmt-eigen": Source("main", "bb02"),
         },
         packages={
-            "eigen3": PackageBuilt("5.0.1", (RELEASE,), f"tpbl-0.2.0-eigen3-5.0.1-csv1-{headers}.tar.gz", "e1"),
             "fmt": PackageBuilt(fmt, (DEBUG, RELEASE), f"tpbl-0.2.0-fmt-{fmt}-{variant}.tar.gz", f"f-{variant}"),
-            "fmt-eigen": PackageBuilt("1.0.0", (RELEASE,), f"tpbl-0.2.0-fmt-eigen-1.0.0-csv1-{headers}.tar.gz", "fe"),
+            **(headers if variant == LINUX else {}),
         },
     )
 
@@ -68,7 +78,12 @@ def test_the_expected_contents_come_from_the_recipe() -> None:
     assert expected.variants == (LINUX, ORIN)
     assert expected.packages["fmt-eigen"].kind is Package.HEADERS
     assert expected.packages["fmt-eigen"].depends == ("eigen3", "fmt")
-    alone = expected_release("tpbl", "0.2.0", PUBLISHED[2:], (LINUX,))
+    assert expected.headers_from == {"linux": LINUX}  # the system's first variant
+    mac = cscmake.variant(Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.XCODE)
+    two = expected_release("tpbl", "0.2.0", PUBLISHED, (ORIN_VARIANT, mac, LINUX_VARIANT)).value
+    assert two is not None and two.headers_from == {"linux": ORIN, "macos": mac.name}
+    assert two.makes(ORIN, "eigen3") and not two.makes(LINUX, "eigen3") and two.makes(LINUX, "fmt")
+    alone = expected_release("tpbl", "0.2.0", PUBLISHED[2:], (LINUX_VARIANT,))
     assert _codes(alone) == [ReleaseCode.UNPUBLISHED_DEPENDENCY] * 2  # its consumers would not find them
 
 
@@ -116,10 +131,14 @@ def test_one_version_and_one_commit_across_the_variants() -> None:
     assert versions == f"fmt is of several versions: 12.2.1 in {LINUX}; 12.3.0 in {ORIN}"
 
 
-def test_a_headers_archive_is_one_file() -> None:
-    orin = _record(ORIN)
-    changed = replace(orin, packages={**orin.packages, "eigen3": replace(orin.packages["eigen3"], sha256="other")})
-    assert _codes(merge(_expected(), (_record(LINUX), changed), Where.GITHUB)) == [ReleaseCode.ARCHIVE_DIFFERS]
+def test_a_headers_package_from_its_systems_first_variant_only() -> None:
+    linux, orin = _record(LINUX), _record(ORIN)
+    without = replace(linux, packages={k: v for k, v in linux.packages.items() if k != "eigen3"})
+    extra = replace(orin, packages={**orin.packages, "eigen3": linux.packages["eigen3"]})
+    assert _codes(merge(_expected(), (without, extra), Where.GITHUB)) == [
+        ReleaseCode.PACKAGE_MISSING,
+        ReleaseCode.PACKAGE_UNEXPECTED,
+    ]
 
 
 def test_local_changes_are_a_local_release_only() -> None:
@@ -154,6 +173,15 @@ def test_the_json_data_round_trip() -> None:
     assert "variant" not in data["variants"][LINUX] and data["expected_variants"] == [LINUX, ORIN]  # once, as its key
     back = manifest_from_data(data).value
     assert isinstance(back, Manifest) and back == manifest
+
+
+def test_a_packages_file_beside_its_archive() -> None:
+    built = _record(LINUX).packages["fmt"]
+    data = json.loads(json.dumps(package_data("fmt", built)))
+    assert data["schema"] == "csorchestrator-package/1" and package_from_data(data).value == ("fmt", built)
+    assert _codes(package_from_data({**data, "schema": "csorchestrator-record/1"})) == [ReleaseCode.SCHEMA]
+    assert package_file_name("p-1.0-fmt-12.1-linux.tar.gz") == "p-1.0-fmt-12.1-linux.csOrchestratorPackage"
+    assert _record(LINUX).file_name == f"tpbl-0.2.0-{LINUX}.csOrchestratorManifestPart"
 
 
 def test_a_file_not_of_the_format() -> None:

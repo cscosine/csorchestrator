@@ -372,10 +372,12 @@ class StepRow:
 
 @dataclass(frozen=True)
 class TreeNode:
-    """A step id and its steps: one (a leaf), or one per variant."""
+    """A step id and its steps: one (a leaf), or one per variant. ``title``: drawn as a group's title is (bold): a
+    step id of several variants alone at the top of the tree, beside the groups (a variant's release manifest)."""
 
     step_id: str
     keys: tuple[StepKey, ...]
+    title: bool = False
 
 
 @dataclass(frozen=True)
@@ -406,7 +408,7 @@ def make_tree(nodes: tuple[tuple[TreeNode, str | None], ...]) -> tuple[TreeItem,
         if group is not None and len(members) > 1:
             tree.append(GroupNode(group, tuple(members)))
         else:
-            tree.extend(members)
+            tree.extend(dataclasses.replace(m, title=len(m.keys) > 1) for m in members)
     return tuple(tree)
 
 

@@ -562,7 +562,8 @@ class CsorchestratorTui(App[bool]):
             rows = [state.row(k) for k in group.keys if state.in_view(k)]
             node.set_label(Text(presentation.group_line(group, rows), style="bold"))
         for parent, ids in parents.values():
-            parent.set_label(presentation.variants_line(ids, [state.row(k) for k in ids.keys if state.in_view(k)]))
+            line = presentation.variants_line(ids, [state.row(k) for k in ids.keys if state.in_view(k)])
+            parent.set_label(Text(line, style="bold" if ids.title else ""))
         if drawn:
             self._draw_graph()
             self._draw_variants()  # their counts (drawn only when the panel is shown)
@@ -1143,4 +1144,4 @@ def run_tui(session: Session | None) -> int:
 def _only(node: TreeNode, shown: frozenset[StepKey]) -> TreeNode | None:
     """``node`` with its steps shown, or ``None``."""
     keys = tuple(k for k in node.keys if k in shown)
-    return TreeNode(node.step_id, keys) if keys else None
+    return TreeNode(node.step_id, keys, node.title) if keys else None

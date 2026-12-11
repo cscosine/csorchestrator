@@ -14,6 +14,7 @@ from csorchestrator.domain.cscmake_build import (
     name_sources,
 )
 from csorchestrator.domain.package import Package, Published, Use
+from csorchestrator.domain.packaging import PackageStep, RecordStep, SourceOf
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
@@ -29,7 +30,7 @@ CSCMAKE = "csCMake"
 
 
 def _project(*, with_cscmake: bool = True, **more: object) -> Project:
-    fields: dict[str, object] = {"variants": (LINUX, MAC), "git": GIT}
+    fields: dict[str, object] = {"variants": (LINUX, MAC), "git": GIT, "version": "1.2.0"}
     p = Project("libs", **(fields | more))  # type: ignore[arg-type]
     if with_cscmake:
         p.repo(CSCMAKE, ref="v1.4.0", url="https://example.com/tools/csCMake.git", folder=cscmake.FOLDER)
@@ -103,6 +104,94 @@ def test_a_dependency_for_the_tests_only() -> None:
     p.repo("spdlog3", ref="v1").depends_on(fmt, fmt)  # said again for the same use: once
 
 
+LINUX_CLANG = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.CLANG, Generator.NINJA)
+
+
+def test_per_variant_a_package_of_each_published_repository_then_the_record() -> None:
+    """Binaries in every variant; headers in the first variant of each system only."""
+    steps = _libs_in(LINUX, LINUX_CLANG, MAC).steps()
+    release = [(s.id, s.scope.variant.name) for s in steps if isinstance(s, PackageStep | RecordStep)]  # type: ignore[attr-defined]
+    assert release == [
+        ("package/eigen3", LINUX.name),
+        ("package/fmt", LINUX.name),
+        ("package/fmt-eigen", LINUX.name),
+        ("release-manifest", LINUX.name),
+        ("package/fmt", LINUX_CLANG.name),
+        ("release-manifest", LINUX_CLANG.name),
+        ("package/eigen3", MAC.name),
+        ("package/fmt", MAC.name),
+        ("package/fmt-eigen", MAC.name),
+        ("release-manifest", MAC.name),
+    ]
+    assert all(s.tags == {ProjectTag.RELEASE} for s in steps if isinstance(s, PackageStep | RecordStep))
+    assert {s.group for s in steps if isinstance(s, PackageStep)} == {"package"}  # one row in the tree
+    assert {s.group for s in steps if isinstance(s, RecordStep)} == {None}
+
+
+def test_a_package_after_its_build_named_by_its_variant_or_system() -> None:
+    steps = _libs_in(LINUX, MAC).steps()
+    packages = {(s.id, s.scope): s for s in steps if isinstance(s, PackageStep)}
+    fmt = packages["package/fmt", PerVariant(LINUX)]
+    eigen = packages["package/eigen3", PerVariant(MAC)]
+    assert (fmt.project, fmt.version, fmt.kind, fmt.needs) == ("libs", "1.2.0", Package.BINARIES, ("build/fmt",))
+    assert (fmt.part, fmt.repository, fmt.built_from()) == (LINUX.name, "fmt", "fmt")
+    assert (eigen.kind, eigen.part) == (Package.HEADERS, "macos")
+    assert fmt.folder == PurePosixPath("release", LINUX.name, "fmt")
+
+
+def test_a_record_needs_its_variants_packages_and_names_every_source() -> None:
+    p = _libs_in(LINUX)
+    p.repo("data", ref="main")  # not built: its source is recorded too
+    record = next(s for s in p.steps() if isinstance(s, RecordStep))
+    assert record.packages == ("eigen3", "fmt", "fmt-eigen")
+    assert record.needs == ("package/eigen3", "package/fmt", "package/fmt-eigen")
+    assert record.sources == tuple(SourceOf(name, name) for name in (CSCMAKE, "eigen3", "fmt", "fmt-eigen", "data"))
+    assert record.cscmake == CSCMAKE and not record.in_graph
+    assert record.file == PurePosixPath("release", LINUX.name, f"libs-1.2.0-{LINUX.name}.csOrchestratorManifestPart")
+
+
+def test_the_projects_own_source_in_a_record_and_its_package() -> None:
+    p = _project(variants=(LINUX,))
+    p.self_repo().build(CsCMake(RELEASE)).publish()
+    steps = p.steps()
+    (package,) = [s for s in steps if isinstance(s, PackageStep)]
+    (record,) = [s for s in steps if isinstance(s, RecordStep)]
+    assert package.repository == "build/libs"  # the graph's node of the project
+    assert record.sources == (SourceOf(CSCMAKE, CSCMAKE), SourceOf("libs", None))
+
+
+def test_a_packages_version_given_by_the_recipe() -> None:
+    """When its CMake files say another (opencv's): by default ``None``, read from them."""
+    p = _project(variants=(LINUX,))
+    p.repo("opencv", ref="5.1.0").build(CsCMake(RELEASE)).publish(version="5.1.0")
+    p.repo("fmt", ref="v12").build(CsCMake(RELEASE)).publish()
+    versions = {s.repo: s.package_version for s in p.steps() if isinstance(s, PackageStep)}
+    assert versions == {"opencv": "5.1.0", "fmt": None}
+    with pytest.raises(ProjectError, match="empty"):
+        p.repo("zstd", ref="v1").publish(version=" ")
+
+
+def test_publishing_needs_a_version() -> None:
+    p = _project(version=None)
+    p.repo("fmt", ref="main").build(CsCMake(RELEASE)).publish()
+    _compiled_mistake(p, r"libs: publishes fmt and has no version \(Project\(\.\.\., version=\.\.\.\)\)")
+
+
+def test_a_published_repository_built_against_one_not_published() -> None:
+    p = _project()
+    fmt = p.repo("fmt", ref="main").build(CsCMake(RELEASE))
+    p.repo("app", ref="main").build(CsCMake(RELEASE)).depends_on(fmt).publish()
+    _compiled_mistake(p, "app is published and depends on fmt, which is not")
+
+
+def _libs_in(*variants: Variant) -> Project:
+    p = _project(variants=variants)
+    eigen = p.repo("eigen3", ref="v5").build(CsCMake(RELEASE)).publish(Package.HEADERS)
+    fmt = p.repo("fmt", ref="v12").build(CsCMake(DEBUG, RELEASE)).publish()
+    p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+    return p
+
+
 def test_a_repository_not_built_is_only_checked_out() -> None:
     p = _project()
     p.repo("data", ref="main")
@@ -111,7 +200,7 @@ def test_a_repository_not_built_is_only_checked_out() -> None:
 
 def test_the_projects_own_source_is_built_in_place() -> None:
     p = _project()
-    fmt = p.repo("fmt", ref="v12").build(CsCMake(RELEASE))
+    fmt = p.repo("fmt", ref="v12").build(CsCMake(RELEASE)).publish()
     app = p.self_repo().build(CsCMake(DEBUG, RELEASE, order=BuildOrder.BY_CONFIGURATION)).depends_on(fmt).publish()
     assert app.checkout_id is None and app.build_id == "build/libs"
     (built,) = [b for b in _builds(p.steps()) if b.id == app.build_id and b.scope == PerVariant(LINUX)]

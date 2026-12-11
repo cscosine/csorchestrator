@@ -52,7 +52,9 @@ class Graph:
 
 
 def dependency_graph(steps: Sequence[Step], *, dependencies_only: bool = False) -> Graph:
-    """``steps`` in the order they run (``plan.run_order``) as their repositories' graph."""
+    """``steps`` in the order they run (``plan.run_order``) as their repositories' graph; the kinds not drawn
+    (``Step.in_graph``) left out."""
+    steps = [s for s in steps if s.in_graph]
     unit = {s.key: s.built_from() or s.id for s in steps}
     keys: dict[str, list[StepKey]] = {}
     for step in steps:

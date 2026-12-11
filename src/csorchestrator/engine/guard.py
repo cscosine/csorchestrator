@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -16,6 +15,7 @@ from csorchestrator.domain.events import RunEvent, RunStarted
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.workspace import STATE_FOLDER
+from csorchestrator.foundation.version import csorchestrator_version
 
 BUG_REPORTS = Path(STATE_FOLDER) / "bug-reports"
 
@@ -23,13 +23,6 @@ BUG_REPORTS = Path(STATE_FOLDER) / "bug-reports"
 class EngineCode(StrEnum):
     INTERNAL_ERROR = "internal.error"
     BUG_REPORT_UNWRITTEN = "internal.bug-report"
-
-
-def csorchestrator_version() -> str:
-    try:
-        return version("csorchestrator")
-    except PackageNotFoundError:  # pragma: no cover - running from a source tree without installing
-        return "unknown"
 
 
 def _event_line(event: RunEvent) -> str:

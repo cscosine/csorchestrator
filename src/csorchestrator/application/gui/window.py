@@ -334,6 +334,8 @@ class MainWindow(QMainWindow):
             return
         variants = QTreeWidgetItem(parent, [node.step_id])
         variants.setData(0, KEY_ROLE, node.keys)
+        if node.title:
+            _bold(variants, 0)
         self._containers.append((variants, node.keys))
         for key in node.keys:
             self._items[key] = self._item(variants, key)

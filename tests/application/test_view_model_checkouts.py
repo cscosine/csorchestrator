@@ -28,6 +28,7 @@ from csorchestrator.application.view_model import (
 )
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.engine.clean import Area
 from csorchestrator.engine.profiles import LOCAL_FILE
 from tests.application.shells import ALPHA, BETA, CHECKOUTS, GAMMA, checkout_session
@@ -59,6 +60,20 @@ def test_only_consecutive_steps_of_a_group_are_grouped() -> None:
         node("6"),  # no group: never grouped
     )
     assert tree[0].keys == (StepKey("1"), StepKey("2"))
+
+
+def test_a_step_of_several_variants_alone_at_the_top_is_drawn_as_a_title() -> None:
+    """As a group's title (a variant's release manifest beside the groups); inside a group, or a single step: not."""
+    pair = (StepKey("x", PerVariant(Variant("a"))), StepKey("x", PerVariant(Variant("b"))))
+    in_group = (StepKey("y", PerVariant(Variant("a"))), StepKey("y", PerVariant(Variant("b"))))
+    tree = make_tree(
+        ((TreeNode("y", in_group), "g"), (TreeNode("z", (StepKey("z"),)), "g"), (TreeNode("x", pair), None))
+    )
+    assert tree == (
+        GroupNode("g", (TreeNode("y", in_group), TreeNode("z", (StepKey("z"),)))),
+        TreeNode("x", pair, title=True),
+    )
+    assert make_tree(((TreeNode("w", (StepKey("w"),)), None),)) == (TreeNode("w", (StepKey("w"),)),)
 
 
 def test_the_checkouts_are_a_group_with_their_state(tmp_path: Path) -> None:

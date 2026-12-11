@@ -2,6 +2,7 @@
 
 from pathlib import Path, PurePosixPath
 
+from csorchestrator.api.project import Project
 from csorchestrator.application import presentation
 from csorchestrator.application.graph import dependency_graph, layer_lines, mermaid
 from csorchestrator.application.view_model import RunViewModel
@@ -91,3 +92,15 @@ def test_the_lines_of_the_graph_with_the_steps_status(tmp_path: Path) -> None:
     assert len(build.keys) == 2  # debug, release
     vm.set_dependencies_only(True)
     assert "sleep" not in vm.state().graph.nodes and "build" in vm.state().graph.nodes
+
+
+def test_a_package_is_drawn_in_its_repository_a_record_not_at_all() -> None:
+    """A variant's record needs every package: drawn, it would be a node under every repository."""
+    p = Project("libs", variants=(NINJA,), git="https://example.com/org", version="1.0.0")
+    p.repo("csCMake", ref="v1", folder=cscmake.FOLDER)
+    fmt = p.repo("fmt", ref="main").build(cscmake.CsCMake(cscmake.RELEASE)).publish()
+    p.repo("spdlog", ref="main").build(cscmake.CsCMake(cscmake.RELEASE)).depends_on(fmt).publish()
+    graph = dependency_graph(run_order(p.steps()).value or ())
+    assert set(graph.nodes) == {"fmt", "spdlog"} and graph.common == ("csCMake",)
+    assert StepKey("package/fmt", PerVariant(NINJA)) in graph.nodes["fmt"].keys
+    assert graph.node_of(StepKey("release-manifest", PerVariant(NINJA))) is None

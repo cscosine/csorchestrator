@@ -2,15 +2,19 @@
 
 - ``Expected``: what the recipe says a release holds, known before anything is built: its packages (kind, the
   packages each is built against: its consumers need them too) and its variants.
-- ``Record``: what one variant's build made: where, when and with what it was built, the sources (ref, commit, local
-  changes) and per package its version, configurations, archive and sha256. Written by the variant's build (a file
-  of the workspace locally, an artifact in CI), the same code in both.
+- ``PackageBuilt``: one package as a variant's build made it (its version, configurations, archive, sha256), written
+  beside its archive (``<archive's name>.csOrchestratorPackage``).
+- ``Record``: what one variant's build made, its part of the release manifest
+  (``<project>-<version>-<variant>.csOrchestratorManifestPart``): where, when and with what it was built, the sources
+  (ref, commit, local changes) and its packages. Written by the variant's build (a file of the workspace locally, an
+  artifact in CI), the same code in both.
 - ``Manifest``: the release, ``<project>-<version>.csOrchestratorManifest``: the expected contents and the records,
   one section per variant. ``merge`` makes it from the records, only when every check passes; a variant built later
   (a board built locally) is merged into an existing manifest the same way.
 
-Data only: the plain JSON data of a record and of a manifest (``*_data`` / ``*_from_data``), no file read or written
-(the release stores). No reader of 0.1.x's manifests: every library is released anew on 1.0.
+Data only: the plain JSON data of a package, a record and a manifest (``*_data`` / ``*_from_data``; each names its
+``schema``, the version of its format), no file read or written (the release stores). No reader of 0.1.x's
+manifests: every library is released anew on 1.0.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -22,11 +26,15 @@ from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.package import Package, Published
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import Variant
 
 RELEASE_SCHEMA = "csorchestrator-release/1"
 RECORD_SCHEMA = "csorchestrator-record/1"
+PACKAGE_SCHEMA = "csorchestrator-package/1"
 MANIFEST_SUFFIX = ".csOrchestratorManifest"
-RECORD_SUFFIX = ".record.json"
+RECORD_SUFFIX = ".csOrchestratorManifestPart"
+PACKAGE_SUFFIX = ".csOrchestratorPackage"
+ARCHIVE_SUFFIX = ".tar.gz"
 E = TypeVar("E", bound=Enum)
 
 
@@ -66,12 +74,23 @@ class PackageSpec:
 
 @dataclass(frozen=True)
 class Expected:
-    """What a release holds, from the recipe: its packages and the variants they are built in."""
+    """What a release holds, from the recipe: its packages and the variants they are built in. ``headers_from``: per
+    system, the variant whose build makes its headers packages (one archive per system, not per variant: a
+    multi-config build installs headers per configuration, a single-config one does not), the system's first."""
 
     project: str
     version: str
     packages: Mapping[str, PackageSpec]
     variants: tuple[str, ...]
+    headers_from: Mapping[str, str]
+
+    def makes(self, variant: str, package: str) -> bool:
+        """Whether ``variant``'s build makes ``package``: a binaries package in every variant, a headers package in
+        the one of its system."""
+        spec = self.packages.get(package)
+        if spec is None:
+            return False
+        return spec.kind is Package.BINARIES or variant in self.headers_from.values()
 
 
 @dataclass(frozen=True)
@@ -152,8 +171,25 @@ def manifest_file_name(project: str, version: str) -> str:
     return f"{project}-{version}{MANIFEST_SUFFIX}"
 
 
+def system_of(variant: Variant) -> str:
+    """The system a headers archive is made for: the variant's host system (a variant that is only a name: its
+    own)."""
+    return variant.platform.host.value if variant.platform is not None else variant.name
+
+
+def archive_name(project: str, version: str, package: str, package_version: str, part: str) -> str:
+    """A package's archive in a release: ``<project>-<version>-<package>-<its version>-<part>.tar.gz``, ``part`` its
+    variant (binaries) or its system (headers)."""
+    return f"{project}-{version}-{package}-{package_version}-{part}{ARCHIVE_SUFFIX}"
+
+
+def package_file_name(archive: str) -> str:
+    """The file of a package beside its archive: the archive's name, ``.csOrchestratorPackage`` for ``.tar.gz``."""
+    return archive.removesuffix(ARCHIVE_SUFFIX) + PACKAGE_SUFFIX
+
+
 def expected_release(
-    project: str, version: str, published: Sequence[Published], variants: Sequence[str]
+    project: str, version: str, published: Sequence[Published], variants: Sequence[Variant]
 ) -> Result[Expected]:
     """The expected contents of a release of the recipe's ``published`` repositories, built in ``variants``. A
     published repository built against one not published is an error: its consumers would not find it."""
@@ -171,7 +207,11 @@ def expected_release(
     if errors:
         return Result.failure(errors)
     packages = {p.repo: PackageSpec(p.package, p.depends) for p in published}
-    return Result.success(Expected(project, version, packages, tuple(dict.fromkeys(variants))))
+    headers_from: dict[str, str] = {}
+    for variant in variants:
+        headers_from.setdefault(system_of(variant), variant.name)
+    in_order = tuple(dict.fromkeys(v.name for v in variants))
+    return Result.success(Expected(project, version, packages, in_order, headers_from))
 
 
 def merge(
@@ -247,14 +287,12 @@ def _packages(expected: Expected, records: Mapping[str, Record]) -> list[Diagnos
         problems += [
             Diagnostic.error(ReleaseCode.PACKAGE_MISSING, f"{variant}: no package {name}")
             for name in expected.packages
-            if name not in record.packages
+            if expected.makes(variant, name) and name not in record.packages
         ]
         problems += [
-            Diagnostic.error(
-                ReleaseCode.PACKAGE_UNEXPECTED, f"{variant}: a package {name}, not published by the recipe"
-            )
+            Diagnostic.error(ReleaseCode.PACKAGE_UNEXPECTED, f"{variant}: a package {name}, not one this variant makes")
             for name in record.packages
-            if name not in expected.packages
+            if not expected.makes(variant, name)
         ]
     return problems
 
@@ -341,6 +379,21 @@ def _archives(records: Mapping[str, Record], sha256_of: Callable[[str], str | No
 # --- the plain JSON data ---
 
 
+def package_data(repo: str, built: PackageBuilt) -> dict[str, Any]:
+    return {"schema": PACKAGE_SCHEMA, "repo": repo, **_package_part(built)}
+
+
+def package_from_data(data: object) -> Result[tuple[str, PackageBuilt]]:
+    """A package (its repository's name, what was built) from its plain JSON data; a wrong schema, a missing or wrong
+    field: a diagnostic."""
+    try:
+        found = _mapping(data, "the package")
+        _schema(found, PACKAGE_SCHEMA)
+        return Result.success((_text(found, "repo"), _package_built(found)))
+    except _FormatError as bad:
+        return _refused(bad)
+
+
 def record_data(record: Record) -> dict[str, Any]:
     return {"schema": RECORD_SCHEMA, **_identity(record), **_variant_part(record)}
 
@@ -356,6 +409,7 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
             name: {"kind": spec.kind.value, "depends": list(spec.depends)} for name, spec in expected.packages.items()
         },
         "expected_variants": list(expected.variants),
+        "headers_from": dict(expected.headers_from),
         "variants": {variant: _variant_part(record) for variant, record in manifest.variants.items()},
     }
 
@@ -376,15 +430,16 @@ def _variant_part(record: Record) -> dict[str, Any]:
         "sources": {
             name: {"ref": s.ref, "commit": s.commit, "changes": s.changes} for name, s in record.sources.items()
         },
-        "packages": {
-            name: {
-                "version": p.version,
-                "configurations": [c.name for c in p.configurations],
-                "archive": p.archive,
-                "sha256": p.sha256,
-            }
-            for name, p in record.packages.items()
-        },
+        "packages": {name: _package_part(p) for name, p in record.packages.items()},
+    }
+
+
+def _package_part(built: PackageBuilt) -> dict[str, Any]:
+    return {
+        "version": built.version,
+        "configurations": [c.name for c in built.configurations],
+        "archive": built.archive,
+        "sha256": built.sha256,
     }
 
 
@@ -413,7 +468,8 @@ def manifest_from_data(data: object) -> Result[Manifest]:
             name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"))
             for name, spec in _mappings(found, "packages").items()
         }
-        expected = Expected(project, version, packages, _texts(found, "expected_variants"))
+        headers_from = {k: _text(found["headers_from"], k) for k in _mapping(found.get("headers_from"), "headers_from")}
+        expected = Expected(project, version, packages, _texts(found, "expected_variants"), headers_from)
         variants = {
             variant: _record_part(part, project, version, variant)
             for variant, part in _mappings(found, "variants").items()
@@ -442,15 +498,16 @@ def _record_part(data: Mapping[str, Any], project: str, version: str, variant: s
             name: Source(_text(s, "ref"), _text(s, "commit"), _flag(s, "changes"))
             for name, s in _mappings(data, "sources").items()
         },
-        packages={
-            name: PackageBuilt(
-                version=_text(p, "version"),
-                configurations=tuple(Configuration(c) for c in _texts(p, "configurations")),
-                archive=_text(p, "archive"),
-                sha256=_text(p, "sha256"),
-            )
-            for name, p in _mappings(data, "packages").items()
-        },
+        packages={name: _package_built(p) for name, p in _mappings(data, "packages").items()},
+    )
+
+
+def _package_built(data: Mapping[str, Any]) -> PackageBuilt:
+    return PackageBuilt(
+        version=_text(data, "version"),
+        configurations=tuple(Configuration(c) for c in _texts(data, "configurations")),
+        archive=_text(data, "archive"),
+        sha256=_text(data, "sha256"),
     )
 
 

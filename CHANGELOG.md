@@ -431,8 +431,23 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   one (csCMake `v1.4.0-rc2`).
 - S3a: `Repo.depends_on(..., use=Use.TEST)`: a dependency for a repository's tests only (Catch2), built first as any
   other, not one its consumers need (`Use.BUILD`, the default: they need it too, transitively), so it need not be
-  published; one call per use. A published repository built against one that is not is an error when the release is
+  published; one call per use. A published repository built against one that is not is an error when the recipe is
   made.
+- S3b: each variant makes its part of a release, in the workspace's `release/<variant>`, with steps tagged
+  `release` (`-p` a profile with `tag:release` to make them again from the installs):
+  - `package/<repo>`, after the repository's build, per published repository: its install folder as a tar.gz
+    (`<project>-<version>-<repo>-<its version>-<variant>.tar.gz`, the same bytes for the same files), its version
+    (the CMake version file it installs), its configurations (each the build declares must be installed), its
+    sha256, beside the archive (`<archive's name>.csOrchestratorPackage`). Each file names its format's version
+    inside (`schema`). A headers package is made once per system, by the system's first variant (`-<system>.tar.gz`);
+  - `release-manifest`, after the variant's packages: its part of the release manifest, its record
+    (`<project>-<version>-<variant>.csOrchestratorManifestPart`): the packages, each repository's ref, commit and local changes,
+    when and with which csorchestrator and csCMake it was built. Not drawn in the graph.
+
+  The packages in the group `package` (one row in the tree); a step of several variants alone at the top of the tree
+  (`release-manifest`) is drawn bold, as a group is. A package whose CMake files give a wrong version (or
+  none) is given its own: `.publish(version="5.1.0")`. A project that publishes needs a version:
+  `Project(..., version="1.2.0")`. The GitHub workflow does not make them yet (S3f).
 
 ## v0.1.5 (2026-12-02)
 

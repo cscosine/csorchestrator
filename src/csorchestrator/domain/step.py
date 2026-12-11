@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import ClassVar
 
 from csorchestrator.domain.claims import Claim
@@ -50,6 +51,14 @@ DELETE = Action(
 """An extra any kind of step may offer: the local backend does it for every kind, from the step's claims."""
 
 
+@dataclass(frozen=True)
+class Installed:
+    """What a build installs: its install folder in the workspace and the configurations it builds there."""
+
+    folder: PurePosixPath
+    configurations: tuple[Configuration, ...]
+
+
 @dataclass(frozen=True, kw_only=True)
 class Step:
     """One unit of work, identified by its ``key``: its id and its scope (the same id in two variants is two steps).
@@ -74,6 +83,9 @@ class Step:
     actions_in_order: ClassVar[bool] = False
     """A kind whose actions run in the order it declares them (``actions``), whatever the order a profile names them
     in (e.g. a build: configure, build, install, test)."""
+
+    in_graph: ClassVar[bool] = True
+    """A kind drawn in the graph of the recipe (a variant's release record, which needs every package, is not)."""
 
     concurrent: ClassVar[bool] = False
     """A kind whose steps may run at the same time as each other (e.g. checkouts): the executor runs consecutive
@@ -112,6 +124,10 @@ class Step:
     def built_from(self) -> str | None:
         """The id of the step whose output this step builds (a build: its checkout): the graph of the recipe draws
         them as one node, the repository. None by default."""
+        return None
+
+    def installed(self) -> Installed | None:
+        """What it installs (a build: its install folder; a package is made of it); none by default."""
         return None
 
     def deleted_by(self, action: Action, configurations: tuple[Configuration, ...]) -> tuple[Claim, ...] | None:
