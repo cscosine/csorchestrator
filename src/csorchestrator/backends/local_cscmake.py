@@ -2,7 +2,7 @@
 
 Checked before the run (what is known then): ``cmake`` and ``ctest`` found; for the project itself, the workspace is
 ``<project>/_csw`` (where csCMake's ``standalone`` layout looks) and the project includes that layout. Checked when
-the step runs (a checkout may only be there by then): the source folder there, csCMake in ``<workspace>/csCMake``,
+the step runs (a checkout may only be there by then): the source folder there, csCMake in ``<workspace>/src/csCMake``,
 the source's layout the one its place needs.
 """
 
@@ -53,7 +53,7 @@ def launcher(tool: Tool) -> tuple[str, ...] | None:
 @dataclass(frozen=True)
 class Included:
     """The csCMake layout a project includes, by its name: one a build supports (``Layout``) or another of csCMake's
-    (``sibling``, a ``-short`` one, ``env``)."""
+    (a ``-short`` one, ``env``)."""
 
     name: str
 
@@ -86,7 +86,6 @@ OWN_SETUP = "cscmake-project-setup"
 """The configure preset a layout defines: a project that sets values of its own (a fork) defines it itself."""
 WORKSPACE_ROOTS = {
     "${sourceParentDir}/..": "src",
-    "${sourceParentDir}": "sibling",
     "${sourceDir}/_csw": "standalone",
     "$penv{CSCMAKE_WORKSPACE_ROOT}": "env",
 }

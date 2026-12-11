@@ -2,7 +2,7 @@
 steps of the domain::
 
     p = Project("libs", variants=(linux_gcc, windows_vs), git="https://github.com/me")
-    p.repo("csCMake", ref="v1.4.0", folder=cscmake.FOLDER)
+    p.repo("csCMake", ref="v1.4.0")
     eigen = p.repo("eigen3", ref="v5.0.1").build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
@@ -15,7 +15,8 @@ steps of the domain::
 What it compiles to: a checkout per repository (its name, in ``<workspace>/src/<name>`` or the ``folder`` it names);
 per variant, the build step of each built repository (``build/<name>``), made by the ``Builder`` it names
 (``toolbox.cscmake.CsCMake``), needing the builds of what it depends on and the repositories in the folders its
-builder requires (csCMake's: ``<workspace>/csCMake``; csCMake is a repository as any other, checked out, not built);
+builder requires (csCMake's: ``<workspace>/src/csCMake``; csCMake is a repository as any other, checked out, not
+built);
 a dependency for the tests only (``Use.TEST``) is built first as well, and is not one its consumers need;
 in the order the repositories are declared. The project's own
 source (``self_repo``) is built in place. The steps are tagged by kind (``ProjectTag``) for the profiles, and mix with

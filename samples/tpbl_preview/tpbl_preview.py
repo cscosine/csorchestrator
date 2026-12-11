@@ -37,8 +37,8 @@ BRANCH = "feature/csorchestrator-1.0"
 GIT = "git@github.com:cscosine"
 VERSION = "0.0.0-preview"
 """Of its releases, made in the workspace (`release/<variant>`): a preview, never published."""
-CSCMAKE_REF = "v1.4.0-rc1"
-"""The first csCMake with the ``src`` layout."""
+CSCMAKE_REF = "v1.4.0-rc3"
+"""The first csCMake with csCMake in ``<workspace>/src/csCMake`` (its ``src`` layout)."""
 
 
 def create_recipe() -> Recipe:
@@ -49,7 +49,7 @@ def create_recipe() -> Recipe:
         depth=1,  # the last commit is enough (cs-workspace.local.toml: depth = 0 for all)
         version=VERSION,
     )
-    p.repo("csCMake", ref=CSCMAKE_REF, folder=cscmake.FOLDER)
+    p.repo("csCMake", ref=CSCMAKE_REF)
     zstd = p.repo("zstd", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).publish()
     cpptrace = p.repo("cpptrace", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).depends_on(zstd).publish()
     p.repo("libassert", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).depends_on(cpptrace).publish()

@@ -481,6 +481,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   most compatible: another compiler), from the recipe -> csfoundation 0.1.0 (csVisOpenGL)`), then a line per package.
   Every provider of the chain needs its `[providers.<name>] folder` until S3g; a declared provider nothing reaches and
   a folder no provider reaches are warnings.
+- csCMake in `<workspace>/src/csCMake`, a checkout as any other (csCMake v1.4.0-rc3: its `src` layout finds csCMake
+  beside the project, its `standalone` layout in the workspace's `src/`): `p.repo("csCMake", ref=...)` needs no
+  `folder=`. The `sibling` layout is not one csCMake has anymore.
 
 ## v0.1.5 (2026-12-02)
 

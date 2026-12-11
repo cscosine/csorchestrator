@@ -47,12 +47,12 @@ jobs:
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
-      - name: csCMake v1.4.0-rc2
+      - name: csCMake v1.4.0-rc3
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
-          ref: v1.4.0-rc2
-          path: csCMake
+          ref: v1.4.0-rc3
+          path: src/csCMake
           fetch-depth: "1"
       - name: eigen3 feature/csorchestrator-1.0
         uses: actions/checkout@v6

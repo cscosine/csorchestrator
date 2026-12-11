@@ -39,7 +39,7 @@ def _recipe() -> Recipe:
             id="csCMake",
             url="git@github.com:cscosine/csCMake.git",
             ref="v1.4.0-rc1",
-            folder=PurePosixPath("csCMake"),
+            folder=PurePosixPath("src/csCMake"),
             depth=1,
             tags=CI,
         ),

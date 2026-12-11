@@ -97,7 +97,7 @@ def test_the_lines_of_the_graph_with_the_steps_status(tmp_path: Path) -> None:
 def test_a_package_is_drawn_in_its_repository_a_record_not_at_all() -> None:
     """A variant's record needs every package: drawn, it would be a node under every repository."""
     p = Project("libs", variants=(NINJA,), git="https://example.com/org", version="1.0.0")
-    p.repo("csCMake", ref="v1", folder=cscmake.FOLDER)
+    p.repo("csCMake", ref="v1")
     fmt = p.repo("fmt", ref="main").build(cscmake.CsCMake(cscmake.RELEASE)).publish()
     p.repo("spdlog", ref="main").build(cscmake.CsCMake(cscmake.RELEASE)).depends_on(fmt).publish()
     graph = dependency_graph(run_order(p.steps()).value or ())

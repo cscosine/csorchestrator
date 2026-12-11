@@ -29,7 +29,8 @@ from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.workspace import CSCMAKE
 
 FOLDER = CSCMAKE
-"""Where every csCMake build finds csCMake, ``<workspace>/csCMake``: the step that puts it there (a checkout, a release
+"""Where every csCMake build finds csCMake, ``<workspace>/src/csCMake`` (where a repository's checkout goes by
+default): the step that puts it there (a checkout, a release
 download) is a need of each build (``CsCMake.requires``: the project API finds it by this folder)."""
 
 SCHEMA = "csv1"
@@ -141,7 +142,7 @@ def build(
     order: BuildOrder = BuildOrder.BY_PHASE,
 ) -> CsCMakeBuild:
     """A build of ``source`` in ``variant`` with csCMake's presets. ``cscmake``: the step that puts csCMake in
-    ``<workspace>/csCMake`` (a need); ``needs``: the builds it needs, in the same variant; ``order``: its
+    ``<workspace>/src/csCMake`` (a need); ``needs``: the builds it needs, in the same variant; ``order``: its
     configurations phase by phase (every one built before any is tested) or one after the other."""
     return CsCMakeBuild(
         id=id,
@@ -159,7 +160,7 @@ def build(
 class CsCMake:
     """The csCMake builder of the project API (``Repo.build``): a repository built with csCMake's presets in
     ``configurations``, in ``order`` (phase by phase, every configuration built before any is tested, or one
-    configuration after the other); its builds need csCMake in ``<workspace>/csCMake`` (``requires``)::
+    configuration after the other); its builds need csCMake in ``<workspace>/src/csCMake`` (``requires``)::
 
         p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE))
     """

@@ -11,7 +11,7 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
 
 NINJA = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
 FMT = Checkout(id="fmt", url="file:///fmt", ref="main", folder=PurePosixPath("src/fmt"))
-CSCMAKE = Checkout(id="csCMake", url="file:///csCMake", ref="main", folder=PurePosixPath("csCMake"))
+CSCMAKE = Checkout(id="csCMake", url="file:///csCMake", ref="main", folder=PurePosixPath("src/csCMake"))
 BUILD = cscmake.build(
     id="build/fmt", source=FromCheckout("fmt"), variant=NINJA, configurations=(DEBUG, RELEASE), cscmake="csCMake"
 )

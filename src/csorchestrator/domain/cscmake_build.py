@@ -46,7 +46,7 @@ PROJECT_SETUP = "csCMakeProjectSetup.json"
 
 class Layout(Enum):
     """The csCMake layouts a build supports, one per kind of source: where a project finds its workspace and csCMake.
-    csCMake has others (``sibling``, the ``-short`` ones, ``env``): a project including one of them is not built."""
+    csCMake has others (the ``-short`` ones, ``env``): a project including one of them is not built."""
 
     SRC = "src"
     STANDALONE = "standalone"

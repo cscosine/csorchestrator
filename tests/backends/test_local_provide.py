@@ -33,7 +33,7 @@ ARM = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.ARM64, Co
 def release(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The release libs 1.2.0 of LINUX: eigen3 (headers), fmt (debug, release), fmt-eigen (headers, on both)."""
     workspace = tmp_path_factory.mktemp("provider") / "ws"
-    for folder in ("csCMake", "src/eigen3", "src/fmt", "src/fmt-eigen"):
+    for folder in ("src/csCMake", "src/eigen3", "src/fmt", "src/fmt-eigen"):
         _repository(workspace / folder)
     _installed(workspace)
     _write(
@@ -41,7 +41,7 @@ def release(tmp_path_factory: pytest.TempPathFactory) -> Path:
         'set(PACKAGE_VERSION "1.0.1")\n',
     )
     p = Project("libs", variants=(LINUX,), git="https://example.com/org", version="1.2.0")
-    p.repo("csCMake", ref="v1.4.0", folder=cscmake.FOLDER)
+    p.repo("csCMake", ref="v1.4.0")
     eigen = p.repo("eigen3", ref="v5").build(cscmake.CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref="v12").build(cscmake.CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref="v1").build(cscmake.CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)

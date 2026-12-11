@@ -34,7 +34,7 @@ def _project(*, with_cscmake: bool = True, **more: object) -> Project:
     fields: dict[str, object] = {"variants": (LINUX, MAC), "git": GIT, "version": "1.2.0"}
     p = Project("libs", **(fields | more))  # type: ignore[arg-type]
     if with_cscmake:
-        p.repo(CSCMAKE, ref="v1.4.0", url="https://example.com/tools/csCMake.git", folder=cscmake.FOLDER)
+        p.repo(CSCMAKE, ref="v1.4.0", url="https://example.com/tools/csCMake.git")
     return p
 
 
@@ -50,10 +50,10 @@ def _builds(steps: tuple[Step, ...]) -> list[CsCMakeBuild]:
     return [s for s in steps if isinstance(s, CsCMakeBuild)]
 
 
-def test_a_checkout_per_repository_in_src_cscmake_in_its_folder() -> None:
+def test_a_checkout_per_repository_in_src_cscmake_too() -> None:
     checkouts = [s for s in _libs().steps() if isinstance(s, Checkout)]
     assert [(c.id, c.url, c.ref, c.folder) for c in checkouts] == [
-        (CSCMAKE, "https://example.com/tools/csCMake.git", "v1.4.0", PurePosixPath("csCMake")),
+        (CSCMAKE, "https://example.com/tools/csCMake.git", "v1.4.0", PurePosixPath("src/csCMake")),
         ("eigen3", f"{GIT}/eigen3.git", "v5", PurePosixPath("src/eigen3")),
         ("fmt", f"{GIT}/fmt.git", "v12", PurePosixPath("src/fmt")),
         ("fmt-eigen", f"{GIT}/fmt-eigen.git", "main", PurePosixPath("src/fmt-eigen")),
@@ -262,7 +262,7 @@ def test_no_url_without_the_projects_git() -> None:
 def test_builds_without_cscmake() -> None:
     p = _project(with_cscmake=False)
     p.repo("fmt", ref="main").build(CsCMake(RELEASE))
-    _compiled_mistake(p, "fmt: built with csCMake, which needs <workspace>/csCMake, and no repository is there")
+    _compiled_mistake(p, "fmt: built with csCMake, which needs <workspace>/src/csCMake, and no repository is there")
 
 
 def test_a_checkout_only_project_needs_no_cscmake() -> None:

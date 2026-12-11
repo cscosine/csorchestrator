@@ -36,8 +36,8 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
 LINUX = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
 FMT = Checkout(id="fmt", url="file:///fmt", ref="main", folder=PurePosixPath("src/fmt"))
 BUILD_FMT = cscmake.build(id="build/fmt", source=FromCheckout("fmt"), variant=LINUX, configurations=(DEBUG, RELEASE))
-SRC_INCLUDE = "${sourceParentDir}/../csCMake/presets/layout/src.json"
-STANDALONE_INCLUDE = "${sourceDir}/_csw/csCMake/presets/layout/standalone.json"
+SRC_INCLUDE = "${sourceParentDir}/csCMake/presets/layout/src.json"
+STANDALONE_INCLUDE = "${sourceDir}/_csw/src/csCMake/presets/layout/standalone.json"
 
 
 def _setup(folder: Path, *includes: object) -> Path:
@@ -69,7 +69,7 @@ def test_the_layout_a_project_includes(tmp_path: Path) -> None:
     assert windows == Included(Layout.STANDALONE.value)
     assert "not a csCMake project" in str(read_layout(tmp_path / "none"))
     assert "includes no csCMake layout" in str(read_layout(_setup(tmp_path / "c", "other.json")))
-    assert read_layout(_setup(tmp_path / "d", "x/presets/layout/sibling-short.json")) == Included("sibling-short")
+    assert read_layout(_setup(tmp_path / "d", "x/presets/layout/env-short.json")) == Included("env-short")
     (tmp_path / "e").mkdir()
     (tmp_path / "e" / PROJECT_SETUP).write_text("{", encoding="utf-8")
     assert "cannot read" in str(read_layout(tmp_path / "e"))
@@ -80,7 +80,7 @@ def _own_setup(folder: Path, environment: dict[str, str]) -> Path:
     folder.mkdir()
     setup = {
         "version": 10,
-        "include": ["${sourceParentDir}/../csCMake/presets/csCMakeProjectSetup-common.json"],
+        "include": ["${sourceParentDir}/csCMake/presets/csCMakeProjectSetup-common.json"],
         "configurePresets": [
             {"name": "cscmake-project-setup-linux", "hidden": True},
             {"name": "cscmake-project-setup", "hidden": True, "environment": environment, "cacheVariables": {}},
@@ -96,8 +96,10 @@ def test_the_layout_a_project_defines_itself(tmp_path: Path) -> None:
     long_names = {"CSCMAKE_BUILD_SUB_DIR": "$env{CSCMAKE_CSV1_SUB_DIR}"}
     src = read_layout(_own_setup(tmp_path / "a", {"CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}/..", **long_names}))
     assert src == Included(Layout.SRC.value)
-    sibling = read_layout(_own_setup(tmp_path / "b", {"CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}", **long_names}))
-    assert sibling == Included("sibling")
+    env = read_layout(
+        _own_setup(tmp_path / "b", {"CSCMAKE_WORKSPACE_ROOT": "$penv{CSCMAKE_WORKSPACE_ROOT}", **long_names})
+    )
+    assert env == Included("env")
     short = {
         "CSCMAKE_WORKSPACE_ROOT": "${sourceParentDir}/../",
         "CSCMAKE_BUILD_SUB_DIR": "$env{CSCMAKE_CSV1_SUB_DIR_SHORT}",
@@ -215,7 +217,7 @@ def test_what_is_checked_when_the_build_runs(fake_tools: Path, tmp_path: Path) -
         [CsCMakeRunCode.CSCMAKE_MISSING],
     )
     (workspace / CSCMAKE).mkdir()
-    _setup(workspace / "src" / "fmt", "${sourceParentDir}/csCMake/presets/layout/sibling.json")
+    _setup(workspace / "src" / "fmt", "$penv{CSCMAKE_ROOT}/presets/layout/env.json")
     assert _status(_run(workspace, (FMT, BUILD_FMT), _build_fmt())) == (Status.FAILED, [CsCMakeRunCode.LAYOUT])
     _setup(workspace / "src" / "fmt")
     assert _status(_run(workspace, (FMT, BUILD_FMT), _build_fmt())) == (Status.FAILED, [CsCMakeRunCode.NOT_CSCMAKE])

@@ -109,7 +109,7 @@ foundation    file system, git, hashing, processes
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes
   the build step and names the workspace folders it requires; the repositories in them are needs of each build
-  (csCMake is a repository checked out in `csCMake/`). Mistakes are `ProjectError`s before the run.
+  (csCMake is a repository checked out in `src/csCMake`, as any other). Mistakes are `ProjectError`s before the run.
 - Enums wherever a set is known, no string literal repeated (user rule): a name used twice is a constant or an enum
   member (`domain.workspace` for the workspace's folders, `CheckoutSetting` / `BuildSetting` for a step's settings,
   `RecordKey` for the run record, read back by `engine.history`). `describe` shows a build's state on disk from

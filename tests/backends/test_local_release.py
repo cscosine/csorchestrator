@@ -38,7 +38,7 @@ CLANG = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Co
 
 def _project(*, fmt_version: str | None = None, variants: tuple[Variant, ...] = (LINUX,)) -> Project:
     p = Project("libs", variants=variants, git="https://example.com/org", version="1.2.0")
-    p.repo("csCMake", ref="v1.4.0", folder=cscmake.FOLDER)
+    p.repo("csCMake", ref="v1.4.0")
     p.repo("eigen3", ref="v5").build(cscmake.CsCMake(RELEASE)).publish(Package.HEADERS)
     p.repo("fmt", ref="v12").build(cscmake.CsCMake(DEBUG, RELEASE)).publish(version=fmt_version)
     return p
@@ -97,7 +97,7 @@ def _status(events: list[object]) -> tuple[Status, list[str]]:
 
 def _workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "ws"
-    for folder in ("csCMake", "src/eigen3", "src/fmt"):
+    for folder in ("src/csCMake", "src/eigen3", "src/fmt"):
         _repository(workspace / folder)
     _installed(workspace)
     return workspace
@@ -142,7 +142,7 @@ def test_a_release_with_no_part_built(tmp_path: Path) -> None:
 def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     commits = {
-        "csCMake": _repository(workspace / "csCMake"),
+        "csCMake": _repository(workspace / "src" / "csCMake"),
         "eigen3": _repository(workspace / "src/eigen3"),
         "fmt": _repository(workspace / "src/fmt"),
     }
@@ -177,7 +177,7 @@ def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
 
 def test_a_version_given_by_the_recipe_is_the_packages(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
-    for folder in ("csCMake", "src/eigen3", "src/fmt"):
+    for folder in ("src/csCMake", "src/eigen3", "src/fmt"):
         _repository(workspace / folder)
     _installed(workspace)
     assert _status(_run(workspace, _project(fmt_version="12.2.0"))) == (Status.SUCCESS, [])
@@ -192,7 +192,7 @@ def test_a_version_given_by_the_recipe_is_the_packages(tmp_path: Path) -> None:
 
 def test_a_package_holds_every_configuration_its_build_declares(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
-    for folder in ("csCMake", "src/eigen3", "src/fmt"):
+    for folder in ("src/csCMake", "src/eigen3", "src/fmt"):
         _repository(workspace / folder)
     _installed(workspace, fmt_configurations=("release",))
     status, codes = _status(_run(workspace, _project()))

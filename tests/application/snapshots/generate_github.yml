@@ -37,7 +37,7 @@ jobs:
         with:
           repository: cscosine/csCMake
           ref: v1.4.0-rc1
-          path: csCMake
+          path: src/csCMake
           fetch-depth: "1"
       - name: fmt
         uses: actions/checkout@v6

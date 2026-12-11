@@ -24,8 +24,8 @@ WORKFLOW = ".github/workflows/smoke-github.yml"
 GIT = "https://github.com/cscosine"
 VERSION = "0.0.0-smoke"
 """Of its release parts, made by each variant (never published)."""
-CSCMAKE_REF = "v1.4.0-rc2"
-"""The first csCMake with the ``orin`` presets."""
+CSCMAKE_REF = "v1.4.0-rc3"
+"""The first csCMake with the ``orin`` presets and csCMake in ``<workspace>/src/csCMake``."""
 LIBRARIES_REF = "feature/csorchestrator-1.0"
 """The forks on csCMake's ``src`` layout: their branch until third_party_base_libs moves (S7), then their tags."""
 VARIANTS: tuple[Variant, ...] = (
@@ -53,7 +53,7 @@ TRIGGERS = Triggers(
 
 def create_recipe() -> Recipe:
     p = Project("smoke-github", variants=VARIANTS, git=GIT, depth=1, version=VERSION)
-    p.repo("csCMake", ref=CSCMAKE_REF, folder=cscmake.FOLDER)
+    p.repo("csCMake", ref=CSCMAKE_REF)
     eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)

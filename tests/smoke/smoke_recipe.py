@@ -36,6 +36,7 @@ from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.workspace import CSCMAKE
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import CONFIGURATIONS, DEBUG
 
@@ -47,8 +48,8 @@ REMOTES = HERE / "_csw" / "remotes"
 CASES = PurePosixPath("src/cases")
 PROJECTS = HERE / "projects"
 CSCMAKE_URL = "https://github.com/cscosine/csCMake.git"
-CSCMAKE_REF = "feature/src-layout"
-"""csCMake with the ``src`` layout: its branch until csCMake 1.4.0 is released."""
+CSCMAKE_REF = "v1.4.0-rc3"
+"""csCMake with the ``src`` layout, csCMake in ``<workspace>/src/csCMake``."""
 
 
 class SmokeCode(StrEnum):
@@ -196,9 +197,7 @@ def _projects_step(remotes: Path) -> Projects:
 
 def _build_checkouts(remotes: Path) -> tuple[Checkout, ...]:
     """csCMake and the smoke projects: listed with the other checkouts, so the tree shows them together."""
-    cscmake_checkout = Checkout(
-        id="csCMake", url=CSCMAKE_URL, ref=CSCMAKE_REF, folder=PurePosixPath("csCMake"), depth=1, tags=BUILDS
-    )
+    cscmake_checkout = Checkout(id="csCMake", url=CSCMAKE_URL, ref=CSCMAKE_REF, folder=CSCMAKE, depth=1, tags=BUILDS)
     projects = (
         Checkout(
             id=name,

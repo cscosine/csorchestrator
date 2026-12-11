@@ -21,8 +21,9 @@ class Area(Enum):
         return PurePosixPath(self.value)
 
 
-CSCMAKE = PurePosixPath("csCMake")
-"""Where every csCMake layout but ``env`` finds csCMake: ``<workspace>/csCMake``."""
+CSCMAKE = Area.SRC.folder / "csCMake"
+"""Where every csCMake layout but ``env`` finds csCMake: ``<workspace>/src/csCMake``, a checkout as any other (the
+``src`` layout: beside the project; ``standalone``: in its workspace's ``src``)."""
 
 STANDALONE_WORKSPACE = "_csw"
 """The workspace of csCMake's ``standalone`` layout, in the project folder: csorchestrator's default workspace."""
