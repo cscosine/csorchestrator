@@ -55,7 +55,7 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.platform import Difference, avoid_order
-from csorchestrator.domain.profile import Profile
+from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.providing import PROVIDE_ID, ProviderRequest, ProvideStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
@@ -72,6 +72,43 @@ class ProjectTag(StrEnum):
     PROVIDE = "provide"
     BUILD = "build"
     RELEASE = "release"
+
+
+class StandardProfile(StrEnum):
+    """The names of the profiles ``standard_profiles`` gives."""
+
+    CHECKOUT = "checkout"
+    CHECKOUT_BUILD = "checkout-build"
+    BUILD = "build"
+    RELEASE = "release"
+
+
+def standard_profiles() -> tuple[Profile, ...]:
+    """The profiles of every project, by the tags of its steps (``p.recipe(profiles=standard_profiles())``): the
+    checkouts; the checkouts, the providers and the builds; the providers and the builds of the sources as they are;
+    the release from what is installed. The recipe's ``all`` runs everything."""
+
+    def tags(*chosen: ProjectTag) -> tuple[Selection, ...]:
+        return tuple(Selection(target=TagTarget(t)) for t in chosen)
+
+    return (
+        Profile(name=StandardProfile.CHECKOUT, description="the checkouts only", selections=tags(ProjectTag.CHECKOUT)),
+        Profile(
+            name=StandardProfile.CHECKOUT_BUILD,
+            description="the checkouts, the providers and the builds, no release",
+            selections=tags(ProjectTag.CHECKOUT, ProjectTag.PROVIDE, ProjectTag.BUILD),
+        ),
+        Profile(
+            name=StandardProfile.BUILD,
+            description="the providers and the builds, of the sources as they are",
+            selections=tags(ProjectTag.PROVIDE, ProjectTag.BUILD),
+        ),
+        Profile(
+            name=StandardProfile.RELEASE,
+            description="the packages, each variant's part and the release, from what is installed",
+            selections=tags(ProjectTag.RELEASE),
+        ),
+    )
 
 
 class ProjectError(ValueError):

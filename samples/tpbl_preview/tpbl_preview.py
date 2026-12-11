@@ -25,10 +25,9 @@ Each part alone or together: ``-p checkout-build`` no release, ``-p build`` the 
 The workspace in the top ``_csw``: the linters skip that one only, and the clones hold Python files of their own.
 """
 
-from csorchestrator.api.project import Project, ProjectTag
+from csorchestrator.api.project import Project, standard_profiles
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.domain.package import Package
-from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 
@@ -56,27 +55,4 @@ def create_recipe() -> Recipe:
     eigen = p.repo("eigen3", ref=BRANCH).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=BRANCH).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
-    checkout_only = Profile(
-        name="checkout",
-        description="the checkouts only",
-        selections=(Selection(target=TagTarget(ProjectTag.CHECKOUT)),),
-    )
-    checkout_build = Profile(
-        name="checkout-build",
-        description="the checkouts and the builds, no release",
-        selections=(
-            Selection(target=TagTarget(ProjectTag.CHECKOUT)),
-            Selection(target=TagTarget(ProjectTag.BUILD)),
-        ),
-    )
-    build_only = Profile(
-        name="build",
-        description="the builds only, of the sources as they are",
-        selections=(Selection(target=TagTarget(ProjectTag.BUILD)),),
-    )
-    release_only = Profile(
-        name="release",
-        description="the packages, each variant's part and the release, from what is installed",
-        selections=(Selection(target=TagTarget(ProjectTag.RELEASE)),),
-    )
-    return p.recipe(profiles=(checkout_only, checkout_build, build_only, release_only))
+    return p.recipe(profiles=standard_profiles())

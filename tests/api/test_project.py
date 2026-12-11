@@ -3,7 +3,7 @@ from pathlib import PurePosixPath
 
 import pytest
 
-from csorchestrator.api.project import Project, ProjectError, ProjectTag
+from csorchestrator.api.project import Project, ProjectError, ProjectTag, StandardProfile, standard_profiles
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
     THE_PROJECT,
@@ -75,6 +75,27 @@ def test_a_build_per_variant_needing_cscmake_and_its_dependencies() -> None:
 def test_the_steps_make_a_plan() -> None:
     plan = make_plan(name_sources(_libs().steps(), "libs"), ALL)
     assert plan.ok, plan.diagnostics
+
+
+def test_the_standard_profiles_select_by_the_projects_tags() -> None:
+    """checkout: the checkouts; checkout-build: and the providers, the builds; build: the providers, the builds;
+    release: the packages, the records, the release."""
+    p = _libs()
+    p.repo("app", ref="main").build(CsCMake(RELEASE)).depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
+    steps = name_sources(p.steps(), "libs")
+    profiles = {profile.name: profile for profile in standard_profiles()}
+    assert list(profiles) == list(StandardProfile)
+    expected = {
+        StandardProfile.CHECKOUT: {ProjectTag.CHECKOUT},
+        StandardProfile.CHECKOUT_BUILD: {ProjectTag.CHECKOUT, ProjectTag.PROVIDE, ProjectTag.BUILD},
+        StandardProfile.BUILD: {ProjectTag.PROVIDE, ProjectTag.BUILD},
+        StandardProfile.RELEASE: {ProjectTag.RELEASE},
+    }
+    for name, tags in expected.items():
+        plan = make_plan(steps, profiles[name])
+        assert plan.value is not None, plan.diagnostics
+        chosen = {e.step.key for e in plan.value.selected}
+        assert chosen == {s.key for s in steps if s.tags & tags}, name
 
 
 def test_the_recipe_records_what_is_published_and_adds_steps_by_hand() -> None:

@@ -492,6 +492,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - A summary of the providers' variants taken that are not exact, for a recipe with providers: the GUI's Providers tab
   (a row per pick: the variant, why, what was taken, from where; their count in the tab's name, `Providers [2]`; a
   click selects the provide step), the TUI's Providers panel (`n`).
+- `api.project.standard_profiles()`: the profiles of every project, by its steps' tags (`StandardProfile`):
+  `checkout`, `checkout-build` (with the providers), `build` (the providers and the builds of the sources as they
+  are), `release`; `p.recipe(profiles=standard_profiles())`. The tpbl preview uses them.
 
 ## v0.1.5 (2026-12-02)
 
