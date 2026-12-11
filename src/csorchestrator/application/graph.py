@@ -29,7 +29,8 @@ class Layout:
 def layout(steps: Sequence[Step]) -> Layout:
     """``steps`` in the order they run (``plan.run_order``) laid out in layers."""
     keys = [s.key for s in steps]
-    needs = {s.key: needed(s, keys) for s in steps}
+    known = frozenset(keys)
+    needs = {s.key: needed(s, known) for s in steps}
     depth: dict[StepKey, int] = {}
     for key in keys:  # in run order the steps a step needs come before it (a cycle, not run: the first layer)
         depth[key] = 1 + max((depth.get(n, -1) for n in needs[key]), default=-1)

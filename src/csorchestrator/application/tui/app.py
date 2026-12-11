@@ -10,7 +10,7 @@ its own thread and redraws what changed.
 """
 
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import ClassVar, assert_never
@@ -58,6 +58,7 @@ from csorchestrator.application.view_model import (
     Started,
     StepRow,
     TreeNode,
+    VariantOption,
 )
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Level
@@ -178,6 +179,15 @@ class ConfigurationBox(Checkbox):
         self.tooltip = presentation.configuration_tip(configuration)
 
 
+class VariantBox(Checkbox):
+    """A variant that runs on this host: the runs build it, or not."""
+
+    def __init__(self, option: VariantOption, *, disabled: bool) -> None:
+        super().__init__(option.name, option.on, disabled=disabled, compact=True)
+        self.variant = option.variant
+        self.tooltip = presentation.variant_tip(option)
+
+
 LOCKED_WHILE_BUSY = ("run", "clean", "every-choice", "profile", "profile-menu")
 """The bar's commands disabled during a run (or while a past run is shown)."""
 QUIET = frozenset({"only_running", "reread"})
@@ -215,6 +225,10 @@ class CsorchestratorTui(App[bool]):
     #bar Select { width: 1fr; min-width: 14; }
     #bar Button { width: auto; min-width: 8; }
     #run-row { height: auto; }
+    #variants { height: auto; padding: 0 1; }
+    #variants .variants { width: auto; padding: 0 1 0 0; }
+    #variants VariantBox { margin-right: 1; }
+    #elsewhere { width: auto; color: $text-muted; }
     #run-line { width: 1fr; }
     #only-running { width: auto; border: none; padding: 0 1; }
     #choices { height: auto; }
@@ -256,6 +270,7 @@ class CsorchestratorTui(App[bool]):
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
         self._own_moves: deque[Keys] = deque()  # the cursor moves of the app, their highlights not yet handled
         self._variants: set[StepKey] = set()  # drawn under their step id
+        self._variant_nodes: dict[StepKey, tuple[UiNode[Keys], TreeNode]] = {}  # a variant: its step id's node
         self._built_with: frozenset[StepKey] | None = None  # the steps the tree was built with
         self._groups: dict[StepKey, tuple[UiNode[Keys], GroupNode]] = {}  # each step of a group: the group's node
         self._runs_shown: tuple[str, ...] = ()
@@ -292,6 +307,14 @@ class CsorchestratorTui(App[bool]):
                 id="every-choice",
             )
             yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, compact=True, id="shown")
+        variants = self.vm.variants_form()
+        with Horizontal(id="variants"):
+            if variants is not None:
+                yield Static(presentation.VARIANTS, classes="variants")
+                yield from (VariantBox(o, disabled=not variants.enabled) for o in variants.options)
+                elsewhere = Static(presentation.elsewhere_line(variants), id="elsewhere")
+                elsewhere.tooltip = presentation.elsewhere_tip(variants) or None
+                yield elsewhere
         with Horizontal(id="run-row"):
             yield Static(id="run-line")
             yield Checkbox(presentation.ONLY_RUNNING, id="only-running", tooltip=presentation.ONLY_RUNNING_TIP)
@@ -357,35 +380,38 @@ class CsorchestratorTui(App[bool]):
         self._step_nodes.clear()
         self._groups.clear()
         self._variants.clear()
+        self._variant_nodes.clear()
         self._built_with = shown
         for item in self.vm.state().tree:
             match item:
                 case GroupNode():
-                    nodes = [n for n in (_only(n, shown) for n in item.nodes) if n is not None]
+                    nodes = [(n, only) for n in item.nodes if (only := _only(n, shown)) is not None]
                     if not nodes:
                         continue
                     parent = tree.root.add(item.group, data=item.keys, expand=True)
-                    for node in nodes:
-                        self._add_node(parent, node)
-                    for node in nodes:
-                        for key in node.keys:
+                    for node, only in nodes:
+                        self._add_node(parent, node, only)
+                    for _, only in nodes:
+                        for key in only.keys:
                             self._groups[key] = (parent, item)
                 case TreeNode():
                     alone = _only(item, shown)
                     if alone is not None:
-                        self._add_node(tree.root, alone)
+                        self._add_node(tree.root, item, alone)
                 case _:  # pragma: no cover - mypy proves every item is matched
                     assert_never(item)
 
-    def _add_node(self, parent: UiNode[Keys], node: TreeNode) -> None:
-        """A step id: a leaf, or its variants under it."""
-        if len(node.keys) == 1:
-            self._step_nodes[node.keys[0]] = parent.add_leaf("", data=node.keys)
+    def _add_node(self, parent: UiNode[Keys], node: TreeNode, shown: TreeNode) -> None:
+        """A step id (``shown``: its steps shown): a leaf, or its variants under it, collapsed under a line that sums
+        them up (``node``: all of them)."""
+        if len(shown.keys) == 1:
+            self._step_nodes[shown.keys[0]] = parent.add_leaf("", data=shown.keys)
             return
-        variants = parent.add(node.step_id, data=node.keys, expand=True)
-        for key in node.keys:
+        variants = parent.add(node.step_id, data=shown.keys, expand=False)
+        for key in shown.keys:
             self._step_nodes[key] = variants.add_leaf("", data=(key,))
             self._variants.add(key)
+            self._variant_nodes[key] = (variants, node)
 
     # --- the view-model ---
 
@@ -418,16 +444,14 @@ class CsorchestratorTui(App[bool]):
             if changes.everything:
                 self._draw_all()
                 return
-            for key in changes.steps:
-                self._draw_step(key)
+            self._draw_steps(changes.steps)
             self._draw_run()
             self._draw_details()
             self._draw_log()
             self._draw_problems()
             return
         self._draw_problems()
-        for key in changes.steps:
-            self._draw_step(key)
+        self._draw_steps(changes.steps)
         if changes.run:
             self._draw_run()
         if changes.run or set(self.selected) & changes.steps:
@@ -444,8 +468,17 @@ class CsorchestratorTui(App[bool]):
             node = self._step_nodes[selected[0]]
             if tree.cursor_node is not node:  # a highlight comes later, as a message
                 self._own_moves.append(selected)
-                tree.move_cursor(node)
+                self._move_cursor(tree, selected[0])
         self._draw_graph()
+
+    def _move_cursor(self, tree: Tree[Keys], key: StepKey) -> None:
+        """The cursor on a step's node; a variant under its closed step id: opened first, and the tree's lines placed
+        at once (Textual places them at its next refresh: a cursor moved before it would land elsewhere)."""
+        parent = self._variant_nodes.get(key)
+        if parent is not None and not parent[0].is_expanded:
+            parent[0].expand()
+            _ = tree.last_line  # builds the lines: the nodes get theirs
+        tree.move_cursor(self._step_nodes[key])
 
     def _draw_all(self) -> None:
         state = self.vm.state()
@@ -456,10 +489,9 @@ class CsorchestratorTui(App[bool]):
                 self._build_tree(shown)
                 selected = state.selected
                 if len(selected) == 1 and selected[0] in self._step_nodes:
-                    tree.move_cursor(self._step_nodes[selected[0]])
+                    self._move_cursor(tree, selected[0])
         self.query_one("#only-running", Checkbox).value = state.only_running
-        for key in self._step_nodes:
-            self._draw_step(key)
+        self._draw_steps(self._step_nodes)
         self._draw_run()
         self._draw_runs()
         self._draw_details()
@@ -506,19 +538,32 @@ class CsorchestratorTui(App[bool]):
         walk(self.query_one("#problems", Tree).root, 0)
         return "\n".join(lines)
 
-    def _draw_step(self, key: StepKey) -> None:
-        if key not in self._step_nodes:  # not shown
-            return
+    def _draw_steps(self, keys: Iterable[StepKey]) -> None:
+        """The nodes of these steps (those shown), then the line of each group they are in and the graph, from one
+        state of the view-model."""
         state = self.vm.state()
-        row = state.row(key)
-        line = presentation.row_line(row, short=key in self._variants)
-        label = Text(line, style=STYLES[presentation.tone(row)])
-        label.highlight_words([presentation.CHANGED_MARK], STYLES[Tone.CHANGED])
-        self._step_nodes[key].set_label(label)
-        self._draw_graph()
-        if key in self._groups:
-            node, group = self._groups[key]
-            node.set_label(Text(presentation.group_line(group, [state.row(k) for k in group.keys]), style="bold"))
+        groups: dict[int, tuple[UiNode[Keys], GroupNode]] = {}
+        parents: dict[int, tuple[UiNode[Keys], TreeNode]] = {}
+        drawn = False
+        for key in keys:
+            if key not in self._step_nodes:  # not shown
+                continue
+            row = state.row(key)
+            label = Text(presentation.row_line(row, short=key in self._variants), style=STYLES[presentation.tone(row)])
+            label.highlight_words([presentation.CHANGED_MARK], STYLES[Tone.CHANGED])
+            self._step_nodes[key].set_label(label)
+            drawn = True
+            if key in self._groups:
+                groups.setdefault(id(self._groups[key][0]), self._groups[key])
+            if key in self._variant_nodes:
+                parents.setdefault(id(self._variant_nodes[key][0]), self._variant_nodes[key])
+        for node, group in groups.values():
+            rows = [state.row(k) for k in group.keys if state.in_view(k)]
+            node.set_label(Text(presentation.group_line(group, rows), style="bold"))
+        for parent, ids in parents.values():
+            parent.set_label(presentation.variants_line(ids, [state.row(k) for k in ids.keys if state.in_view(k)]))
+        if drawn:
+            self._draw_graph()
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -538,6 +583,16 @@ class CsorchestratorTui(App[bool]):
         self._draw_profile_menu()
         self._draw_profiles()
         self.query_one("#stop", Button).disabled = not self.vm.running
+        self._draw_variants()
+
+    def _draw_variants(self) -> None:
+        """The variant toggles: usable when no run is going on (what each is follows the developer's clicks)."""
+        form = self.vm.variants_form()
+        row = self.query_one("#variants", Horizontal)
+        row.display = form is not None
+        if form is not None:
+            for box in row.query(VariantBox):
+                box.disabled = not form.enabled
 
     def _draw_profile_menu(self) -> None:
         """The Profile menu's entries that apply now (they follow the selection too)."""
@@ -800,6 +855,13 @@ class CsorchestratorTui(App[bool]):
         request = self.vm.pick_choice(choice, _option_of(form, choice, event.value), *self.selected)
         if request is not None:
             self._handle(request)
+
+    @on(Checkbox.Changed, "VariantBox")
+    def _variant(self, event: Checkbox.Changed) -> None:
+        if isinstance(event.checkbox, VariantBox):
+            request = self.vm.set_variant(event.checkbox.variant, event.value)
+            if request is not None:
+                self._handle(request)
 
     @on(Checkbox.Changed, "ConfigurationBox")
     def _configuration(self, event: Checkbox.Changed) -> None:

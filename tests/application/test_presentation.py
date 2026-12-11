@@ -68,6 +68,7 @@ def test_what_the_plan_runs() -> None:
     assert presentation.tone(plain) is Tone.NEUTRAL and presentation.tone(skipped) is Tone.MUTED
     group = GroupNode("build", (TreeNode("build", (KEY,)),))
     assert presentation.group_line(group, [plain, skipped]) == "build  2 steps · 1 run"
+    assert presentation.variants_line(TreeNode("build", (KEY,)), [plain, skipped]) == "build  2 variants · 1 run"
 
 
 def test_details() -> None:

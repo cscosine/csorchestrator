@@ -6,13 +6,16 @@ says its project). A failure is the screen's: its problems are shown, nothing is
 first of the recent ones then.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from csorchestrator.application.opening import Opened, open_project, remember_opened
 from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.host import HostPlatform
 from csorchestrator.domain.result import Result
 from csorchestrator.engine.recent import Recent, forget, load_recent
+from csorchestrator.toolbox import host_probe
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,10 @@ class StartState:
 
 
 class StartModel:
-    def __init__(self) -> None:
+    def __init__(self, probe: Callable[[], HostPlatform] | None = None) -> None:
+        """``probe``: this host, read when a project is first opened (default: ``toolbox.host_probe``)."""
+        self._probe = probe if probe is not None else host_probe.probe
+        self._host: HostPlatform | None = None
         self._problems: tuple[Diagnostic, ...] = ()
         self._picked: int | None = None
         self._recent = self._read()
@@ -55,15 +61,20 @@ class StartModel:
         if self._picked is None:
             return None
         entry = self._recent[self._picked].entry
-        return self._opened(open_project(script=entry.script, workspace=entry.workspace))
+        return self._opened(open_project(script=entry.script, workspace=entry.workspace, host=self._here()))
 
     def open_script(self, script: Path, workspace: Path | None = None) -> Opened | None:
         """A project script, in its default workspace (``workspace`` none) or in that folder."""
-        return self._opened(open_project(script=script.expanduser(), workspace=_folder(workspace)))
+        return self._opened(open_project(script=script.expanduser(), workspace=_folder(workspace), host=self._here()))
 
     def open_workspace(self, workspace: Path) -> Opened | None:
         """A workspace alone: the project it was made from."""
-        return self._opened(open_project(script=None, workspace=workspace.expanduser()))
+        return self._opened(open_project(script=None, workspace=workspace.expanduser(), host=self._here()))
+
+    def _here(self) -> HostPlatform:
+        if self._host is None:
+            self._host = self._probe()
+        return self._host
 
     def forget_picked(self) -> None:
         if self._picked is None:

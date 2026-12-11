@@ -402,6 +402,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   for this machine (`orin`) runs instead of the generic one. The other variants' steps are skipped, with why. `describe`
   lists which variants run here and why each other does not. `run` and `describe -p` take `--variant NAME|COMPILER`
   (repeatable) to build only some of them.
+  The TUI and the GUI show a row under the run bar: a toggle per variant that runs here (for the session; the
+  profile is not changed), then how many others do not, each one's reason in the tooltip.
+  The step tree draws only the variants that are on: a step id with several variants is one collapsed line that
+  sums them up (`build/fmt  2 variants · 2 run`), opened when the run follows one of them; a group counts only the
+  steps drawn.
+- A plan, and a redraw of the UIs, grow with the recipe instead of its square: a recipe of 442 steps (20 variants) is
+  planned in 0.1 s instead of 1.7 s, and a variant toggled in the GUI is drawn in about 0.1 s instead of 4-5 s.
 
 ## v0.1.5 (2026-12-02)
 

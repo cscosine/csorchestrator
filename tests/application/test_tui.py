@@ -13,7 +13,7 @@ from csorchestrator.application.opening import Opened, open_project
 from csorchestrator.application.presentation import ProfileAction
 from csorchestrator.application.session import Session
 from csorchestrator.application.tui import CsorchestratorTui
-from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen
+from csorchestrator.application.tui.app import LIVE, ActionButton, ConfigurationBox, LeaveScreen, VariantBox
 from csorchestrator.application.tui.dialogs import ConfirmScreen, NameScreen, PlacesScreen, WorkspaceScreen
 from csorchestrator.application.tui.discard import DetailsScreen, DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen, ToggleBox
@@ -21,7 +21,9 @@ from csorchestrator.application.tui.start import StartApp
 from csorchestrator.application.view_model import PlaceKind, RunPhase, StepStatus
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.key import StepKey
+from csorchestrator.domain.plan import Skipped, SkipReason
 from csorchestrator.domain.profile import StepTarget
+from csorchestrator.domain.scope import PerVariant
 from csorchestrator.engine.profiles import LOCAL_FILE
 from csorchestrator.engine.workspace_link import is_link
 from csorchestrator.toolbox import cscmake
@@ -584,3 +586,29 @@ def test_a_path_copied(tmp_path: Path) -> None:
             assert not isinstance(app.screen, PlacesScreen)
 
     asyncio.run(copy())
+
+
+def test_the_variants_of_this_host(tmp_path: Path) -> None:
+    """A toggle per variant that runs here, then how many others do not; off, the preview skips its steps."""
+    session = builds.variants_session(tmp_path)
+
+    async def scenario() -> None:
+        app = CsorchestratorTui(session)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.pause()
+            boxes = list(app.query(VariantBox))
+            assert [b.variant for b in boxes] == [builds.GCC_HERE, builds.CLANG_HERE] and all(b.value for b in boxes)
+            elsewhere = app.query_one("#elsewhere", Static)
+            assert str(elsewhere.render()) == "1 other does not run here"
+            assert "another operating system" in str(elsewhere.tooltip)
+            gcc, clang = (StepKey("make", PerVariant(v)) for v in (builds.GCC_HERE, builds.CLANG_HERE))
+            assert sorted(app._step_nodes, key=str) == sorted([gcc, clang], key=str)  # not the Windows one
+            parent = app._step_nodes[gcc].parent
+            assert parent is not None and str(parent.label) == "make  2 variants · 2 run"
+            assert app.selected == (gcc,) and parent.is_expanded  # the selection opened its step id
+            boxes[1].value = False
+            await pilot.pause()
+            assert app.vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
+            assert list(app._step_nodes) == [gcc]  # drawn no longer
+
+    asyncio.run(scenario())

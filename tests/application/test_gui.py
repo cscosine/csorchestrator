@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QCheckBox,
     QComboBox,
     QDialog,
+    QLabel,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
@@ -37,6 +38,8 @@ from csorchestrator.application.session import Session  # noqa: E402
 from csorchestrator.application.view_model import RunPhase, StepStatus  # noqa: E402
 from csorchestrator.domain.checkout import CheckoutMode  # noqa: E402
 from csorchestrator.domain.key import StepKey  # noqa: E402
+from csorchestrator.domain.plan import Skipped, SkipReason  # noqa: E402
+from csorchestrator.domain.scope import PerVariant  # noqa: E402
 from csorchestrator.engine.clean import Kept  # noqa: E402
 from csorchestrator.engine.profiles import LOCAL_FILE  # noqa: E402
 from csorchestrator.engine.workspace_link import is_link  # noqa: E402
@@ -572,4 +575,28 @@ def test_the_folders_opened(qt: QApplication, tmp_path: Path, monkeypatch: pytes
     window.tree.setCurrentItem(window._items[builds.ONE])
     qt.processEvents()
     assert window.open_button is None  # a step with no folders: no Open
+    window.close()
+
+
+def test_the_variants_of_this_host(qt: QApplication, tmp_path: Path) -> None:
+    """A toggle per variant that runs here, then how many others do not; off, the preview skips its steps."""
+    window = MainWindow(builds.variants_session(tmp_path))
+    window.show()
+    qt.processEvents()
+    boxes = [b for b in window.findChildren(QCheckBox) if b.objectName().startswith("variant-")]
+    assert len(boxes) == 2 and all(b.isChecked() for b in boxes)
+    elsewhere = next(w for w in window.findChildren(QLabel) if w.objectName() == "variants-elsewhere")
+    assert elsewhere.text().strip() == "1 other does not run here" and "another operating system" in elsewhere.toolTip()
+    gcc, clang, windows = (
+        StepKey("make", PerVariant(v)) for v in (builds.GCC_HERE, builds.CLANG_HERE, builds.ON_WINDOWS)
+    )
+    assert window._items[windows].isHidden() and not window._items[clang].isHidden()
+    parent = window._items[gcc].parent()
+    assert (
+        parent is not None and parent.text(0) == "make  2 variants · 2 run" and parent.isExpanded()
+    )  # the selection opened it
+    boxes[1].setChecked(False)
+    qt.processEvents()
+    assert window.vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
+    assert window._items[clang].isHidden()
     window.close()

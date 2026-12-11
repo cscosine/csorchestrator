@@ -66,6 +66,7 @@ from csorchestrator.domain.events import (
     StepStarted,
     Stream,
 )
+from csorchestrator.domain.host import Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason, run_order
 from csorchestrator.domain.profile import (
@@ -78,6 +79,7 @@ from csorchestrator.domain.profile import (
     Selection,
 )
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, CleanPlan, Kept, delete_aside, move_aside_plan, plan_clean
@@ -194,6 +196,25 @@ class ConfigurationsForm:
 
     options: tuple[Configuration, ...]
     on: frozenset[Configuration]
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class VariantOption:
+    """A variant that runs on this host, by its short name; ``on``: the runs build it."""
+
+    variant: Variant
+    name: str
+    on: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class VariantsForm:
+    """The recipe's variants that run on this host, each on or off for the session's runs (the profile is not
+    changed); ``elsewhere``: the others, by short name, with why they do not run here."""
+
+    options: tuple[VariantOption, ...]
+    elsewhere: tuple[tuple[str, Unrunnable], ...]
     enabled: bool
 
 
@@ -411,13 +432,18 @@ class ViewState:
     selected: tuple[StepKey, ...] = ()  # what the details show and the step commands act on
     follow: bool = True  # the selection follows the running step, until the developer selects one
     only_running: bool = False  # the tree shows only the steps the plan runs
+    hidden: frozenset[Variant] = frozenset()  # the variants not drawn: off, or not run on this host
 
     def row(self, key: StepKey) -> StepRow:
         return self.rows[key]
 
+    def in_view(self, key: StepKey) -> bool:
+        """The step's variant is drawn (a common step: always); the counts of a group are of these steps."""
+        return not key.scope.variants() & self.hidden
+
     def shown(self, key: StepKey) -> bool:
-        """The tree shows the step: every one, or (``only_running``) those the plan runs."""
-        return not self.only_running or isinstance(self.rows[key].decision, Selected)
+        """The tree shows the step: one in view, and (``only_running``) one the plan runs."""
+        return self.in_view(key) and (not self.only_running or isinstance(self.rows[key].decision, Selected))
 
     @property
     def read_only(self) -> bool:
@@ -554,6 +580,7 @@ class RunViewModel:
         self._lock = threading.RLock()
         steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
         short = short_variant_names(v.name for s in steps for v in s.scope.variants())
+        self._short_names = short
         self._rows: dict[StepKey, StepRow] = {
             s.key: StepRow(
                 key=s.key,
@@ -586,6 +613,8 @@ class RunViewModel:
         self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._off: set[Configuration] = set()  # the configurations the step commands skip (the session's)
+        self._verdicts = session.verdicts()  # each variant: None when it runs on this host, else why not
+        self._variants_off: set[Variant] = set()  # variants that run here, turned off for the runs (the session's)
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
         self._baseline_when = ""
@@ -622,6 +651,7 @@ class RunViewModel:
                 selected=self._selected,
                 follow=self._follow,
                 only_running=self._only_running,
+                hidden=self._hidden(),
             )
 
     def log(self, key: StepKey) -> tuple[LogLine, ...]:
@@ -687,14 +717,23 @@ class RunViewModel:
                 self._keep_selection_shown()
         self._notify()
 
+    def _hidden(self) -> frozenset[Variant]:
+        """The variants the tree does not draw: those this host cannot run, those turned off. Under the lock."""
+        return frozenset(v for v, why in self._verdicts.items() if why is not None) | self._variants_off
+
+    def _shown(self, key: StepKey, hidden: frozenset[Variant]) -> bool:
+        """As ``ViewState.shown``, on the live rows. Under the lock."""
+        if key.scope.variants() & hidden:
+            return False
+        return not self._only_running or isinstance(self._rows[key].decision, Selected)
+
     def _keep_selection_shown(self) -> None:
-        """Only what runs: a selection of hidden steps moves to the first step shown, told to the UI. Under the
-        lock."""
-        if not self._only_running or any(
-            isinstance(self._rows[k].decision, Selected) for k in self._selected if k in self._rows
-        ):
+        """A selection of hidden steps (only what runs, a variant turned off) moves to the first step shown, told to
+        the UI. Under the lock."""
+        hidden = self._hidden()
+        if any(self._shown(k, hidden) for k in self._selected if k in self._rows):
             return
-        first = next((k for k, r in self._rows.items() if isinstance(r.decision, Selected)), None)
+        first = next((k for k in self._rows if self._shown(k, hidden)), None)
         if first is not None:
             self._selected = (first,)
             self._pending.selection = True
@@ -729,7 +768,14 @@ class RunViewModel:
             if self._profile is None or self._profile.name != profile_name:
                 self._dropped.clear()
             edited = _without(found.value, self._dropped)
-        return found.value, self._session.plan_for(edited, None, self._choices())
+        return found.value, self._session.plan_for(edited, None, self._choices(), self._chosen_variants())
+
+    def _chosen_variants(self) -> frozenset[Variant] | None:
+        """The variants the runs build: ``None`` when every one that runs here is on."""
+        with self._lock:
+            if not self._variants_off:
+                return None
+            return frozenset(v for v, why in self._verdicts.items() if why is None and v not in self._variants_off)
 
     def _edited(self) -> Profile | None:
         """The current profile as edited here: the checkouts taken out of it (Defaults) gone. Under the lock."""
@@ -794,6 +840,38 @@ class RunViewModel:
                 self._off.discard(configuration)
             else:
                 self._off.add(configuration)
+
+    def variants_form(self) -> VariantsForm | None:
+        """The variants of the recipe for this host (none: no variant is a build's, as a recipe without variants)."""
+        if not any(v.platform is not None for v in self._verdicts):
+            return None
+        with self._lock:
+            options = tuple(
+                VariantOption(v, self._short_names[v.name], v not in self._variants_off)
+                for v, why in self._verdicts.items()
+                if why is None
+            )
+            enabled = not self._run.phase.active and self._viewed is None and not self._moving
+        elsewhere = tuple((self._short_names[v.name], why) for v, why in self._verdicts.items() if why is not None)
+        return VariantsForm(options=options, elsewhere=elsewhere, enabled=enabled)
+
+    def set_variant(self, variant: Variant, on: bool) -> Request | None:
+        """Whether the runs build ``variant`` (for the session); the profile previewed is shown again with it."""
+        refused = self._refused()
+        if refused is not None:
+            return refused
+        with self._lock:
+            if on:
+                self._variants_off.discard(variant)
+            else:
+                self._variants_off.add(variant)
+            profile = self._profile
+            self._pending.everything = True  # its steps drawn, or no longer
+            self._keep_selection_shown()
+        if profile is not None:
+            return self.preview(profile.name)
+        self._notify()
+        return None
 
     def set_checkout_mode(self, mode: CheckoutMode | None, *keys: StepKey) -> Request:
         """The mode of these checkouts in the next runs, over every other choice (``None``: no choice here)."""

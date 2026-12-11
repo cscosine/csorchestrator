@@ -9,7 +9,7 @@ of the graph (``run_order``), applies the profile, and steps doing the same work
 import functools
 import heapq
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import TypeVar
@@ -155,16 +155,16 @@ def _guarded(call: Callable[[], T], code: PlanCode, what: str, step: StepKey | N
         )
 
 
-def resolve_need(need: str, scope: Scope, keys: Iterable[StepKey]) -> StepKey | None:
-    """The step a ``needs`` entry names: the one of that id in the same scope, else the common one."""
-    known = set(keys)
-    return next((k for k in (StepKey(need, scope), StepKey(need, COMMON)) if k in known), None)
+def resolve_need(need: str, scope: Scope, keys: Container[StepKey]) -> StepKey | None:
+    """The step a ``needs`` entry names: the one of that id in the same scope, else the common one. ``keys``: a set
+    or a mapping (a recipe has hundreds of steps, each with its needs)."""
+    return next((k for k in (StepKey(need, scope), StepKey(need, COMMON)) if k in keys), None)
 
 
-def needed(step: Step, keys: Iterable[StepKey]) -> tuple[StepKey, ...]:
-    """The steps ``step`` needs, among ``keys`` (a need of no step left out: the validation reports it)."""
-    known = set(keys)
-    found = (resolve_need(need, step.scope, known) for need in step.needs)
+def needed(step: Step, keys: Container[StepKey]) -> tuple[StepKey, ...]:
+    """The steps ``step`` needs, among ``keys`` (a set or a mapping; a need of no step left out: the validation
+    reports it)."""
+    found = (resolve_need(need, step.scope, keys) for need in step.needs)
     return tuple(dict.fromkeys(k for k in found if k is not None))
 
 
@@ -173,7 +173,7 @@ def run_order(steps: Sequence[Step]) -> Result[tuple[Step, ...]]:
     it (a recipe already in order is kept as it is). A cycle of ``needs`` is an error naming its steps."""
     keys = [s.key for s in steps]
     index = {key: i for i, key in enumerate(keys)}
-    needs = {s.key: needed(s, keys) for s in steps}
+    needs = {s.key: needed(s, index) for s in steps}
     waiting = {key: len(needs[key]) for key in keys}
     dependents: dict[StepKey, list[StepKey]] = {key: [] for key in keys}
     for key, before in needs.items():
@@ -215,7 +215,7 @@ def _a_cycle(left: dict[StepKey, tuple[StepKey, ...]]) -> tuple[StepKey, ...]:
     return tuple(path[path.index(key) :])
 
 
-def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> list[Diagnostic]:
+def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step], keys: frozenset[StepKey]) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     if not _STEP_ID.match(step.id):
         diagnostics.append(
@@ -287,7 +287,6 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step]) -> lis
         diagnostics.append(
             Diagnostic.error(PlanCode.STEP_ACTION_DUPLICATE, f"two actions are named {name!r}", step=step.key)
         )
-    keys = [s.key for s in steps]
     for need in step.needs:
         if resolve_need(need, step.scope, keys) is None:
             diagnostics.append(
@@ -313,8 +312,9 @@ def validate(steps: Sequence[Step], rules: Sequence[PlanRule] = ()) -> Result[di
     claims: dict[StepKey, tuple[Claim, ...]] = {}
     table = ClaimTable()
     seen: set[StepKey] = set()
+    keys = frozenset(s.key for s in steps)
     for step in steps:
-        diagnostics += _generic_rules(step, seen, steps)
+        diagnostics += _generic_rules(step, seen, steps, keys)
         kind = type(step).__qualname__
         own = _guarded(step.validate, PlanCode.STEP_VALIDATE_CRASHED, f"the validation of {kind}", step.key)
         diagnostics += [*own.diagnostics, *(own.value or ())]
@@ -388,7 +388,7 @@ def make_plan(
             earlier = first.setdefault(work, step.key) if claims[step.key] else step.key
             decision = Selected(runs) if earlier == step.key else Reused(by=earlier)
         entries.append(PlanEntry(step=step, decision=decision))
-    keys = [s.key for s in steps]
+    keys = frozenset(s.key for s in steps)
     warnings = [
         Diagnostic.warning(
             PlanCode.NEEDS_SKIPPED,

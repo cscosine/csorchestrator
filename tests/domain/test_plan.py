@@ -1,3 +1,4 @@
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -328,3 +329,15 @@ def test_the_steps_of_a_variant_left_out_are_skipped_with_why() -> None:
     chosen = make_plan(steps, ALL, off={LINUX.variant: SkipReason.NOT_CHOSEN}).value
     linux = chosen.entry(steps[1].key) if chosen is not None else None
     assert linux is not None and linux.decision == Skipped(SkipReason.NOT_CHOSEN)
+
+
+def test_a_large_recipe_is_planned_at_once() -> None:
+    """Thousands of steps, each needing others and claiming a folder: the plan grows with the recipe, not with its
+    square (a project with many variants re-plans at each choice in the UIs)."""
+    variants = [PerVariant(Variant(f"v{i}")) for i in range(20)]
+    steps: list[Step] = [_Checkout(id=f"get/{n}", folder=f"src/{n}", repo=str(n)) for n in range(150)]
+    steps += [Step(id=f"build/{n}", needs=(f"get/{n}",), scope=v) for n in range(150) for v in variants]
+    started = time.perf_counter()
+    plan = make_plan(steps, ALL).value
+    assert plan is not None and len(plan.selected) == len(steps)
+    assert time.perf_counter() - started < 3  # quadratic, it took about 15 s

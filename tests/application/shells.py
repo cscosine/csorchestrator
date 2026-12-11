@@ -11,6 +11,7 @@ from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.cscmake_build import FromCheckout
+from csorchestrator.domain.host import HostPlatform
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.result import Result
@@ -117,3 +118,29 @@ BUILDS_RECIPE = Recipe(
 )
 FMT = StepKey("build/fmt", PerVariant(NINJA))
 TWICE_GCC, TWICE_CLANG = StepKey("twice", PerVariant(GCC)), StepKey("twice", PerVariant(CLANG))
+
+
+GCC_HERE = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_22_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
+CLANG_HERE = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_22_04, Architecture.X64, Compiler.CLANG, Generator.NINJA)
+ON_WINDOWS = cscmake.variant(
+    Host.WINDOWS, OsVersion.WINDOWS_10, Architecture.X64, Compiler.MSVC, Generator.VISUAL_STUDIO_2022
+)
+UBUNTU = HostPlatform(
+    host=Host.LINUX,
+    os_version=OsVersion.UBUNTU_22_04,
+    architecture=Architecture.X64,
+    compilers=frozenset({Compiler.GCC, Compiler.CLANG}),
+    generators=frozenset({Generator.NINJA}),
+)
+VARIANTS_RECIPE = Recipe(
+    name="variants", steps=tuple(Step(id="make", scope=PerVariant(v)) for v in (GCC_HERE, CLANG_HERE, ON_WINDOWS))
+)
+
+
+def variants_session(tmp_path: Path) -> Session:
+    """A step in three variants on a fake Ubuntu host: two run here, the Windows one does not."""
+    project = tmp_path / "project"
+    project.mkdir()
+    session = Session.open(VARIANTS_RECIPE, project, tmp_path / "workspace", host=UBUNTU).value
+    assert session is not None
+    return session

@@ -24,6 +24,7 @@ from csorchestrator.application.view_model import (
     ViewCode,
 )
 from csorchestrator.domain.events import RunEvent, StepOutput, Stream
+from csorchestrator.domain.host import Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, SkipReason
 from csorchestrator.domain.scope import PerVariant, Variant
@@ -31,6 +32,7 @@ from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import Sink
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.run_record import RunRecordSink, StepOutcome
+from tests.application import shells
 from tests.smoke import smoke_recipe
 
 SLEEP, SHELL, LONG = StepKey("sleep"), StepKey("shell"), StepKey("long-output")
@@ -438,3 +440,41 @@ def test_the_tree_shows_the_steps_in_the_order_they_run(tmp_path: Path) -> None:
     vm = RunViewModel(session)
     assert [n.keys for n in vm.state().tree] == [(StepKey("lib"),), (StepKey("app"),), (StepKey("other"),)]
     assert vm.state().selected == (StepKey("lib"),)  # the first to run
+
+
+def test_the_variants_of_this_host(tmp_path: Path) -> None:
+    """A toggle per variant that runs here, the others with why; off, a run skips its steps (the preview shows it)."""
+    vm = RunViewModel(shells.variants_session(tmp_path), wake=lambda: None)
+    form = vm.variants_form()
+    assert form is not None and [(o.variant, o.on) for o in form.options] == [
+        (shells.GCC_HERE, True),
+        (shells.CLANG_HERE, True),
+    ]
+    assert [why for _, why in form.elsewhere] == [Unrunnable.HOST] and form.enabled
+    assert isinstance(vm.preview("all"), Done)
+    windows = StepKey("make", PerVariant(shells.ON_WINDOWS))
+    clang = StepKey("make", PerVariant(shells.CLANG_HERE))
+    assert vm.state().row(windows).decision == Skipped(SkipReason.NOT_HERE)
+    assert isinstance(vm.set_variant(shells.CLANG_HERE, False), Done)  # the preview shown again
+    assert vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
+    form = vm.variants_form()
+    assert form is not None and [o.on for o in form.options] == [True, False]
+    assert vm.set_variant(shells.CLANG_HERE, True) is not None
+    assert isinstance(vm.state().row(clang).decision, Selected)
+    names = Recipe(name="names", steps=(Step(id="a", scope=PerVariant(Variant("debug"))),))
+    only_names = Session.open(names, tmp_path, tmp_path / "names").value
+    assert only_names is not None and RunViewModel(only_names, wake=lambda: None).variants_form() is None
+
+
+def test_the_tree_draws_the_variants_that_are_on(tmp_path: Path) -> None:
+    """The steps of a variant this host cannot run, or turned off, are not drawn; a selection of them moves."""
+    vm = RunViewModel(shells.variants_session(tmp_path), wake=lambda: None)
+    gcc, clang, windows = (
+        StepKey("make", PerVariant(v)) for v in (shells.GCC_HERE, shells.CLANG_HERE, shells.ON_WINDOWS)
+    )
+    state = vm.state()
+    assert [k for k in state.rows if state.shown(k)] == [gcc, clang] and not state.in_view(windows)
+    vm.select(clang)
+    vm.set_variant(shells.CLANG_HERE, False)
+    state = vm.state()
+    assert [k for k in state.rows if state.shown(k)] == [gcc] and state.selected == (gcc,)

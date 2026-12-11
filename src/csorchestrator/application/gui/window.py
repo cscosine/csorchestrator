@@ -11,7 +11,7 @@ GUI thread and redraws what changed.
 """
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import assert_never
 
@@ -80,6 +80,7 @@ from csorchestrator.application.view_model import (
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.scope import Variant
 from csorchestrator.engine.clean import Area, Kept
 from csorchestrator.foundation.stream import Stream
 
@@ -106,6 +107,8 @@ class MainWindow(QMainWindow):
         self._variants: set[StepKey] = set()
         self._groups: dict[StepKey, tuple[QTreeWidgetItem, GroupNode]] = {}  # each step of a group: its group's item
         self._containers: list[tuple[QTreeWidgetItem, tuple[StepKey, ...]]] = []  # groups, step ids with variants
+        self._variant_items: dict[StepKey, tuple[QTreeWidgetItem, TreeNode]] = {}  # a variant: its step id's item
+        self._opened_alone: set[int] = set()  # the step ids opened because one variant of them is shown
         self._runs_shown: tuple[str, ...] = ()
         self.open_button: QToolButton | None = None  # the selected step's Open menu, when it has folders
         self.setWindowTitle(presentation.window_title(session.recipe.name))
@@ -209,6 +212,7 @@ class MainWindow(QMainWindow):
         self.shown.currentIndexChanged.connect(self._shown_changed)
         bar.addWidget(QLabel(f"  {presentation.SHOW} "))
         bar.addWidget(self.shown)
+        self._build_variants()
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(list(presentation.STEP_COLUMNS))
@@ -318,11 +322,11 @@ class MainWindow(QMainWindow):
             return
         variants = QTreeWidgetItem(parent, [node.step_id])
         variants.setData(0, KEY_ROLE, node.keys)
-        variants.setExpanded(True)
         self._containers.append((variants, node.keys))
         for key in node.keys:
             self._items[key] = self._item(variants, key)
             self._variants.add(key)
+            self._variant_items[key] = (variants, node)  # collapsed: its line sums its variants up
 
     def _build_choices(self) -> None:
         """The choices of the selected checkouts (mode, depth, ref; one's own checkout for a single one): built once,
@@ -412,16 +416,14 @@ class MainWindow(QMainWindow):
             if changes.everything:
                 self._draw_all()
                 return
-            for key in changes.steps:
-                self._draw_step(key)
+            self._draw_steps(changes.steps)
             self._draw_run()
             self._draw_details()
             self._draw_log()
             self._draw_problems()
             return
         self._draw_problems()
-        for key in changes.steps:
-            self._draw_step(key)
+        self._draw_steps(changes.steps)
         if changes.run:
             self._draw_run()
         if changes.run or set(self.selected) & changes.steps:
@@ -439,12 +441,14 @@ class MainWindow(QMainWindow):
             and selected[0] in self._items
             and self.tree.currentItem() is not self._items[selected[0]]
         ):
-            self.tree.setCurrentItem(self._items[selected[0]])
+            item = self._items[selected[0]]
+            if selected[0] in self._variant_items:  # a variant (the running one, followed): its step id opened
+                self._variant_items[selected[0]][0].setExpanded(True)
+            self.tree.setCurrentItem(item)
         self.graph.show_selection(selected)
 
     def _draw_all(self) -> None:
-        for key in self._items:
-            self._draw_step(key)
+        self._draw_steps(self._items)
         self.tree.resizeColumnToContents(0)  # the names whole: the columns after them have room to spare
         self._draw_shown()
         self._draw_run()
@@ -453,8 +457,25 @@ class MainWindow(QMainWindow):
         self._draw_log()
         self._draw_problems()
 
-    def _draw_step(self, key: StepKey) -> None:
-        row = self.vm.state().row(key)
+    def _draw_steps(self, keys: Iterable[StepKey]) -> None:
+        """The rows of these steps, then the line of each group they are in, from one state of the view-model."""
+        state = self.vm.state()
+        groups: dict[int, tuple[QTreeWidgetItem, GroupNode]] = {}
+        parents: dict[int, tuple[QTreeWidgetItem, TreeNode]] = {}
+        for key in keys:
+            self._draw_step(state.row(key))
+            if key in self._groups:
+                groups.setdefault(id(self._groups[key][0]), self._groups[key])
+            if key in self._variant_items:
+                parents.setdefault(id(self._variant_items[key][0]), self._variant_items[key])
+        for group_item, group in groups.values():
+            rows = [state.row(k) for k in group.keys if state.in_view(k)]
+            group_item.setText(0, presentation.group_line(group, rows))
+        for parent, node in parents.values():
+            parent.setText(0, presentation.variants_line(node, [state.row(k) for k in node.keys if state.in_view(k)]))
+
+    def _draw_step(self, row: StepRow) -> None:
+        key = row.key
         item = self._items[key]
         mark = presentation.STATUS_MARKS[row.status] if row.status is not None else " "
         name = presentation.step_name(row, short=key in self._variants)
@@ -470,9 +491,38 @@ class MainWindow(QMainWindow):
         colour = COLOURS[presentation.tone(row)]
         for column in range(len(presentation.STEP_COLUMNS)):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
-        if key in self._groups:
-            group_item, group = self._groups[key]
-            group_item.setText(0, presentation.group_line(group, [self.vm.state().row(k) for k in group.keys]))
+
+    def _build_variants(self) -> None:
+        """A row under the bar: a toggle per variant that runs here, then how many others do not (why: the tip)."""
+        self.variant_boxes: list[QCheckBox] = []
+        form = self.vm.variants_form()
+        if form is None:
+            return
+        self.addToolBarBreak()
+        row = QToolBar("variants")
+        row.setMovable(False)
+        self.addToolBar(row)
+        row.addWidget(QLabel(f" {presentation.VARIANTS} "))
+        for option in form.options:
+            box = QCheckBox(option.name)
+            box.setObjectName(f"variant-{option.name}")
+            box.setToolTip(presentation.variant_tip(option))
+            box.setChecked(option.on)
+            box.toggled.connect(self._variant_slot(option.variant))
+            row.addWidget(box)
+            self.variant_boxes.append(box)
+        elsewhere = QLabel(f"  {presentation.elsewhere_line(form)}")
+        elsewhere.setObjectName("variants-elsewhere")
+        elsewhere.setToolTip(presentation.elsewhere_tip(form))
+        row.addWidget(elsewhere)
+
+    def _variant_slot(self, variant: Variant) -> Callable[[bool], None]:
+        def toggled(on: bool) -> None:
+            request = self.vm.set_variant(variant, on)
+            if request is not None:
+                self._show(request)
+
+        return toggled
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -488,6 +538,8 @@ class MainWindow(QMainWindow):
         self.choices_button.setEnabled(idle)
         self.profile.setEnabled(idle)
         self.profile_button.setEnabled(idle)
+        for box in self.variant_boxes:
+            box.setEnabled(idle)
         self._draw_profile_menu()
         self.stop_button.setEnabled(self.vm.running)
         self._draw_follow()
@@ -1046,6 +1098,13 @@ class MainWindow(QMainWindow):
             item.setHidden(not state.shown(key))
         for container, keys in self._containers:
             container.setHidden(not any(state.shown(k) for k in keys))
+        for key, (parent, node) in self._variant_items.items():
+            if key != node.keys[0]:
+                continue
+            alone = sum(state.shown(k) for k in node.keys) == 1
+            if alone != (id(parent) in self._opened_alone):  # one variant shown: open, as a step alone
+                parent.setExpanded(alone)
+                self._opened_alone.symmetric_difference_update({id(parent)})
         self.only_running_button.blockSignals(True)
         self.only_running_button.setChecked(state.only_running)
         self.only_running_button.blockSignals(False)

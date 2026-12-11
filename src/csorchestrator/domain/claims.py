@@ -66,21 +66,34 @@ class Claim:
 
 
 class ClaimTable:
-    """The claims of a run (or a recipe), each with its step; thread-safe."""
+    """The claims of a run (or a recipe), each with its step; thread-safe. Indexed by path: a claim is compared only
+    with the claims at its path, above it or under it (a recipe has thousands)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._claims: list[tuple[StepKey, Claim]] = []
+        self._at: dict[tuple[str, ...], list[int]] = {}  # the claims at a path
+        self._under: dict[tuple[str, ...], list[int]] = {}  # the claims at a path or under it
 
     def add(self, step: StepKey, claim: Claim) -> tuple[Diagnostic, ...]:
         """Record ``claim``; an error for each claim of another step it conflicts with."""
+        parts = claim.resource.path.parts
         with self._lock:
+            near = set(self._under.get(parts, ()))
+            for depth in range(len(parts)):
+                near.update(self._at.get(parts[:depth], ()))
             conflicts = [
-                (other_step, other)
-                for other_step, other in self._claims
-                if other_step != step and other != claim and other.resource.overlaps(claim.resource)
+                self._claims[i]
+                for i in sorted(near)
+                if self._claims[i][0] != step
+                and self._claims[i][1] != claim
+                and self._claims[i][1].resource.overlaps(claim.resource)
             ]
+            index = len(self._claims)
             self._claims.append((step, claim))
+            self._at.setdefault(parts, []).append(index)
+            for depth in range(len(parts) + 1):
+                self._under.setdefault(parts[:depth], []).append(index)
         return tuple(_conflict(step, claim, other_step, other) for other_step, other in conflicts)
 
 

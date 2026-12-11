@@ -23,6 +23,8 @@ from csorchestrator.application.view_model import (
     StepRow,
     StepStatus,
     TreeNode,
+    VariantOption,
+    VariantsForm,
     ViewState,
 )
 from csorchestrator.application.view_model import Place as OpenPlace
@@ -581,16 +583,25 @@ def log_prefix(row: StepRow, shown: Sequence[StepRow]) -> str:
 def group_line(group: GroupNode, rows: Sequence[StepRow]) -> str:
     """A group: its name, how many steps and how many run, how many in each status (``checkout  6 steps · 4 run
     4 ✔ 1 ▶ 1 ·``)."""
+    return _summary(group.group, rows, "steps")
+
+
+def variants_line(node: TreeNode, rows: Sequence[StepRow]) -> str:
+    """A step id over its variants (collapsed): as a group's line (``build/fmt  2 variants · 2 run  1 ✔ 1 ▶``)."""
+    return _summary(node.step_id, rows, "variants")
+
+
+def _summary(name: str, rows: Sequence[StepRow], unit: str) -> str:
     counts: dict[StepStatus, int] = {}
     for row in rows:
         if row.status is not None:
             counts[row.status] = counts.get(row.status, 0) + 1
     marks = " ".join(f"{n} {STATUS_MARKS[status]}" for status, n in counts.items())
     differ = sum(1 for row in rows if changed(row))
-    steps = f"{len(rows)} steps"
+    steps = f"{len(rows)} {unit}"
     if any(row.decision is not None for row in rows):
         steps += f" · {sum(1 for row in rows if isinstance(row.decision, Selected))} run"
-    return "  ".join(p for p in (group.group, steps, marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p)
+    return "  ".join(p for p in (name, steps, marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p)
 
 
 def shown_value(rows: Sequence[StepRow], name: str) -> str:
@@ -826,6 +837,26 @@ CONFIGURATIONS = "on:"
 
 def configuration_tip(configuration: Configuration) -> str:
     return f"Retry and the actions of the selection run on {configuration.name}; off: skipped (for this session)"
+
+
+VARIANTS = "variants:"
+"""Before the variants the runs build on this host."""
+
+
+def variant_tip(option: VariantOption) -> str:
+    return f"The runs build {option.variant.name}; off: its steps are skipped (for this session)"
+
+
+def elsewhere_line(form: VariantsForm) -> str:
+    """How many of the recipe's variants do not run here (none: nothing)."""
+    count = len(form.elsewhere)
+    if not count:
+        return ""
+    return f"{count} other{'s' if count > 1 else ''} {'do' if count > 1 else 'does'} not run here"
+
+
+def elsewhere_tip(form: VariantsForm) -> str:
+    return "\n".join(f"{name}: {why.describe()}" for name, why in form.elsewhere)
 
 
 def retry_tip(rows: Sequence[StepRow]) -> str:
