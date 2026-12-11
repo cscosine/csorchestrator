@@ -53,6 +53,13 @@ def test_the_runner_of_each_platform() -> None:
     assert NINJA_2022.platform is not None
     assert runner_for(NINJA_2022.platform) == Runner("windows-2022", frozenset({Setup.MSVC}))
     assert label(MACOS_X64) is None and label(NINJA_ANY) is None  # no hosted image; a Ninja build needs its VS
+    # an Orin's variants: built (and tested) on the arm64 image of their Ubuntu, a machine with the same instructions
+    assert [label(v) for v in cscmake.orin_variants()] == [
+        "ubuntu-22.04-arm",
+        "ubuntu-22.04-arm",
+        "ubuntu-24.04-arm",
+        "ubuntu-24.04-arm",
+    ]
 
 
 def _fragment(step: str, variant: Variant | None, run: str = "") -> Fragment:

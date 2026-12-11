@@ -3,8 +3,8 @@
 YAML in the same diff) and runs when it changes, weekly, and on demand.
 
 csCMake and a chain of public cscosine libraries, header-only and compiled, built in fixed variants (not the host's:
-the same workflow on every machine): Linux Ninja, macOS Ninja Multi-Config, Windows Visual Studio, and Windows Ninja
-(the Visual Studio developer environment set up first)::
+the same workflow on every machine): Linux Ninja, Jetson Orin (on the arm64 image: csCMake's ``orin`` flags), macOS
+Ninja Multi-Config, Windows Visual Studio, and Windows Ninja (the Visual Studio developer environment set up first)::
 
     eigen3, fmt <- fmt-eigen
 
@@ -22,11 +22,13 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 
 WORKFLOW = ".github/workflows/smoke-github.yml"
 GIT = "https://github.com/cscosine"
-CSCMAKE_REF = "v1.4.0-rc1"
+CSCMAKE_REF = "v1.4.0-rc2"
+"""The first csCMake with the ``orin`` presets."""
 LIBRARIES_REF = "feature/csorchestrator-1.0"
 """The forks on csCMake's ``src`` layout: their branch until third_party_base_libs moves (S7), then their tags."""
 VARIANTS: tuple[Variant, ...] = (
     cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA),
+    cscmake.orin_variants()[2],  # Ubuntu 24.04 (JetPack 7.2), gcc
     cscmake.variant(
         Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.NINJA_MULTI_CONFIG
     ),

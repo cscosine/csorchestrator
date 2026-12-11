@@ -426,6 +426,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `orin` variants run, and their generic twins run too when chosen, off by default (`describe`: "off by default, run
   when chosen"; `--variant <name>`, or the Variants tab's toggle): generic and orin side by side, e.g. to compare
   them. A compiler given to `--variant` chooses its variants of the default.
+  `generate github` builds an `orin` variant on the arm64 image of its Ubuntu (`ubuntu-22.04-arm`,
+  `ubuntu-24.04-arm`), tests included: those machines have the Orin's instructions. The GitHub smoke workflow builds
+  one (csCMake `v1.4.0-rc2`).
 
 ## v0.1.5 (2026-12-02)
 

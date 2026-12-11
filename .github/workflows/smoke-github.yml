@@ -25,6 +25,10 @@ jobs:
             runner: ubuntu-24.04
             multi_config: false
             msvc: false
+          - variant: csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja
+            runner: ubuntu-24.04-arm
+            multi_config: false
+            msvc: false
           - variant: csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig
             runner: macos-15
             multi_config: true
@@ -43,11 +47,11 @@ jobs:
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
-      - name: csCMake v1.4.0-rc1
+      - name: csCMake v1.4.0-rc2
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
-          ref: v1.4.0-rc1
+          ref: v1.4.0-rc2
           path: csCMake
           fetch-depth: "1"
       - name: eigen3 feature/csorchestrator-1.0

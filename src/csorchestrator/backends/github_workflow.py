@@ -9,6 +9,8 @@ csorchestrator runs on the runner.
 
 The runners: the GitHub-hosted image of each variant's OS, version and architecture (Ubuntu x64 and arm64, macOS
 arm64, Windows x64 with the Visual Studio of the variant); CMake, Ninja and the compilers come with the images. A
+variant made for a machine of its architecture (``orin``) is built on the generic image (its tests run: the arm64
+images have the Orin's instructions). A
 Ninja build on Windows needs the Visual Studio developer environment (``cl``, the SDK on the PATH): a setup step,
 run where the matrix entry says so. The same table as csCMake's smoke matrix (``tests/smoke/ci_matrix.py``; one
 table for both later, plan B11).
