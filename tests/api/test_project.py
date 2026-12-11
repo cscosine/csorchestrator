@@ -18,6 +18,7 @@ from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.providing import ProvideStep
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.toolbox import cscmake
@@ -328,3 +329,82 @@ def test_another_builder_needs_its_own_folders_not_cscmake() -> None:
     p.repo("app", ref="main").build(_Script())
     (built,) = [s for s in p.steps() if s.id == "build/app"]
     assert built.needs == ("runner",) and built.scope == PerVariant(LINUX)
+
+
+ORIN_24 = cscmake.orin_variants()[2]
+LINUX_MULTI = cscmake.variant(
+    Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA_MULTI_CONFIG
+)
+
+
+def _consumer(*variants: Variant) -> tuple[Project, list[ProvideStep]]:
+    p = _project(variants=variants)
+    tpl = p.provider("tpbl", version="1.0.0")
+    core = p.repo("csCore", ref="main").build(CsCMake(DEBUG, RELEASE)).depends_on(tpl["fmt", "eigen3"])
+    core.depends_on(tpl.package("Catch2"), use=Use.TEST)
+    p.repo("csLie", ref="main").build(CsCMake(RELEASE)).depends_on(core, tpl["eigen3"])
+    return p, [s for s in p.steps() if isinstance(s, ProvideStep)]
+
+
+def test_a_provider_a_step_per_variant_before_the_builds_using_it() -> None:
+    """Both spellings name packages; a test-only package is provided too (the tests are built here)."""
+    p, provides = _consumer(LINUX, MAC)
+    assert [(s.id, s.scope) for s in provides] == [
+        ("provide/tpbl", PerVariant(LINUX)),
+        ("provide/tpbl", PerVariant(MAC)),
+    ]
+    linux = provides[0]
+    assert (linux.provider, linux.version, linux.packages) == ("tpbl", "1.0.0", ("fmt", "eigen3", "Catch2"))
+    assert (linux.candidates, linux.system, linux.group) == ((LINUX.name,), "linux", "provide")
+    assert linux.tags == {ProjectTag.PROVIDE}
+    assert linux.configurations_needed == () and linux.folder is None  # Ninja: single-config, no check
+    builds = {b.id: b for b in _builds(p.steps()) if b.scope == PerVariant(LINUX)}
+    assert "provide/tpbl" in builds["build/csCore"].needs and "provide/tpbl" in builds["build/csLie"].needs
+    assert make_plan(name_sources(p.steps(), "libs"), ALL).ok
+
+
+def test_an_orin_variant_takes_its_generic_twin_when_the_release_has_no_orin_one() -> None:
+    _, provides = _consumer(ORIN_24)
+    assert ORIN_24.platform is not None
+    family = ORIN_24.platform.family
+    (generic,) = [v for v in cscmake.default_variants() if v.platform == family]
+    assert provides[0].candidates == (ORIN_24.name, generic.name)
+
+
+def test_a_multi_config_consumer_needs_every_configuration_it_builds() -> None:
+    _, provides = _consumer(LINUX_MULTI)
+    assert provides[0].configurations_needed == (DEBUG, RELEASE)  # csCore's; csLie's release among them
+
+
+@pytest.mark.parametrize(
+    ("mistake", "match"),
+    [
+        (lambda p: p.provider("tpbl", version="1") and p.provider("tpbl", version="2"), "declared twice"),
+        (lambda p: p.provider("tpbl", version=" "), "has no version"),
+        (lambda p: p.provider("tpbl", version="1").package(), "no package named"),
+        (
+            lambda p: (
+                p.repo("a", ref="m")
+                .depends_on((t := p.provider("t", version="1"))["x"])
+                .depends_on(t["x"], use=Use.TEST)
+            ),
+            "depends on x of t for build and for test",
+        ),
+        (lambda p: p.repo("a", ref="m").depends_on(_project().provider("t", version="1")["x"]), "another project"),
+    ],
+)
+def test_a_providers_mistake_when_it_is_made(mistake: object, match: str) -> None:
+    with pytest.raises(ProjectError, match=match):
+        mistake(_project())  # type: ignore[operator]
+
+
+def test_a_provider_no_repository_uses() -> None:
+    p = _project()
+    p.provider("tpbl", version="1.0.0")
+    _compiled_mistake(p, "the provider tpbl is declared and no repository uses it")
+
+
+def test_a_repository_using_a_provider_is_built() -> None:
+    p = _project()
+    p.repo("app", ref="main").depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
+    _compiled_mistake(p, "app: depends on others but is not built")

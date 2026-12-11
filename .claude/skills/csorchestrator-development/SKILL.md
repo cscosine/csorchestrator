@@ -96,10 +96,13 @@ foundation    file system, git, hashing, processes
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).
 - A release (`domain.release`): `Expected` from the recipe, a `Record` per variant, `merge` into the `Manifest`.
-  A variant's part (`domain.packaging`, made by the project API when something is published): `PackageStep`
-  (its build's `Step.installed()` as a deterministic tar.gz, `backends.local_release`; group `package`) and
-  `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`), then `ReleaseStep` (`release`,
-  common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub release), in `<workspace>/release/<variant>`; the GitHub handlers write nothing until S3f.
+  A variant's part, in `<workspace>/release/<variant>` (`domain.packaging`, made by the project API when something
+  is published): `PackageStep` (its build's `Step.installed()` as a deterministic tar.gz, `backends.local_release`;
+  group `package`), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
+  (`release`, common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub
+  release). A provider's packages: `domain.providing.ProvideStep` (`provide/<name>` per variant,
+  `backends.local_provide`: everything checked before anything is unpacked into `libs/<variant>/<package>`; its folder
+  from `[providers.<name>]`, `choose_providers` in `Session.steps`). The GitHub handlers write nothing until S3f / S3g.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

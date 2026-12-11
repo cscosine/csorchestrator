@@ -22,12 +22,15 @@ value is one identifier or a list of them, nothing is parsed out of a string::
     mode = "keep"                     # update, keep or reset
     depth = 0                         # the commits fetched: 0 the full history, 1 the last one
 
+    [providers.third_party_base_libs] # a provider's release from a folder of this machine (a local release)
+    folder = "../third_party_base_libs/_csw/release/third_party_base_libs-1.0.0"
+
 Each later slice adds its keys (``downloads``); an unknown key is an error, never
 ignored.
 """
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Any
@@ -68,6 +71,7 @@ class Table(StrEnum):
 
     PROFILES = "profiles"
     REPOS = "repos"
+    PROVIDERS = "providers"
 
 
 class LocalKey(StrEnum):
@@ -99,6 +103,13 @@ class SelectKey(StrEnum):
 
 
 TARGET_KEYS = (SelectKey.STEP, SelectKey.TAG, SelectKey.GROUP, SelectKey.ALL)
+
+
+class ProviderKey(StrEnum):
+    """The keys of ``[providers.<name>]``."""
+
+    FOLDER = "folder"
+    """A release folder of this machine (relative to the file): the provider's release read from there."""
 
 
 class RepoKey(StrEnum):
@@ -141,6 +152,8 @@ class LocalFile:
 
     profiles: tuple[Profile, ...] = ()
     repos: dict[str, CheckoutChoice]
+    providers: dict[str, Path] = field(default_factory=dict)
+    """A release folder per provider (``[providers.<name>] folder``)."""
     workspace: Path | None = None
 
 
@@ -354,9 +367,33 @@ def parse_local(text: str, path: Path) -> Result[LocalFile]:
             profiles.append(loaded.value)
     repos = _repos(data.get(Table.REPOS, {}), path.parent, f"{path.name}, [{Table.REPOS}")
     errors += [*repos.errors]
-    if errors or repos.value is None:
+    providers = _providers(data.get(Table.PROVIDERS, {}), path.parent, f"{path.name}, [{Table.PROVIDERS}")
+    errors += [*providers.errors]
+    if errors or repos.value is None or providers.value is None:
         return Result.failure(errors)
-    return Result.success(LocalFile(profiles=tuple(profiles), repos=repos.value, workspace=workspace))
+    return Result.success(
+        LocalFile(profiles=tuple(profiles), repos=repos.value, providers=providers.value, workspace=workspace)
+    )
+
+
+def _providers(tables: Any, folder: Path, where: str) -> Result[dict[str, Path]]:
+    """``[providers.<name>]`` tables: a release folder each, relative to ``folder`` (the file's)."""
+    if not isinstance(tables, dict):
+        return Result.failure([_invalid(where, f"{Table.PROVIDERS} is not a table of providers")])
+    errors: list[Diagnostic] = []
+    folders: dict[str, Path] = {}
+    for name, table in tables.items():
+        here = f"{where}.{name}"
+        if not isinstance(table, dict):
+            errors.append(_invalid(here, "not a table"))
+            continue
+        errors += _unknown_keys(table, _names(ProviderKey), here)
+        value = table.get(ProviderKey.FOLDER)
+        if isinstance(value, str) and value:
+            folders[name] = (folder / Path(value).expanduser()).resolve()
+        else:
+            errors.append(_invalid(here, f"{ProviderKey.FOLDER} is not a folder"))
+    return Result.failure(errors) if errors else Result.success(folders)
 
 
 def load_local_profiles(project: Path) -> Result[tuple[Profile, ...]]:

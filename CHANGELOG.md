@@ -455,6 +455,18 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   sha256); the variants not built here are a warning (a partial release). No folder outside the workspace: copying
   the release elsewhere is the developer's. A common step that needs the id of the variants' steps runs after every
   one of them. A project whose `<project>-<version>` is a variant's name is refused.
+- S3d: providers, the releases of other projects a recipe builds against. `tpl = p.provider("third_party_base_libs",
+  version="1.0.0")`; a repository depends on its packages as on repositories: `depends_on(core, tpl["fmt", "eigen3"])`
+  or `tpl.package(...)`, `use=Use.TEST` too. Per variant a `provide/<provider>` step (group `provide`, tag `provide`),
+  before the builds that use it: the packages named and those they depend on (from the release's manifest), unpacked
+  into `<workspace>/libs/<variant>/<package>` (csCMake's `CMAKE_PREFIX_PATH`). The release's variant: the consumer's,
+  else its generic twin (an `orin` build takes the generic package); a headers package, the one of its system. Checked
+  before anything is unpacked, every problem at once, each naming its package: the release and its version, the
+  variant, each package, the configurations a multi-config consumer builds, each archive's sha256. One line per
+  package (its version, configurations, where from); a package already unpacked from the same archive is left.
+  Where the release is, for now: a folder of this machine, `[providers.<name>] folder = "..."` in
+  `cs-workspace.local.toml` (a warning in every run; a generated workflow never has it); the download of a GitHub
+  release with S3g.
 
 ## v0.1.5 (2026-12-02)
 

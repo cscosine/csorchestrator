@@ -2,7 +2,7 @@
 command line and the view-model, so that a run starts the same way from each of them."""
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from csorchestrator.domain.host import HostPlatform, HostVerdict, OffByDefault, 
 from csorchestrator.domain.plan import Plan, SkipReason, make_plan
 from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import Profile
+from csorchestrator.domain.providing import choose_providers
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Step
@@ -49,6 +50,8 @@ class Session:
     backends: Mapping[BackendKind, Backend[Any]]
     repos: Mapping[str, CheckoutChoice]
     """The developer's choices per checkout (``[repos.<id>]`` of ``cs-workspace.local.toml``)."""
+    providers: Mapping[str, Path] = field(default_factory=dict)
+    """The developer's release folder per provider (``[providers.<name>] folder``)."""
     host: HostPlatform | None = None
     """This host's platform (``toolbox.host_probe``): a run leaves out the variants it cannot run; ``None``: every
     variant runs (a generated workflow, the tests)."""
@@ -74,6 +77,7 @@ class Session:
                 available=available.value,
                 backends=made,
                 repos=local.value.repos,
+                providers=local.value.providers,
                 host=host,
             )
         )
@@ -206,7 +210,10 @@ class Session:
         chosen = choose_checkouts(self.recipe.steps, run_mode=mode, choices=merged)
         if chosen.value is None:
             return chosen
-        return Result.success(name_sources(chosen.value, self.project.name), chosen.diagnostics)
+        provided = choose_providers(chosen.value, self.providers if developer else {})
+        if provided.value is None:
+            return provided
+        return Result.success(name_sources(provided.value, self.project.name), chosen.diagnostics)
 
     def origins(
         self,

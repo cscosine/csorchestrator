@@ -32,6 +32,7 @@ the variant makes (``package/<name>``, after its build), then the variant's part
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -53,10 +54,12 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
+from csorchestrator.domain.providing import PROVIDE_PREFIX, ProvideStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import CSCMAKE, Area
+from csorchestrator.toolbox.cscmake import generic_twin
 
 BUILD_PREFIX = "build/"
 
@@ -65,6 +68,7 @@ class ProjectTag(StrEnum):
     """The tags of the steps a project compiles to, by kind (a profile selects them: ``tag:checkout``)."""
 
     CHECKOUT = "checkout"
+    PROVIDE = "provide"
     BUILD = "build"
     RELEASE = "release"
 
@@ -107,6 +111,7 @@ class Repo:
         self._builder: Builder | None = None
         self._depends_on: list[Repo] = []  # every one, in the order said
         self._uses: dict[int, Use] = {}  # by id of the repository depended on
+        self._provided: dict[tuple[str, str], Use] = {}  # (provider, package): its use, in the order said
         self._published: Package | None = None
         self._version: str | None = None
 
@@ -130,10 +135,15 @@ class Repo:
         self._builder = builder
         return self
 
-    def depends_on(self, *repos: "Repo", use: Use = Use.BUILD) -> "Repo":
-        """Its builds need theirs (the same variant): built after them, against their install; ``use``: to be built
-        against (its consumers need them too), or for its tests only (``Use.TEST``). One call per use."""
-        for repo in repos:
+    def depends_on(self, *items: "Repo | Provided", use: Use = Use.BUILD) -> "Repo":
+        """Its builds need theirs (the same variant): built after them, against their install; or packages of a
+        provider (``tpl["fmt"]``): its builds after they are there. ``use``: to be built against (its consumers need
+        them too), or for its tests only (``Use.TEST``). One call per use."""
+        for item in items:
+            if isinstance(item, Provided):
+                self._depends_on_provided(item, use)
+                continue
+            repo = item
             if repo._project is not self._project:
                 raise ProjectError(f"{self.name}: depends on {repo.name}, a repository of another project")
             if repo is self:
@@ -145,6 +155,23 @@ class Repo:
                 self._depends_on.append(repo)
                 self._uses[id(repo)] = use
         return self
+
+    def _depends_on_provided(self, provided: "Provided", use: Use) -> None:
+        provider = provided.provider
+        if provider._project is not self._project:
+            raise ProjectError(f"{self.name}: depends on {provider.name}, a provider of another project")
+        for package in provided.packages:
+            said = self._provided.get((provider.name, package))
+            if said is not None and said is not use:
+                raise ProjectError(
+                    f"{self.name}: depends on {package} of {provider.name} for {said.value} and for {use.value}"
+                )
+            self._provided.setdefault((provider.name, package), use)
+
+    @property
+    def _providers(self) -> tuple[str, ...]:
+        """The providers it depends on, in the order said."""
+        return tuple(dict.fromkeys(provider for provider, _ in self._provided))
 
     def _dependencies(self, use: Use) -> tuple[str, ...]:
         return tuple(r.name for r in self._depends_on if self._uses[id(r)] is use)
@@ -160,6 +187,32 @@ class Repo:
         self._published = package
         self._version = version
         return self
+
+
+@dataclass(frozen=True)
+class Provided:
+    """Packages of a provider, as a repository depends on them (``Repo.depends_on``)."""
+
+    provider: "Provider"
+    packages: tuple[str, ...]
+
+
+class Provider:
+    """Another project's release the repositories build against (``Project.provider``): its packages by name,
+    ``tpl["fmt", "eigen3"]`` or ``tpl.package("fmt", "eigen3")``; those they depend on come with them."""
+
+    def __init__(self, project: "Project", name: str, version: str) -> None:
+        self._project = project
+        self.name = name
+        self.version = version
+
+    def __getitem__(self, names: str | tuple[str, ...]) -> Provided:
+        return self.package(*((names,) if isinstance(names, str) else names))
+
+    def package(self, *names: str) -> Provided:
+        if not names or not all(n.strip() for n in names):
+            raise ProjectError(f'{self.name}: no package named (provider["name"])')
+        return Provided(self, tuple(dict.fromkeys(names)))
 
 
 class Project:
@@ -185,6 +238,7 @@ class Project:
         self._git = git.rstrip("/") if git is not None else None
         self._depth = depth
         self._repos: list[Repo] = []
+        self._providers: list[Provider] = []
 
     def repo(
         self,
@@ -200,6 +254,18 @@ class Project:
         place = folder if folder is not None else Area.SRC.folder / name
         checkout = self._checkout(name, ref, url, place, depth if depth is not None else self._depth)
         return self._add(Repo(self, name, FromCheckout(name), checkout))
+
+    def provider(self, name: str, *, version: str) -> Provider:
+        """The release ``version`` of the project ``name`` (its manifest's): its packages, by name, are what the
+        repositories depend on. Where the release is: a folder of this machine (``[providers.<name>] folder`` in
+        ``cs-workspace.local.toml``); its GitHub release with S3g."""
+        if any(p.name == name for p in self._providers):
+            raise ProjectError(f"{self.name}: the provider {name!r} is declared twice")
+        if not version.strip():
+            raise ProjectError(f"{self.name}: the provider {name!r} has no version")
+        provider = Provider(self, name, version)
+        self._providers.append(provider)
+        return provider
 
     def self_repo(self) -> Repo:
         """The project's own source, the folder of its script: built in place, not checked out."""
@@ -233,19 +299,54 @@ class Project:
         of the release."""
         self._check()
         checkouts = [r._checkout for r in self._repos if r._checkout is not None]
-        builds = [
-            repo._builder.step(
+        builds = {
+            (variant, repo.name): repo._builder.step(
                 id=repo.build_id,
                 source=repo._source,
                 variant=variant,
-                needs=(*self._in(repo._builder.requires), *(d.build_id for d in repo._depends_on)),
+                needs=(
+                    *self._in(repo._builder.requires),
+                    *(PROVIDE_PREFIX + p for p in repo._providers),
+                    *(d.build_id for d in repo._depends_on),
+                ),
                 tags=frozenset({ProjectTag.BUILD}),
             )
             for variant in self._variants
             for repo in self._repos
             if repo._builder is not None
-        ]
-        return (*checkouts, *builds, *self._release_steps())
+        }
+        return (*checkouts, *self._provide_steps(builds), *builds.values(), *self._release_steps())
+
+    def _provide_steps(self, builds: dict[tuple[Variant, str], Step]) -> list[Step]:
+        """Per variant, a step per provider: the packages the repositories name; the configurations of the
+        multi-config builds that use it."""
+        steps: list[Step] = []
+        for variant in self._variants:
+            twin = generic_twin(variant)
+            multi = variant.platform is not None and variant.platform.generator.multi_config
+            for provider in self._providers:
+                users = [r for r in self._repos if provider.name in r._providers]
+                packages = tuple(dict.fromkeys(k[1] for r in users for k in r._provided if k[0] == provider.name))
+                configurations = (
+                    tuple(dict.fromkeys(c for r in users for c in builds[variant, r.name].configurations()))
+                    if multi
+                    else ()
+                )
+                steps.append(
+                    ProvideStep(
+                        id=PROVIDE_PREFIX + provider.name,
+                        title=f"{provider.name} {provider.version}",
+                        scope=PerVariant(variant),
+                        tags=frozenset({ProjectTag.PROVIDE}),
+                        provider=provider.name,
+                        version=provider.version,
+                        packages=packages,
+                        candidates=(variant.name, *((twin.name,) if twin is not None else ())),
+                        system=system_of(variant),
+                        configurations_needed=configurations,
+                    )
+                )
+        return steps
 
     def _release_steps(self) -> list[Step]:
         published = self.published()
@@ -346,7 +447,7 @@ class Project:
             unbuilt = [d.name for d in repo._depends_on if not d.built]
             if unbuilt:
                 raise ProjectError(f"{repo.name}: depends on {', '.join(unbuilt)}, not built (build())")
-            if not repo.built and repo._depends_on:
+            if not repo.built and (repo._depends_on or repo._provided):
                 raise ProjectError(f"{repo.name}: depends on others but is not built (build())")
             if repo._published is not None and not repo.built:
                 raise ProjectError(f"{repo.name}: published but not built (build())")
@@ -357,6 +458,9 @@ class Project:
                     f"{repo.name}: built with {builder.name}, which needs <workspace>/{missing[0]}, and no"
                     f" repository is there (repo(..., folder={str(missing[0])!r}))"
                 )
+        for provider in self._providers:
+            if not any(provider.name in r._providers for r in self._repos):
+                raise ProjectError(f"{self.name}: the provider {provider.name} is declared and no repository uses it")
         cycle = _a_cycle(self._repos)
         if cycle:
             raise ProjectError(f"{self.name}: a cycle of dependencies: {' -> '.join(r.name for r in cycle)}")
