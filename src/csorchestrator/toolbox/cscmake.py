@@ -67,6 +67,34 @@ def variant(
     return Variant("-".join((SCHEMA, *(p.value for p in parts))), platform)
 
 
+def default_variants(host: Host | None = None) -> tuple[Variant, ...]:
+    """The variants a project builds unless it says otherwise, those of ``host`` only when given: Ubuntu 22.04 /
+    24.04 / 26.04 (x64: Ninja Multi-Config, arm64: Ninja; gcc and clang), Windows (Visual Studio 2022 and 2026; MSVC
+    and clang-cl), macOS 15 / 26 (arm64, Apple Clang; Ninja Multi-Config and Xcode). A run keeps those of this
+    host's machine (``domain.host``); a recipe adds the variants of a machine of its own (e.g. ``orin``) to them."""
+    linux = tuple(
+        variant(Host.LINUX, os_version, architecture, compiler, generator)
+        for os_version in (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_24_04, OsVersion.UBUNTU_26_04)
+        for architecture, generator in (
+            (Architecture.X64, Generator.NINJA_MULTI_CONFIG),
+            (Architecture.ARM64, Generator.NINJA),
+        )
+        for compiler in (Compiler.GCC, Compiler.CLANG)
+    )
+    windows = tuple(
+        variant(Host.WINDOWS, OsVersion.WINDOWS_10, Architecture.X64, compiler, generator)
+        for compiler in (Compiler.MSVC, Compiler.MSVC_CLANG)
+        for generator in (Generator.VISUAL_STUDIO_2022, Generator.VISUAL_STUDIO_2026)
+    )
+    macos = tuple(
+        variant(Host.MACOS, os_version, Architecture.ARM64, Compiler.APPLE_CLANG, generator)
+        for os_version in (OsVersion.MACOS_15, OsVersion.MACOS_26)
+        for generator in (Generator.NINJA_MULTI_CONFIG, Generator.XCODE)
+    )
+    every = (*linux, *windows, *macos)
+    return tuple(v for v in every if host is None or (v.platform is not None and v.platform.host is host))
+
+
 def presets(of: Variant, configuration: Configuration) -> ConfigurationPresets:
     """csCMake's presets of a configuration in a variant: ``<variant>-<configuration>`` to configure (a multi-config
     generator: ``<variant>``, for all), ``build-``, ``install-``, ``test-<variant>-<configuration>``."""

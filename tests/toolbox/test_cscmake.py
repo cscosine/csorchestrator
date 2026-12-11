@@ -48,3 +48,12 @@ def test_a_build() -> None:
     )
     assert build.scope == PerVariant(linux) and build.needs == ("csCMake",)
     assert [c.name for c in build.configurations()] == ["debug", "release", "relWithDebInfo", "paranoid"]
+
+
+def test_the_default_variants() -> None:
+    every = cscmake.default_variants()
+    assert len(every) == 20 and len(set(every)) == 20
+    linux = cscmake.default_variants(Host.LINUX)
+    assert len(linux) == 12 and all(v.platform is not None and v.platform.host is Host.LINUX for v in linux)
+    assert (len(cscmake.default_variants(Host.WINDOWS)), len(cscmake.default_variants(Host.MACOS))) == (4, 4)
+    assert "csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig" in {v.name for v in linux}

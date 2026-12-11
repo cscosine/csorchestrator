@@ -3,13 +3,17 @@ from pathlib import Path
 import pytest
 
 from csorchestrator.application.recipe_file import RecipeCode, load_recipe
+from csorchestrator.toolbox import cscmake
+from tests.smoke import smoke_recipe
 
 SMOKE = Path(__file__).resolve().parents[1] / "smoke" / "smoke_recipe.py"
+SMOKE_STEPS = 21 + 3 * len(cscmake.default_variants(smoke_recipe.this_system()))
+"""21 steps, and its three builds in each default variant of this operating system."""
 
 
 def test_the_smoke_recipe_loads() -> None:
     recipe = load_recipe(SMOKE).value
-    assert recipe is not None and recipe.name == "smoke" and len(recipe.steps) == 24
+    assert recipe is not None and recipe.name == "smoke" and len(recipe.steps) == SMOKE_STEPS
 
 
 @pytest.mark.parametrize(

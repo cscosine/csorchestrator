@@ -13,6 +13,7 @@ from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.profiles import LOCAL_FILE, load_local
 from csorchestrator.engine.workspace_link import is_link, remove_link
 from csorchestrator.toolbox import host_probe
+from tests.application.test_recipe_file import SMOKE_STEPS
 from tests.smoke import smoke_recipe
 
 SMOKE = Path(smoke_recipe.__file__)
@@ -58,7 +59,7 @@ def run(tmp_path: Path) -> Cli:
 def test_describe(run: Cli) -> None:
     assert run("describe") == ExitCode.OK
     text = run.out.getvalue()
-    assert "recipe smoke: 24 step(s)" in text and "describe -p <profile>" in text
+    assert f"recipe smoke: {SMOKE_STEPS} step(s)" in text and "describe -p <profile>" in text
     assert "  shell" in text and "Write a file" in text and "      writes file smoke-output.txt: smoke" in text
     assert "      actions: run (default), clean (destructive)" in text
     assert "  build [debug]" in text and "      needs: shell" in text
@@ -68,7 +69,7 @@ def test_describe(run: Cli) -> None:
 def test_describe_a_profile(run: Cli) -> None:
     assert run("describe", "-p", "faults") == ExitCode.OK
     text = run.out.getvalue()
-    assert "profile faults (the recipe): runs 2 of 24 step(s)" in text
+    assert f"profile faults (the recipe): runs 2 of {SMOKE_STEPS} step(s)" in text
     assert "- sleep" in text and "+ fault/fail" in text and "      runs: run" in text
     run.local('[profiles.debug]\nselect = [{ tag = "happy", variants = ["debug"] }]\n')
     assert run("describe", "-p", "debug") == ExitCode.OK

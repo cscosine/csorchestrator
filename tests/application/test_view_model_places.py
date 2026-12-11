@@ -10,6 +10,7 @@ from csorchestrator.application import view_model
 from csorchestrator.application.opening import open_project
 from csorchestrator.application.view_model import Done, PlaceKind, Refused, RunViewModel, ViewCode
 from csorchestrator.domain.configuration import Configuration
+from csorchestrator.domain.scope import PerVariant
 from csorchestrator.toolbox.opener import Launch, Tool
 from tests.smoke import smoke_recipe
 
@@ -34,7 +35,8 @@ def test_the_places_of_the_project_and_of_a_build(tmp_path: Path) -> None:
     rows = vm.state().rows
     build = next(k for k, r in rows.items() if r.label.startswith("build/smokeA"))
     places = vm.places(build)
-    platform = smoke_recipe.host_variant().platform  # the smoke builds are in the host's variant
+    assert isinstance(build.scope, PerVariant)
+    platform = build.scope.variant.platform  # the variant of the build drawn first
     assert platform is not None
     # a folder per configuration; a multi-config generator (Visual Studio on Windows): one for all of them
     configurations = [None] if platform.generator.multi_config else [Configuration("debug"), Configuration("release")]

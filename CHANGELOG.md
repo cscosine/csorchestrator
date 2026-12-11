@@ -417,6 +417,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `describe --graph --dependencies-only`, also with `mermaid`). The GUI's boxes name their dependencies both ways in
   their tooltip; the selected one's arrows are bold; a click selects a box's steps. third_party_base_libs: 22 nodes,
   7 arrows (it was 442 boxes; its Mermaid diagram, past Mermaid's limits, is 1 KB).
+- S4d: `cscmake.default_variants(host=None)`, the variants a project builds unless it says otherwise (the 20 of
+  Ubuntu 22.04 / 24.04 / 26.04, Windows and macOS; those of one OS when given): a recipe lists them all, and a run
+  keeps those of this host. The smoke recipe builds its projects in the default variants of its OS, in each of the
+  projects' configurations (a multi-config build configures every one of them: its needs must be installed in each).
 
 ## v0.1.5 (2026-12-02)
 

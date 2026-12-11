@@ -13,11 +13,10 @@ The checkouts clone from bare repositories made in ``_csw/remotes`` (``remotes.p
 
 The builds: three tiny csCMake projects in ``projects/`` (``smokeA`` <- ``smokeB`` <- ``smokeApp``), published to
 bare repositories by the step ``projects``, checked out in ``<workspace>/src`` (csCMake's ``src`` layout) and built
-in this host's variant after csCMake's checkout (``builds``: every configuration; ``build-all-debug``: debug).
-It grows with the slices (a local release store).
+in the default variants of this operating system (those of this host run) after csCMake's checkout (``builds``:
+every configuration; ``build-all-debug``: debug). It grows with the slices (a local release store).
 """
 
-import platform
 import sys
 from dataclasses import dataclass
 from enum import StrEnum
@@ -32,13 +31,13 @@ from csorchestrator.domain.configuration import OnlyConfigurations
 from csorchestrator.domain.cscmake_build import FromCheckout
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
-from csorchestrator.domain.platform import Architecture, Compiler, CompilerVersion, Generator, Host, OsVersion
+from csorchestrator.domain.platform import Host
 from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step
 from csorchestrator.toolbox import cscmake
-from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+from csorchestrator.toolbox.cscmake import CONFIGURATIONS, DEBUG
 
 NAP = Action(name="nap", description="a short sleep instead of the long one")
 CLEAN = Action(name="clean", description="delete the file the step wrote", effects=frozenset({Effect.DESTRUCTIVE}))
@@ -180,30 +179,15 @@ CHAIN = ("smokeA", "smokeB", "smokeApp")
 """The smoke projects, each built after the one before."""
 
 
-def host_variant() -> Variant:
-    """This host's csCMake variant, guessed (S4 replaces it with the variants a host can run): the default compiler
-    and generator of the host."""
-    machine = platform.machine().lower()
-    architecture = Architecture.ARM64 if machine in ("arm64", "aarch64") else Architecture.X64
+def this_system() -> Host:
+    """The operating system the smoke recipe runs on: its builds are the default variants of it."""
     match sys.platform:
         case "darwin":
-            major = platform.mac_ver()[0].split(".")[0]
-            os_version = OsVersion.MACOS_26 if major == "26" else OsVersion.MACOS_15
-            return cscmake.variant(Host.MACOS, os_version, architecture, Compiler.APPLE_CLANG, Generator.NINJA)
+            return Host.MACOS
         case "win32":
-            return cscmake.variant(
-                Host.WINDOWS,
-                OsVersion.WINDOWS_10,
-                architecture,
-                Compiler.MSVC,
-                Generator.VISUAL_STUDIO_2022,
-                compiler_version=CompilerVersion.MSVC_2022,
-            )
+            return Host.WINDOWS
         case _:
-            release = platform.freedesktop_os_release() if hasattr(platform, "freedesktop_os_release") else {}
-            known = {v.value: v for v in OsVersion}
-            os_version = known.get(f"ubuntu{release.get('VERSION_ID', '')}", OsVersion.UBUNTU_24_04)
-            return cscmake.variant(Host.LINUX, os_version, architecture, Compiler.GCC, Generator.NINJA)
+            return Host.LINUX
 
 
 def _projects_step(remotes: Path) -> Projects:
@@ -230,18 +214,19 @@ def _build_checkouts(remotes: Path) -> tuple[Checkout, ...]:
 
 
 def _builds() -> tuple[Step, ...]:
-    """The smoke projects built in this host's variant, each after the one before."""
-    variant = host_variant()
+    """The smoke projects built in every default variant of this operating system, each after the one before: a run
+    keeps those of this host (the others shown, with why not)."""
     return tuple(
         cscmake.build(
             id=f"build/{name}",
             source=FromCheckout(name),
             variant=variant,
-            configurations=(DEBUG, RELEASE),
+            configurations=CONFIGURATIONS,  # every one of the smoke projects (a multi-config consumer needs them)
             cscmake="csCMake",
             needs=(f"build/{before}",) if before is not None else (),
             tags=BUILDS,
         )
+        for variant in cscmake.default_variants(this_system())
         for before, name in zip((None, *CHAIN), CHAIN, strict=False)
     )
 
