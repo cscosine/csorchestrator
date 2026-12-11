@@ -23,8 +23,8 @@ from csorchestrator.application.view_model import (
     StepRow,
     StepStatus,
     TreeNode,
-    VariantOption,
-    VariantsForm,
+    VariantRow,
+    VariantsView,
     ViewState,
 )
 from csorchestrator.application.view_model import Place as OpenPlace
@@ -598,7 +598,7 @@ def _summary(name: str, rows: Sequence[StepRow], unit: str) -> str:
             counts[row.status] = counts.get(row.status, 0) + 1
     marks = " ".join(f"{n} {STATUS_MARKS[status]}" for status, n in counts.items())
     differ = sum(1 for row in rows if changed(row))
-    steps = f"{len(rows)} {unit}"
+    steps = f"{len(rows)} {unit if len(rows) != 1 else unit.removesuffix('s')}"
     if any(row.decision is not None for row in rows):
         steps += f" · {sum(1 for row in rows if isinstance(row.decision, Selected))} run"
     return "  ".join(p for p in (name, steps, marks, f"{differ} changed {CHANGED_MARK}" if differ else "") if p)
@@ -839,24 +839,37 @@ def configuration_tip(configuration: Configuration) -> str:
     return f"Retry and the actions of the selection run on {configuration.name}; off: skipped (for this session)"
 
 
-VARIANTS = "variants:"
-"""Before the variants the runs build on this host."""
+VARIANTS_TAB = "Variants"
+NO_VARIANTS = "the recipe has no build variants"
+VARIANTS_TIP = "the recipe's variants: on or off for this session's runs (the profile is not changed); why the others \
+do not run on this host"
+VARIANT_COLUMNS = ("variant", "steps", "here")
 
 
-def variant_tip(option: VariantOption) -> str:
-    return f"The runs build {option.variant.name}; off: its steps are skipped (for this session)"
+def variants_tab(view: VariantsView) -> str:
+    """The tab's name, with how many variants are on (``Variants 2/20``)."""
+    return f"Variants {sum(1 for r in view.rows if r.on)}/{len(view.rows)}"
 
 
-def elsewhere_line(form: VariantsForm) -> str:
-    """How many of the recipe's variants do not run here (none: nothing)."""
-    count = len(form.elsewhere)
-    if not count:
-        return ""
-    return f"{count} other{'s' if count > 1 else ''} {'do' if count > 1 else 'does'} not run here"
+def variant_here(row: VariantRow) -> str:
+    if row.why is not None:
+        return row.why.describe()
+    return "runs" if row.on else "off (for this session)"
 
 
-def elsewhere_tip(form: VariantsForm) -> str:
-    return "\n".join(f"{name}: {why.describe()}" for name, why in form.elsewhere)
+def variant_steps(rows: Sequence[StepRow]) -> str:
+    """A variant's steps: how many, how many run, how many in each status (``21 steps · 21 run  15 ✔ 1 ✘``)."""
+    return _summary("", rows, "steps")
+
+
+def variant_tone(row: VariantRow) -> Tone:
+    return Tone.NEUTRAL if row.on else Tone.MUTED
+
+
+def variant_tip(row: VariantRow) -> str:
+    if row.why is not None:
+        return f"{row.variant.name}: not on this host ({row.why.describe()})"
+    return f"{row.variant.name}: on, the runs build it; off, its steps are skipped (for this session)"
 
 
 def retry_tip(rows: Sequence[StepRow]) -> str:
@@ -891,6 +904,7 @@ KEY_HELP = {
     "only_running": "only running",
     "problems": "problems",
     "graph": "graph",
+    "variants": "variants",
     "reread": "re-read",
     "quit": "quit",
     "cancel": "cancel",

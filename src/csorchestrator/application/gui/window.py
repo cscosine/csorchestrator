@@ -269,6 +269,9 @@ class MainWindow(QMainWindow):
         self.steps_tabs.addTab(self.tree, presentation.STEPS_TAB)
         self.steps_tabs.addTab(self.graph, presentation.GRAPH_TAB)
         self.steps_tabs.setTabToolTip(1, presentation.GRAPH_TIP)
+        if self.variants_table is not None:
+            self.steps_tabs.addTab(self.variants_table, presentation.VARIANTS_TAB)
+            self.steps_tabs.setTabToolTip(2, presentation.VARIANTS_TIP)
         splitter = QSplitter()
         splitter.addWidget(self.steps_tabs)
         splitter.addWidget(side)
@@ -462,8 +465,10 @@ class MainWindow(QMainWindow):
         state = self.vm.state()
         groups: dict[int, tuple[QTreeWidgetItem, GroupNode]] = {}
         parents: dict[int, tuple[QTreeWidgetItem, TreeNode]] = {}
+        variants = False
         for key in keys:
             self._draw_step(state.row(key))
+            variants = variants or bool(key.scope.variants())
             if key in self._groups:
                 groups.setdefault(id(self._groups[key][0]), self._groups[key])
             if key in self._variant_items:
@@ -473,6 +478,8 @@ class MainWindow(QMainWindow):
             group_item.setText(0, presentation.group_line(group, rows))
         for parent, node in parents.values():
             parent.setText(0, presentation.variants_line(node, [state.row(k) for k in node.keys if state.in_view(k)]))
+        if variants:  # their counts in the Variants tab
+            self._draw_variants()
 
     def _draw_step(self, row: StepRow) -> None:
         key = row.key
@@ -493,36 +500,61 @@ class MainWindow(QMainWindow):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
 
     def _build_variants(self) -> None:
-        """A row under the bar: a toggle per variant that runs here, then how many others do not (why: the tip)."""
-        self.variant_boxes: list[QCheckBox] = []
-        form = self.vm.variants_form()
-        if form is None:
+        """The Variants tab: a row per variant of the recipe, a check box for those that run here (none: no tab)."""
+        self.variants_table: QTreeWidget | None = None
+        self._variant_items_by: dict[Variant, QTreeWidgetItem] = {}
+        view = self.vm.variants_view()
+        if view is None:
             return
-        self.addToolBarBreak()
-        row = QToolBar("variants")
-        row.setMovable(False)
-        self.addToolBar(row)
-        row.addWidget(QLabel(f" {presentation.VARIANTS} "))
-        for option in form.options:
-            box = QCheckBox(option.name)
-            box.setObjectName(f"variant-{option.name}")
-            box.setToolTip(presentation.variant_tip(option))
-            box.setChecked(option.on)
-            box.toggled.connect(self._variant_slot(option.variant))
-            row.addWidget(box)
-            self.variant_boxes.append(box)
-        elsewhere = QLabel(f"  {presentation.elsewhere_line(form)}")
-        elsewhere.setObjectName("variants-elsewhere")
-        elsewhere.setToolTip(presentation.elsewhere_tip(form))
-        row.addWidget(elsewhere)
+        table = QTreeWidget()
+        table.setObjectName("variants")
+        table.setHeaderLabels(list(presentation.VARIANT_COLUMNS))
+        table.setRootIsDecorated(False)
+        header = table.header()
+        header.setStretchLastSection(True)
+        for column in range(len(presentation.VARIANT_COLUMNS) - 1):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        for row in view.rows:
+            item = QTreeWidgetItem(table, [row.name, "", ""])
+            for column in range(len(presentation.VARIANT_COLUMNS)):
+                item.setToolTip(column, presentation.variant_tip(row))
+            self._variant_items_by[row.variant] = item
+        table.itemChanged.connect(self._variant_changed)
+        self.variants_table = table
 
-    def _variant_slot(self, variant: Variant) -> Callable[[bool], None]:
-        def toggled(on: bool) -> None:
-            request = self.vm.set_variant(variant, on)
-            if request is not None:
-                self._show(request)
+    def _variant_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        """A check box of the Variants tab clicked: the variant on or off for the runs."""
+        variant = next((v for v, i in self._variant_items_by.items() if i is item), None)
+        if column != 0 or variant is None:
+            return
+        request = self.vm.set_variant(variant, item.checkState(0) == Qt.CheckState.Checked)
+        if request is not None:
+            self._show(request)
 
-        return toggled
+    def _draw_variants(self) -> None:
+        """The Variants tab: each variant here or why not, on or off, its steps; the tab's name counts those on."""
+        view = self.vm.variants_view()
+        table = self.variants_table
+        if view is None or table is None:
+            return
+        state = self.vm.state()
+        table.blockSignals(True)  # drawn, not clicked
+        for row in view.rows:
+            item = self._variant_items_by[row.variant]
+            item.setText(1, presentation.variant_steps([state.row(k) for k in row.keys]))
+            item.setText(2, presentation.variant_here(row))
+            flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+            if row.why is None:
+                item.setCheckState(0, Qt.CheckState.Checked if row.on else Qt.CheckState.Unchecked)
+                if view.enabled:
+                    flags |= Qt.ItemFlag.ItemIsUserCheckable
+            item.setFlags(flags)
+            colour = COLOURS[presentation.variant_tone(row)]
+            for column in range(len(presentation.VARIANT_COLUMNS)):
+                item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
+        table.blockSignals(False)
+        index = self.steps_tabs.indexOf(table)
+        self.steps_tabs.setTabText(index, presentation.variants_tab(view))
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -538,8 +570,7 @@ class MainWindow(QMainWindow):
         self.choices_button.setEnabled(idle)
         self.profile.setEnabled(idle)
         self.profile_button.setEnabled(idle)
-        for box in self.variant_boxes:
-            box.setEnabled(idle)
+        self._draw_variants()
         self._draw_profile_menu()
         self.stop_button.setEnabled(self.vm.running)
         self._draw_follow()

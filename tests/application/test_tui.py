@@ -589,18 +589,21 @@ def test_a_path_copied(tmp_path: Path) -> None:
 
 
 def test_the_variants_of_this_host(tmp_path: Path) -> None:
-    """A toggle per variant that runs here, then how many others do not; off, the preview skips its steps."""
+    """The Variants panel (a) instead of the tree: a toggle per variant, those this host cannot run disabled with why;
+    off, the preview skips its steps and the tree no longer draws them."""
     session = builds.variants_session(tmp_path)
 
     async def scenario() -> None:
         app = CsorchestratorTui(session)
         async with app.run_test(size=(160, 50)) as pilot:
             await pilot.pause()
+            await pilot.press("a")
+            panel = app.query_one("#variants")
+            assert panel.display and not app.query_one(Tree).display and panel.border_title == "Variants 2/3"
             boxes = list(app.query(VariantBox))
-            assert [b.variant for b in boxes] == [builds.GCC_HERE, builds.CLANG_HERE] and all(b.value for b in boxes)
-            elsewhere = app.query_one("#elsewhere", Static)
-            assert str(elsewhere.render()) == "1 other does not run here"
-            assert "another operating system" in str(elsewhere.tooltip)
+            assert [(b.value, b.disabled) for b in boxes] == [(True, False), (True, False), (False, True)]
+            lines = [str(s.render()) for s in panel.query(".variant-line")]
+            assert lines[0] == "runs · 1 step · 1 run" and lines[2].startswith("another operating system · 1 step")
             gcc, clang = (StepKey("make", PerVariant(v)) for v in (builds.GCC_HERE, builds.CLANG_HERE))
             assert sorted(app._step_nodes, key=str) == sorted([gcc, clang], key=str)  # not the Windows one
             parent = app._step_nodes[gcc].parent
@@ -610,5 +613,9 @@ def test_the_variants_of_this_host(tmp_path: Path) -> None:
             await pilot.pause()
             assert app.vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
             assert list(app._step_nodes) == [gcc]  # drawn no longer
+            assert panel.border_title == "Variants 1/3"
+            assert str(panel.query(".variant-line")[1].render()).startswith("off (for this session)")
+            await pilot.press("a")
+            assert app.query_one(Tree).display and not panel.display
 
     asyncio.run(scenario())

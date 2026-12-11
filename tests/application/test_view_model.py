@@ -443,27 +443,30 @@ def test_the_tree_shows_the_steps_in_the_order_they_run(tmp_path: Path) -> None:
 
 
 def test_the_variants_of_this_host(tmp_path: Path) -> None:
-    """A toggle per variant that runs here, the others with why; off, a run skips its steps (the preview shows it)."""
+    """Every variant: on for those that run here, the others with why, each with its steps; off, a run skips its
+    steps (the preview shows it)."""
     vm = RunViewModel(shells.variants_session(tmp_path), wake=lambda: None)
-    form = vm.variants_form()
-    assert form is not None and [(o.variant, o.on) for o in form.options] == [
-        (shells.GCC_HERE, True),
-        (shells.CLANG_HERE, True),
+    view = vm.variants_view()
+    assert view is not None and view.enabled
+    assert [(r.variant, r.why, r.on) for r in view.rows] == [
+        (shells.GCC_HERE, None, True),
+        (shells.CLANG_HERE, None, True),
+        (shells.ON_WINDOWS, Unrunnable.HOST, False),
     ]
-    assert [why for _, why in form.elsewhere] == [Unrunnable.HOST] and form.enabled
+    assert view.rows[2].keys == (StepKey("make", PerVariant(shells.ON_WINDOWS)),)
     assert isinstance(vm.preview("all"), Done)
     windows = StepKey("make", PerVariant(shells.ON_WINDOWS))
     clang = StepKey("make", PerVariant(shells.CLANG_HERE))
     assert vm.state().row(windows).decision == Skipped(SkipReason.NOT_HERE)
     assert isinstance(vm.set_variant(shells.CLANG_HERE, False), Done)  # the preview shown again
     assert vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
-    form = vm.variants_form()
-    assert form is not None and [o.on for o in form.options] == [True, False]
+    view = vm.variants_view()
+    assert view is not None and [r.on for r in view.rows] == [True, False, False]
     assert vm.set_variant(shells.CLANG_HERE, True) is not None
     assert isinstance(vm.state().row(clang).decision, Selected)
     names = Recipe(name="names", steps=(Step(id="a", scope=PerVariant(Variant("debug"))),))
     only_names = Session.open(names, tmp_path, tmp_path / "names").value
-    assert only_names is not None and RunViewModel(only_names, wake=lambda: None).variants_form() is None
+    assert only_names is not None and RunViewModel(only_names, wake=lambda: None).variants_view() is None
 
 
 def test_the_tree_draws_the_variants_that_are_on(tmp_path: Path) -> None:

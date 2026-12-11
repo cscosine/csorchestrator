@@ -200,21 +200,22 @@ class ConfigurationsForm:
 
 
 @dataclass(frozen=True)
-class VariantOption:
-    """A variant that runs on this host, by its short name; ``on``: the runs build it."""
+class VariantRow:
+    """A variant of the recipe, by its short name: whether it runs on this host (``why``: ``None``, else why not),
+    whether the runs build it (``on``: for the session; the profile is not changed), its steps."""
 
     variant: Variant
     name: str
+    why: Unrunnable | None
     on: bool
+    keys: tuple[StepKey, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
-class VariantsForm:
-    """The recipe's variants that run on this host, each on or off for the session's runs (the profile is not
-    changed); ``elsewhere``: the others, by short name, with why they do not run here."""
+class VariantsView:
+    """Every variant of the recipe; ``enabled``: they can be turned on or off now (no run, no past run shown)."""
 
-    options: tuple[VariantOption, ...]
-    elsewhere: tuple[tuple[str, Unrunnable], ...]
+    rows: tuple[VariantRow, ...]
     enabled: bool
 
 
@@ -581,6 +582,11 @@ class RunViewModel:
         steps = run_order(session.recipe.steps).value or session.recipe.steps  # as they run (a cycle: the plan says it)
         short = short_variant_names(v.name for s in steps for v in s.scope.variants())
         self._short_names = short
+        by_variant: dict[Variant, list[StepKey]] = {}
+        for step in steps:
+            for variant in step.scope.variants():
+                by_variant.setdefault(variant, []).append(step.key)
+        self._variant_keys = {v: tuple(keys) for v, keys in by_variant.items()}  # each variant: its steps, as they run
         self._rows: dict[StepKey, StepRow] = {
             s.key: StepRow(
                 key=s.key,
@@ -841,19 +847,23 @@ class RunViewModel:
             else:
                 self._off.add(configuration)
 
-    def variants_form(self) -> VariantsForm | None:
-        """The variants of the recipe for this host (none: no variant is a build's, as a recipe without variants)."""
+    def variants_view(self) -> VariantsView | None:
+        """The variants of the recipe on this host (none: no variant is a build's, as a recipe without variants)."""
         if not any(v.platform is not None for v in self._verdicts):
             return None
         with self._lock:
-            options = tuple(
-                VariantOption(v, self._short_names[v.name], v not in self._variants_off)
+            rows = tuple(
+                VariantRow(
+                    variant=v,
+                    name=self._short_names[v.name],
+                    why=why,
+                    on=why is None and v not in self._variants_off,
+                    keys=self._variant_keys.get(v, ()),
+                )
                 for v, why in self._verdicts.items()
-                if why is None
             )
             enabled = not self._run.phase.active and self._viewed is None and not self._moving
-        elsewhere = tuple((self._short_names[v.name], why) for v, why in self._verdicts.items() if why is not None)
-        return VariantsForm(options=options, elsewhere=elsewhere, enabled=enabled)
+        return VariantsView(rows=rows, enabled=enabled)
 
     def set_variant(self, variant: Variant, on: bool) -> Request | None:
         """Whether the runs build ``variant`` (for the session); the profile previewed is shown again with it."""

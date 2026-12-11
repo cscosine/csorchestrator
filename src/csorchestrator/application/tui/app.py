@@ -58,7 +58,7 @@ from csorchestrator.application.view_model import (
     Started,
     StepRow,
     TreeNode,
-    VariantOption,
+    VariantRow,
 )
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Level
@@ -180,12 +180,12 @@ class ConfigurationBox(Checkbox):
 
 
 class VariantBox(Checkbox):
-    """A variant that runs on this host: the runs build it, or not."""
+    """A variant of the recipe: the runs build it, or not (one this host cannot run: never on)."""
 
-    def __init__(self, option: VariantOption, *, disabled: bool) -> None:
-        super().__init__(option.name, option.on, disabled=disabled, compact=True)
-        self.variant = option.variant
-        self.tooltip = presentation.variant_tip(option)
+    def __init__(self, row: VariantRow) -> None:
+        super().__init__(row.name, row.on, disabled=row.why is not None, compact=True)
+        self.variant = row.variant
+        self.tooltip = presentation.variant_tip(row)
 
 
 LOCKED_WHILE_BUSY = ("run", "clean", "every-choice", "profile", "profile-menu")
@@ -212,6 +212,7 @@ class CsorchestratorTui(App[bool]):
                 ("o", "only_running"),
                 ("p", "problems"),
                 ("v", "graph"),
+                ("a", "variants"),
                 ("g", "reread"),
                 ("q", "quit"),
                 ("w", "move_workspace"),
@@ -225,10 +226,6 @@ class CsorchestratorTui(App[bool]):
     #bar Select { width: 1fr; min-width: 14; }
     #bar Button { width: auto; min-width: 8; }
     #run-row { height: auto; }
-    #variants { height: auto; padding: 0 1; }
-    #variants .variants { width: auto; padding: 0 1 0 0; }
-    #variants VariantBox { margin-right: 1; }
-    #elsewhere { width: auto; color: $text-muted; }
     #run-line { width: 1fr; }
     #only-running { width: auto; border: none; padding: 0 1; }
     #choices { height: auto; }
@@ -246,6 +243,8 @@ class CsorchestratorTui(App[bool]):
     #run-line { height: auto; padding: 0 1; }
     #steps { width: 45%; border: round $primary; }
     #graph { width: 45%; border: round $primary; display: none; }
+    #variants { width: 45%; border: round $primary; display: none; }
+    #variants .variant-line { padding: 0 0 0 4; height: auto; }
     #side { width: 55%; }  /* SIDE_SHARE */
     #details-box { height: auto; max-height: 40%; border: round $secondary; padding: 0 1; }
     #actions { layout: grid; grid-size: 5; grid-gutter: 0 1; grid-rows: auto; height: auto; }
@@ -307,14 +306,6 @@ class CsorchestratorTui(App[bool]):
                 id="every-choice",
             )
             yield Select([(presentation.LIVE_RUN, LIVE)], value=LIVE, allow_blank=False, compact=True, id="shown")
-        variants = self.vm.variants_form()
-        with Horizontal(id="variants"):
-            if variants is not None:
-                yield Static(presentation.VARIANTS, classes="variants")
-                yield from (VariantBox(o, disabled=not variants.enabled) for o in variants.options)
-                elsewhere = Static(presentation.elsewhere_line(variants), id="elsewhere")
-                elsewhere.tooltip = presentation.elsewhere_tip(variants) or None
-                yield elsewhere
         with Horizontal(id="run-row"):
             yield Static(id="run-line")
             yield Checkbox(presentation.ONLY_RUNNING, id="only-running", tooltip=presentation.ONLY_RUNNING_TIP)
@@ -322,6 +313,11 @@ class CsorchestratorTui(App[bool]):
             yield Tree[Keys](self.session.recipe.name, id="steps")
             with VerticalScroll(id="graph"):  # the steps in layers, instead of the tree (v)
                 yield Static(id="graph-lines")
+            with VerticalScroll(id="variants"):  # the recipe's variants, instead of the tree (a)
+                view = self.vm.variants_view()
+                for row in view.rows if view is not None else ():
+                    yield VariantBox(row)
+                    yield Static(classes="variant-line")
             with Vertical(id="side"):
                 with VerticalScroll(id="details-box"):
                     yield Static(id="details-before")
@@ -564,6 +560,7 @@ class CsorchestratorTui(App[bool]):
             parent.set_label(presentation.variants_line(ids, [state.row(k) for k in ids.keys if state.in_view(k)]))
         if drawn:
             self._draw_graph()
+            self._draw_variants()  # their counts (drawn only when the panel is shown)
 
     def _draw_run(self) -> None:
         state = self.vm.state()
@@ -586,13 +583,33 @@ class CsorchestratorTui(App[bool]):
         self._draw_variants()
 
     def _draw_variants(self) -> None:
-        """The variant toggles: usable when no run is going on (what each is follows the developer's clicks)."""
-        form = self.vm.variants_form()
-        row = self.query_one("#variants", Horizontal)
-        row.display = form is not None
-        if form is not None:
-            for box in row.query(VariantBox):
-                box.disabled = not form.enabled
+        """The Variants panel, when shown: each variant on or off (usable when no run is going on), here or why not,
+        its steps; its title counts those on."""
+        panel = self.query_one("#variants", VerticalScroll)
+        view = self.vm.variants_view()
+        if view is None or not panel.display:
+            return
+        state = self.vm.state()
+        panel.border_title = presentation.variants_tab(view)
+        for row, box, line in zip(view.rows, panel.query(VariantBox), panel.query(".variant-line"), strict=True):
+            with box.prevent(Checkbox.Changed):
+                box.value = row.on
+            box.disabled = row.why is not None or not view.enabled
+            steps = presentation.variant_steps([state.row(k) for k in row.keys])
+            text = f"{presentation.variant_here(row)} · {steps}"
+            assert isinstance(line, Static)
+            line.update(Text(text, style=STYLES[presentation.variant_tone(row)]))
+
+    def action_variants(self) -> None:
+        """The recipe's variants instead of the tree (or the graph), or back to the tree."""
+        if self.vm.variants_view() is None:
+            self.notify(presentation.NO_VARIANTS)
+            return
+        panel = self.query_one("#variants", VerticalScroll)
+        panel.display = not panel.display
+        self.query_one("#graph", VerticalScroll).display = False
+        self.query_one("#steps", Tree).display = not panel.display
+        self._draw_variants()
 
     def _draw_profile_menu(self) -> None:
         """The Profile menu's entries that apply now (they follow the selection too)."""
@@ -806,6 +823,7 @@ class CsorchestratorTui(App[bool]):
         """The steps as a graph instead of the tree, or back."""
         graph = self.query_one("#graph", VerticalScroll)
         graph.display = not graph.display
+        self.query_one("#variants", VerticalScroll).display = False
         self.query_one("#steps", Tree).display = not graph.display
         self._draw_graph()
 

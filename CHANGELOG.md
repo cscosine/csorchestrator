@@ -402,8 +402,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   for this machine (`orin`) runs instead of the generic one. The other variants' steps are skipped, with why. `describe`
   lists which variants run here and why each other does not. `run` and `describe -p` take `--variant NAME|COMPILER`
   (repeatable) to build only some of them.
-  The TUI and the GUI show a row under the run bar: a toggle per variant that runs here (for the session; the
-  profile is not changed), then how many others do not, each one's reason in the tooltip.
+  The GUI's Variants tab (next to Steps and Graph) and the TUI's Variants panel (`a`, instead of the tree) list every
+  variant of the recipe: a toggle for those that run here (for the session; the profile is not changed), why the
+  others do not, the steps of each and how its run goes.
   The step tree draws only the variants that are on: a step id with several variants is one collapsed line that
   sums them up (`build/fmt  2 variants · 2 run`), opened when the run follows one of them; a group counts only the
   steps drawn.

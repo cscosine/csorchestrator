@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (  # noqa: E402
     QCheckBox,
     QComboBox,
     QDialog,
-    QLabel,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
@@ -579,14 +578,17 @@ def test_the_folders_opened(qt: QApplication, tmp_path: Path, monkeypatch: pytes
 
 
 def test_the_variants_of_this_host(qt: QApplication, tmp_path: Path) -> None:
-    """A toggle per variant that runs here, then how many others do not; off, the preview skips its steps."""
+    """The Variants tab: a check box per variant that runs here, the others greyed with why; off, the preview skips
+    its steps and the tree no longer draws them."""
     window = MainWindow(builds.variants_session(tmp_path))
     window.show()
     qt.processEvents()
-    boxes = [b for b in window.findChildren(QCheckBox) if b.objectName().startswith("variant-")]
-    assert len(boxes) == 2 and all(b.isChecked() for b in boxes)
-    elsewhere = next(w for w in window.findChildren(QLabel) if w.objectName() == "variants-elsewhere")
-    assert elsewhere.text().strip() == "1 other does not run here" and "another operating system" in elsewhere.toolTip()
+    table = window.variants_table
+    assert table is not None and window.steps_tabs.tabText(2) == "Variants 2/3"
+    items = [table.topLevelItem(i) for i in range(table.topLevelItemCount())]
+    assert [i.text(2) for i in items if i is not None] == ["runs", "runs", "another operating system"]
+    assert items[2] is not None and not items[2].flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert items[0] is not None and items[0].text(1) == "1 step · 1 run"
     gcc, clang, windows = (
         StepKey("make", PerVariant(v)) for v in (builds.GCC_HERE, builds.CLANG_HERE, builds.ON_WINDOWS)
     )
@@ -595,8 +597,11 @@ def test_the_variants_of_this_host(qt: QApplication, tmp_path: Path) -> None:
     assert (
         parent is not None and parent.text(0) == "make  2 variants · 2 run" and parent.isExpanded()
     )  # the selection opened it
-    boxes[1].setChecked(False)
+    clang_item = items[1]
+    assert clang_item is not None
+    clang_item.setCheckState(0, Qt.CheckState.Unchecked)
     qt.processEvents()
     assert window.vm.state().row(clang).decision == Skipped(SkipReason.NOT_CHOSEN)
-    assert window._items[clang].isHidden()
+    assert window._items[clang].isHidden() and window.steps_tabs.tabText(2) == "Variants 1/3"
+    assert clang_item.text(2) == "off (for this session)"
     window.close()
