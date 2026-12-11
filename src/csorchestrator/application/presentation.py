@@ -32,7 +32,7 @@ from csorchestrator.application.view_model import Place as OpenPlace
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Level
-from csorchestrator.domain.host import Unrunnable
+from csorchestrator.domain.host import HostVerdict, OffByDefault, Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.profile import (
@@ -354,14 +354,19 @@ CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
 """The shells' Clean menu: a value, its label, the area (``None``: the run history)."""
 
 
-def variants_here_lines(verdicts: Mapping[Variant, Unrunnable | None]) -> list[str]:
-    """How many of the recipe's variants run here, and why each other does not (none with a platform: nothing)."""
+def variants_here_lines(verdicts: Mapping[Variant, HostVerdict]) -> list[str]:
+    """How many of the recipe's variants run here, those off unless chosen (``--variant``), and why each other does
+    not (none with a platform: nothing)."""
     if not any(v.platform is not None for v in verdicts):
         return []
     runs = [v for v, reason in verdicts.items() if reason is None]
     lines = [f"variants: {len(runs)} of {len(verdicts)} run on this host" + (":" if runs else "")]
     lines += [f"  {v.name}" for v in runs]
-    others = [(v, reason) for v, reason in verdicts.items() if reason is not None]
+    chosen_only = [(v, r) for v, r in verdicts.items() if isinstance(r, OffByDefault)]
+    if chosen_only:
+        lines.append("off by default, run when chosen (--variant):")
+        lines += [f"  {v.name}: {reason.describe()}" for v, reason in chosen_only]
+    others = [(v, r) for v, r in verdicts.items() if isinstance(r, Unrunnable)]
     if others:
         lines.append("not here:")
         lines += [f"  {v.name}: {reason.describe()}" for v, reason in others]
@@ -853,8 +858,10 @@ def variants_tab(view: VariantsView) -> str:
 
 
 def variant_here(row: VariantRow) -> str:
-    if row.why is not None:
+    if isinstance(row.why, Unrunnable):
         return row.why.describe()
+    if isinstance(row.why, OffByDefault):
+        return "on (for this session)" if row.on else row.why.describe()
     return "runs" if row.on else "off (for this session)"
 
 
@@ -868,9 +875,10 @@ def variant_tone(row: VariantRow) -> Tone:
 
 
 def variant_tip(row: VariantRow) -> str:
-    if row.why is not None:
+    if isinstance(row.why, Unrunnable):
         return f"{row.variant.name}: not on this host ({row.why.describe()})"
-    return f"{row.variant.name}: on, the runs build it; off, its steps are skipped (for this session)"
+    default = f"; {row.why.describe()}" if isinstance(row.why, OffByDefault) else ""
+    return f"{row.variant.name}: on, the runs build it; off, its steps are skipped (for this session){default}"
 
 
 def retry_tip(rows: Sequence[StepRow]) -> str:

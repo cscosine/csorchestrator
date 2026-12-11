@@ -63,12 +63,15 @@ class SkipReason(Enum):
     """Its variant does not run on this host (``domain.host``)."""
     NOT_CHOSEN = "not-chosen"
     """Its variant is not one the developer chose for this run."""
+    OFF_BY_DEFAULT = "off-by-default"
+    """Its variant runs on this host only when chosen (``domain.host.OffByDefault``)."""
 
     def describe(self) -> str:
         return {
             SkipReason.NOT_IN_PROFILE: "not in the profile",
             SkipReason.NOT_HERE: "its variant does not run on this host",
             SkipReason.NOT_CHOSEN: "its variant is not chosen",
+            SkipReason.OFF_BY_DEFAULT: "its variant is off by default on this host (one made for this machine runs)",
             SkipReason.EARLIER_FAILURE: "an earlier step failed",
             SkipReason.STOPPED: "the run was stopped",
         }[self]

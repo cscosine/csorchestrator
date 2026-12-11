@@ -15,7 +15,7 @@ from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMod
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.host import HostPlatform, Unrunnable, runnable_here
+from csorchestrator.domain.host import HostPlatform, HostVerdict, OffByDefault, Unrunnable, runnable_here
 from csorchestrator.domain.plan import Plan, SkipReason, make_plan
 from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import Profile
@@ -108,26 +108,30 @@ class Session:
         """The recipe's variants, in the order of its steps."""
         return tuple(dict.fromkeys(v for s in self.recipe.steps for v in sorted(s.scope.variants(), key=_name)))
 
-    def verdicts(self) -> dict[Variant, Unrunnable | None]:
-        """Each variant of the recipe: ``None`` when it runs on this host, else why not (no host: every one runs)."""
+    def verdicts(self) -> dict[Variant, HostVerdict]:
+        """Each variant of the recipe: ``None`` when it runs on this host by default, ``OffByDefault`` when it runs
+        only chosen, else why it does not (no host: every one runs)."""
         if self.host is None:
             return dict.fromkeys(self.variants)
         return runnable_here(self.variants, self.host)
 
     def variants_off(self, chosen: Collection[Variant] | None = None) -> dict[Variant, SkipReason]:
         """The variants a run leaves out, and why: not on this host, else not in ``chosen`` (``None``: every one that
-        runs here)."""
+        runs here by default)."""
         off: dict[Variant, SkipReason] = {}
         for variant, reason in self.verdicts().items():
-            if reason is not None:
+            if isinstance(reason, Unrunnable):
                 off[variant] = SkipReason.NOT_HERE
+            elif chosen is None and isinstance(reason, OffByDefault):
+                off[variant] = SkipReason.OFF_BY_DEFAULT
             elif chosen is not None and variant not in chosen:
                 off[variant] = SkipReason.NOT_CHOSEN
         return off
 
     def choose_variants(self, words: Sequence[str]) -> Result[frozenset[Variant]]:
-        """The variants named by ``words``, each a variant's name or a compiler (its variants that run here). A word
-        that names nothing, a variant that does not run here or a compiler with none that runs: an error."""
+        """The variants named by ``words``, each a variant's name (one off by default too) or a compiler (its variants
+        that run here by default). A word that names nothing, a variant that does not run here or a compiler with none
+        that runs: an error."""
         verdicts = self.verdicts()
         by_name = {v.name: v for v in verdicts}
         compilers = {c.value: c for c in Compiler}
@@ -137,7 +141,7 @@ class Session:
         for word in words:
             if word in by_name:
                 reason = verdicts[by_name[word]]
-                if reason is not None:
+                if isinstance(reason, Unrunnable):
                     errors.append(Diagnostic.error(not_here, f"variant {word} does not run here: {reason.describe()}"))
                 chosen.add(by_name[word])
             elif word in compilers:

@@ -57,3 +57,15 @@ def test_the_default_variants() -> None:
     assert len(linux) == 12 and all(v.platform is not None and v.platform.host is Host.LINUX for v in linux)
     assert (len(cscmake.default_variants(Host.WINDOWS)), len(cscmake.default_variants(Host.MACOS))) == (4, 4)
     assert "csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninjamulticonfig" in {v.name for v in linux}
+
+
+def test_the_orin_variants_have_their_generic_twins() -> None:
+    orin = cscmake.orin_variants()
+    assert [v.name for v in orin] == [
+        "csv1-linux-ubuntu22.04-arm64-orin-gcc-default-ninja",
+        "csv1-linux-ubuntu22.04-arm64-orin-clang-default-ninja",
+        "csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja",
+        "csv1-linux-ubuntu24.04-arm64-orin-clang-default-ninja",
+    ]
+    families = {v.platform.family for v in cscmake.default_variants(Host.LINUX) if v.platform is not None}
+    assert all(v.platform is not None and v.platform.family in families for v in orin)

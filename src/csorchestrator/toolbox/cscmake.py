@@ -71,7 +71,7 @@ def default_variants(host: Host | None = None) -> tuple[Variant, ...]:
     """The variants a project builds unless it says otherwise, those of ``host`` only when given: Ubuntu 22.04 /
     24.04 / 26.04 (x64: Ninja Multi-Config, arm64: Ninja; gcc and clang), Windows (Visual Studio 2022 and 2026; MSVC
     and clang-cl), macOS 15 / 26 (arm64, Apple Clang; Ninja Multi-Config and Xcode). A run keeps those of this
-    host's machine (``domain.host``); a recipe adds the variants of a machine of its own (e.g. ``orin``) to them."""
+    host's machine (``domain.host``); a recipe adds the variants of a machine of its own to them (``orin_variants``)."""
     linux = tuple(
         variant(Host.LINUX, os_version, architecture, compiler, generator)
         for os_version in (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_24_04, OsVersion.UBUNTU_26_04)
@@ -93,6 +93,25 @@ def default_variants(host: Host | None = None) -> tuple[Variant, ...]:
     )
     every = (*linux, *windows, *macos)
     return tuple(v for v in every if host is None or (v.platform is not None and v.platform.host is host))
+
+
+def orin_variants() -> tuple[Variant, ...]:
+    """The variants of an NVIDIA Jetson Orin (AGX, NX, Nano: one CPU, one GPU), for a recipe to add to the default
+    ones: Ubuntu 22.04 (JetPack 6) and 24.04 (JetPack 7.2), arm64, gcc and clang, Ninja, made for the Orin (csCMake:
+    ``-mcpu=cortex-a78``, CUDA ``sm_87``). Each has a generic twin among the default ones (its family): on an Orin
+    the ``orin`` one runs and the generic one only when chosen; elsewhere the ``orin`` one does not run."""
+    return tuple(
+        variant(
+            Host.LINUX,
+            os_version,
+            Architecture.ARM64,
+            compiler,
+            Generator.NINJA,
+            architecture_variant=ArchitectureVariant.ORIN,
+        )
+        for os_version in (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_24_04)
+        for compiler in (Compiler.GCC, Compiler.CLANG)
+    )
 
 
 def presets(of: Variant, configuration: Configuration) -> ConfigurationPresets:

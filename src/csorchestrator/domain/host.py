@@ -1,8 +1,9 @@
 """Which variants of a recipe run on this host (plan S4a). The host's platform (``HostPlatform``, found by the probe of
 the toolbox) against each variant's: its system, OS version and architecture, the machine its code is made for, its
-compiler and generator installed. Per family (``Platform.family``) the most specific variant wins: on a Jetson Orin
-a recipe's ``orin`` variant runs and the ``generic`` one of the same family does not; without an ``orin`` variant
-the ``generic`` one runs (``domain.platform.match``)."""
+compiler and generator installed. Per family (``Platform.family``) the most specific variant is the default: on a
+Jetson Orin a recipe's ``orin`` variant runs, and the ``generic`` one of the same family, which runs there too, is off
+unless chosen (e.g. to compare the two); without an ``orin`` variant the ``generic`` one runs
+(``domain.platform.match``)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -39,11 +40,24 @@ class Unrunnable(Enum):
     """Its compiler is, not in its version."""
     GENERATOR = "generator"
     """Its CMake generator is not installed."""
-    MORE_SPECIFIC = "more-specific"
-    """Its family has a variant made for this machine, which runs instead."""
 
     def describe(self) -> str:
         return _WORDS[self]
+
+
+class OffByDefault(Enum):
+    """Why a variant that runs on this host is built only when chosen."""
+
+    MORE_SPECIFIC = "more-specific"
+    """Its family has a variant made for this machine, the default."""
+
+    def describe(self) -> str:
+        return _WORDS[self]
+
+
+HostVerdict = Unrunnable | OffByDefault | None
+"""A variant on this host: ``None``, it runs (by default); ``OffByDefault``, it runs when chosen; ``Unrunnable``,
+it does not run here."""
 
 
 _WORDS = {
@@ -54,7 +68,7 @@ _WORDS = {
     Unrunnable.COMPILER: "its compiler is not installed",
     Unrunnable.COMPILER_VERSION: "its compiler is not installed in its version",
     Unrunnable.GENERATOR: "its CMake generator is not installed",
-    Unrunnable.MORE_SPECIFIC: "a variant of its family made for this machine runs instead",
+    OffByDefault.MORE_SPECIFIC: "off by default: a variant of its family made for this machine runs",
 }
 
 
@@ -104,11 +118,11 @@ def unrunnable(platform: Platform, host: HostPlatform) -> Unrunnable | None:
     return None
 
 
-def runnable_here(variants: Sequence[Variant], host: HostPlatform) -> dict[Variant, Unrunnable | None]:
-    """Each variant, ``None`` when it runs on ``host``, else why not. A variant that is only a name (no platform)
-    runs everywhere. Of a family, a variant made for this machine runs and its generic one does not
-    (``MORE_SPECIFIC``)."""
-    verdicts: dict[Variant, Unrunnable | None] = {
+def runnable_here(variants: Sequence[Variant], host: HostPlatform) -> dict[Variant, HostVerdict]:
+    """Each variant, ``None`` when it runs on ``host`` by default, else why not. A variant that is only a name (no
+    platform) runs everywhere. Of a family, a variant made for this machine runs and its generic one only when chosen
+    (``OffByDefault.MORE_SPECIFIC``)."""
+    verdicts: dict[Variant, HostVerdict] = {
         v: unrunnable(v.platform, host) if v.platform is not None else None for v in variants
     }
     exact_families = {
@@ -126,5 +140,5 @@ def runnable_here(variants: Sequence[Variant], host: HostPlatform) -> dict[Varia
             and v.platform.architecture_variant is ArchitectureVariant.GENERIC
             and v.platform.family in exact_families
         ):
-            verdicts[v] = Unrunnable.MORE_SPECIFIC
+            verdicts[v] = OffByDefault.MORE_SPECIFIC
     return verdicts

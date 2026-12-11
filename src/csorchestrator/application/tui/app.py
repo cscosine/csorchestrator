@@ -184,7 +184,7 @@ class VariantBox(Checkbox):
     """A variant of the recipe: the runs build it, or not (one this host cannot run: never on)."""
 
     def __init__(self, row: VariantRow) -> None:
-        super().__init__(row.name, row.on, disabled=row.why is not None, compact=True)
+        super().__init__(row.name, row.on, disabled=not row.runs_here, compact=True)
         self.variant = row.variant
         self.tooltip = presentation.variant_tip(row)
 
@@ -599,7 +599,7 @@ class CsorchestratorTui(App[bool]):
         for row, box, line in zip(view.rows, panel.query(VariantBox), panel.query(".variant-line"), strict=True):
             with box.prevent(Checkbox.Changed):
                 box.value = row.on
-            box.disabled = row.why is not None or not view.enabled
+            box.disabled = not row.runs_here or not view.enabled
             steps = presentation.variant_steps([state.row(k) for k in row.keys])
             text = f"{presentation.variant_here(row)} · {steps}"
             assert isinstance(line, Static)

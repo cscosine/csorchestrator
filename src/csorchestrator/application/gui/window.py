@@ -560,7 +560,7 @@ class MainWindow(QMainWindow):
             item.setText(1, presentation.variant_steps([state.row(k) for k in row.keys]))
             item.setText(2, presentation.variant_here(row))
             flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-            if row.why is None:
+            if row.runs_here:
                 item.setCheckState(0, Qt.CheckState.Checked if row.on else Qt.CheckState.Unchecked)
                 if view.enabled:
                     flags |= Qt.ItemFlag.ItemIsUserCheckable

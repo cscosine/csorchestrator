@@ -24,14 +24,16 @@ from csorchestrator.application.view_model import (
     ViewCode,
 )
 from csorchestrator.domain.events import RunEvent, StepOutput, Stream
-from csorchestrator.domain.host import Unrunnable
+from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, SkipReason
+from csorchestrator.domain.platform import Architecture, ArchitectureVariant, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import Sink
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.run_record import RunRecordSink, StepOutcome
+from csorchestrator.toolbox import cscmake
 from tests.application import shells
 from tests.smoke import smoke_recipe
 
@@ -467,6 +469,35 @@ def test_the_variants_of_this_host(tmp_path: Path) -> None:
     names = Recipe(name="names", steps=(Step(id="a", scope=PerVariant(Variant("debug"))),))
     only_names = Session.open(names, tmp_path, tmp_path / "names").value
     assert only_names is not None and RunViewModel(only_names, wake=lambda: None).variants_view() is None
+
+
+def test_on_an_orin_a_generic_variant_is_off_until_turned_on(tmp_path: Path) -> None:
+    """Generic and orin side by side (e.g. to compare them): the generic one runs here, off by default."""
+    generic = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_22_04, Architecture.ARM64, Compiler.GCC, Generator.NINJA)
+    orin = cscmake.orin_variants()[0]
+    jetson = HostPlatform(
+        host=Host.LINUX,
+        os_version=OsVersion.UBUNTU_22_04,
+        architecture=Architecture.ARM64,
+        architecture_variant=ArchitectureVariant.ORIN,
+        compilers=frozenset({Compiler.GCC}),
+        generators=frozenset({Generator.NINJA}),
+    )
+    steps = tuple(Step(id="make", scope=PerVariant(v)) for v in (generic, orin))
+    session = Session.open(Recipe(name="orin", steps=steps), tmp_path, tmp_path / "ws", host=jetson).value
+    assert session is not None
+    vm = RunViewModel(session, wake=lambda: None)
+    view = vm.variants_view()
+    assert view is not None
+    assert [(r.why, r.on, r.runs_here) for r in view.rows] == [
+        (OffByDefault.MORE_SPECIFIC, False, True),
+        (None, True, True),
+    ]
+    key = StepKey("make", PerVariant(generic))
+    assert isinstance(vm.preview("all"), Done) and not vm.state().in_view(key)
+    assert vm.state().row(key).decision == Skipped(SkipReason.OFF_BY_DEFAULT)
+    vm.set_variant(generic, True)
+    assert vm.state().in_view(key) and isinstance(vm.state().row(key).decision, Selected)
 
 
 def test_the_tree_draws_the_variants_that_are_on(tmp_path: Path) -> None:

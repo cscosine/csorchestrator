@@ -1,11 +1,12 @@
 from pathlib import Path, PurePosixPath
 
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.application.presentation import variants_here_lines
 from csorchestrator.application.session import Session, SessionCode
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutCode, CheckoutMode
-from csorchestrator.domain.host import HostPlatform, Unrunnable
+from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable
 from csorchestrator.domain.plan import Skipped, SkipReason
-from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
+from csorchestrator.domain.platform import Architecture, ArchitectureVariant, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import AllSteps, Profile, Selection
 from csorchestrator.domain.scope import PerVariant
 from csorchestrator.domain.step import Step
@@ -118,3 +119,34 @@ def test_a_variant_chosen_that_does_not_run_here(tmp_path: Path) -> None:
     ):
         assert [d.code for d in session.choose_variants(words).errors] == [code], words
     assert "another operating system" in session.choose_variants((WINDOWS.name,)).errors[0].message
+
+
+ORIN_GCC, ORIN_CLANG = cscmake.orin_variants()[:2]  # Ubuntu 22.04
+ARM_GCC, ARM_CLANG = (
+    cscmake.variant(Host.LINUX, U22, Architecture.ARM64, c, Generator.NINJA) for c in (Compiler.GCC, Compiler.CLANG)
+)
+JETSON = HostPlatform(
+    host=Host.LINUX,
+    os_version=U22,
+    architecture=Architecture.ARM64,
+    architecture_variant=ArchitectureVariant.ORIN,
+    compilers=frozenset({Compiler.GCC, Compiler.CLANG}),
+    generators=frozenset({Generator.NINJA}),
+)
+
+
+def test_on_an_orin_the_generic_variants_run_when_chosen(tmp_path: Path) -> None:
+    variants = (ARM_GCC, ARM_CLANG, ORIN_GCC, ORIN_CLANG)
+    steps = tuple(Step(id="build", scope=PerVariant(v)) for v in variants)
+    session = Session.open(Recipe(name="r", steps=steps), tmp_path, tmp_path / "ws", host=JETSON).value
+    assert session is not None
+    off = OffByDefault.MORE_SPECIFIC
+    assert session.verdicts() == {ARM_GCC: off, ARM_CLANG: off, ORIN_GCC: None, ORIN_CLANG: None}
+    assert _skipped(session) == {f"build [{v.name}]": SkipReason.OFF_BY_DEFAULT for v in (ARM_GCC, ARM_CLANG)}
+    assert session.choose_variants(("gcc",)).value == frozenset({ORIN_GCC})  # a compiler: its variants of the default
+    compare = (ARM_GCC.name, ORIN_GCC.name)  # generic and orin side by side
+    assert _skipped(session, compare) == {f"build [{v.name}]": SkipReason.NOT_CHOSEN for v in (ARM_CLANG, ORIN_CLANG)}
+    lines = variants_here_lines(session.verdicts())
+    assert lines[0] == "variants: 2 of 4 run on this host:"
+    assert lines[3] == "off by default, run when chosen (--variant):"
+    assert lines[4] == f"  {ARM_GCC.name}: off by default: a variant of its family made for this machine runs"

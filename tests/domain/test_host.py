@@ -1,6 +1,6 @@
 import pytest
 
-from csorchestrator.domain.host import HostPlatform, Unrunnable, runnable_here, unrunnable
+from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable, runnable_here, unrunnable
 from csorchestrator.domain.platform import (
     Architecture,
     ArchitectureVariant,
@@ -48,11 +48,11 @@ def _running(variants: tuple[Variant, ...], host: HostPlatform) -> set[Variant]:
     return {v for v, reason in runnable_here(variants, host).items() if reason is None}
 
 
-def test_the_orin_variants_run_on_an_orin_not_their_generic_ones() -> None:
+def test_on_an_orin_its_variants_run_their_generic_ones_when_chosen() -> None:
     verdicts = runnable_here((GENERIC_GCC, GENERIC_CLANG, ORIN_GCC, ORIN_CLANG), JETSON)
     assert verdicts == {
-        GENERIC_GCC: Unrunnable.MORE_SPECIFIC,
-        GENERIC_CLANG: Unrunnable.MORE_SPECIFIC,
+        GENERIC_GCC: OffByDefault.MORE_SPECIFIC,
+        GENERIC_CLANG: OffByDefault.MORE_SPECIFIC,
         ORIN_GCC: None,
         ORIN_CLANG: None,
     }
@@ -64,7 +64,7 @@ def test_without_an_orin_variant_the_generic_ones_run_on_an_orin() -> None:
 
 def test_the_rule_is_per_family() -> None:
     assert _running((GENERIC_GCC, ORIN_CLANG), JETSON) == {GENERIC_GCC, ORIN_CLANG}
-    assert runnable_here((GENERIC_CLANG, ORIN_CLANG), JETSON)[GENERIC_CLANG] is Unrunnable.MORE_SPECIFIC
+    assert runnable_here((GENERIC_CLANG, ORIN_CLANG), JETSON)[GENERIC_CLANG] is OffByDefault.MORE_SPECIFIC
 
 
 def test_an_orin_variant_does_not_run_on_another_arm64_machine() -> None:

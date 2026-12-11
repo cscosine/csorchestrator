@@ -421,6 +421,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   Ubuntu 22.04 / 24.04 / 26.04, Windows and macOS; those of one OS when given): a recipe lists them all, and a run
   keeps those of this host. The smoke recipe builds its projects in the default variants of its OS, in each of the
   projects' configurations (a multi-config build configures every one of them: its needs must be installed in each).
+- S4e: `cscmake.orin_variants()`, NVIDIA Jetson Orin (AGX, NX, Nano) on Ubuntu 22.04 (JetPack 6) and 24.04 (JetPack
+  7.2), gcc and clang, for a recipe to add to the default ones (csCMake 1.4.0's `orin` presets). On an Orin the
+  `orin` variants run, and their generic twins run too when chosen, off by default (`describe`: "off by default, run
+  when chosen"; `--variant <name>`, or the Variants tab's toggle): generic and orin side by side, e.g. to compare
+  them. A compiler given to `--variant` chooses its variants of the default.
 
 ## v0.1.5 (2026-12-02)
 

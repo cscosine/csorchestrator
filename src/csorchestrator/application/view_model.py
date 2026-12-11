@@ -66,7 +66,7 @@ from csorchestrator.domain.events import (
     StepStarted,
     Stream,
 )
-from csorchestrator.domain.host import Unrunnable
+from csorchestrator.domain.host import HostVerdict, OffByDefault, Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Plan, Selected, SkipReason, run_order
 from csorchestrator.domain.profile import (
@@ -201,14 +201,20 @@ class ConfigurationsForm:
 
 @dataclass(frozen=True)
 class VariantRow:
-    """A variant of the recipe, by its short name: whether it runs on this host (``why``: ``None``, else why not),
-    whether the runs build it (``on``: for the session; the profile is not changed), its steps."""
+    """A variant of the recipe, by its short name: whether it runs on this host (``why``: ``None``, by default; else
+    why not, or why only when chosen), whether the runs build it (``on``: for the session; the profile is not
+    changed), its steps."""
 
     variant: Variant
     name: str
-    why: Unrunnable | None
+    why: HostVerdict
     on: bool
     keys: tuple[StepKey, ...]
+
+    @property
+    def runs_here(self) -> bool:
+        """Whether it can be turned on: it runs on this host, by default or when chosen."""
+        return not isinstance(self.why, Unrunnable)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -621,8 +627,9 @@ class RunViewModel:
         self._dropped: set[str] = set()  # checkouts taken out of the profile being edited (Defaults), until saved
         self._on_disk: dict[StepKey, CheckoutState] = {}  # the checkouts as last read from disk
         self._off: set[Configuration] = set()  # the configurations the step commands skip (the session's)
-        self._verdicts = session.verdicts()  # each variant: None when it runs on this host, else why not
-        self._variants_off: set[Variant] = set()  # variants that run here, turned off for the runs (the session's)
+        self._verdicts = session.verdicts()  # each variant: None when it runs on this host by default, else why not
+        self._off_by_default = frozenset(v for v, why in self._verdicts.items() if isinstance(why, OffByDefault))
+        self._variants_off: set[Variant] = set(self._off_by_default)  # variants that run here, off (the session's)
         self._profile: Profile | None = None  # the profile previewed or run: its checkout modes
         self._baseline: dict[StepKey, str] = {}  # each checkout as it was at the last run (described)
         self._baseline_when = ""
@@ -736,7 +743,7 @@ class RunViewModel:
 
     def _hidden(self) -> frozenset[Variant]:
         """The variants the tree does not draw: those this host cannot run, those turned off. Under the lock."""
-        return frozenset(v for v, why in self._verdicts.items() if why is not None) | self._variants_off
+        return frozenset(v for v, why in self._verdicts.items() if isinstance(why, Unrunnable)) | self._variants_off
 
     def _shown(self, key: StepKey, hidden: frozenset[Variant]) -> bool:
         """As ``ViewState.shown``, on the live rows. Under the lock."""
@@ -788,11 +795,13 @@ class RunViewModel:
         return found.value, self._session.plan_for(edited, None, self._choices(), self._chosen_variants())
 
     def _chosen_variants(self) -> frozenset[Variant] | None:
-        """The variants the runs build: ``None`` when every one that runs here is on."""
+        """The variants the runs build: ``None`` when those of this host's default are (every one that runs here but
+        those off by default)."""
         with self._lock:
-            if not self._variants_off:
+            if self._variants_off == self._off_by_default:
                 return None
-            return frozenset(v for v, why in self._verdicts.items() if why is None and v not in self._variants_off)
+            runs = (v for v, why in self._verdicts.items() if not isinstance(why, Unrunnable))
+            return frozenset(v for v in runs if v not in self._variants_off)
 
     def _edited(self) -> Profile | None:
         """The current profile as edited here: the checkouts taken out of it (Defaults) gone. Under the lock."""
@@ -868,7 +877,7 @@ class RunViewModel:
                     variant=v,
                     name=self._short_names[v.name],
                     why=why,
-                    on=why is None and v not in self._variants_off,
+                    on=not isinstance(why, Unrunnable) and v not in self._variants_off,
                     keys=self._variant_keys.get(v, ()),
                 )
                 for v, why in self._verdicts.items()
