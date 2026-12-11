@@ -448,6 +448,13 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (`release-manifest`) is drawn bold, as a group is. A package whose CMake files give a wrong version (or
   none) is given its own: `.publish(version="5.1.0")`. A project that publishes needs a version:
   `Project(..., version="1.2.0")`. The GitHub workflow does not make them yet (S3f).
+- S3c: the release, in the workspace: the `release` step, after every variant's `release-manifest`, merges the parts
+  it finds into `<workspace>/release/<project>-<version>/`: the manifest (`<project>-<version>.csOrchestratorManifest`)
+  and the archives, flat, the files of a GitHub release's assets; made again whole each time. Every check of the
+  merge runs (one version per package, one commit per repository, every package in every variant, each archive's
+  sha256); the variants not built here are a warning (a partial release). No folder outside the workspace: copying
+  the release elsewhere is the developer's. A common step that needs the id of the variants' steps runs after every
+  one of them. A project whose `<project>-<version>` is a variant's name is refused.
 
 ## v0.1.5 (2026-12-02)
 

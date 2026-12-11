@@ -9,7 +9,7 @@ of the graph (``run_order``), applies the profile, and steps doing the same work
 import functools
 import heapq
 import re
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import TypeVar
@@ -164,11 +164,21 @@ def resolve_need(need: str, scope: Scope, keys: Container[StepKey]) -> StepKey |
     return next((k for k in (StepKey(need, scope), StepKey(need, COMMON)) if k in keys), None)
 
 
-def needed(step: Step, keys: Container[StepKey]) -> tuple[StepKey, ...]:
+def resolve_needs(need: str, scope: Scope, keys: Collection[StepKey]) -> tuple[StepKey, ...]:
+    """The steps a ``needs`` entry names: ``resolve_need``'s; for a common step, an id of steps of the variants only:
+    every one of them (a release after every variant's part). None: a need of no step."""
+    found = resolve_need(need, scope, keys)
+    if found is not None:
+        return (found,)
+    if scope != COMMON:
+        return ()
+    return tuple(k for k in keys if k.id == need)
+
+
+def needed(step: Step, keys: Collection[StepKey]) -> tuple[StepKey, ...]:
     """The steps ``step`` needs, among ``keys`` (a set or a mapping; a need of no step left out: the validation
     reports it)."""
-    found = (resolve_need(need, step.scope, keys) for need in step.needs)
-    return tuple(dict.fromkeys(k for k in found if k is not None))
+    return tuple(dict.fromkeys(k for need in step.needs for k in resolve_needs(need, step.scope, keys)))
 
 
 def run_order(steps: Sequence[Step]) -> Result[tuple[Step, ...]]:
@@ -291,7 +301,7 @@ def _generic_rules(step: Step, seen: set[StepKey], steps: Sequence[Step], keys: 
             Diagnostic.error(PlanCode.STEP_ACTION_DUPLICATE, f"two actions are named {name!r}", step=step.key)
         )
     for need in step.needs:
-        if resolve_need(need, step.scope, keys) is None:
+        if not resolve_needs(need, step.scope, keys):
             diagnostics.append(
                 Diagnostic.error(
                     PlanCode.STEP_NEEDS_UNKNOWN,
@@ -403,7 +413,7 @@ def make_plan(
         for step in steps
         if step.key in chosen and _left_out(step, off or {}) is None
         for need in step.needs
-        if resolve_need(need, step.scope, keys) not in chosen
+        if any(k not in chosen for k in resolve_needs(need, step.scope, keys))
     ]
     return Result.success(Plan(profile=profile, entries=tuple(entries)), [*validated.diagnostics, *warnings])
 

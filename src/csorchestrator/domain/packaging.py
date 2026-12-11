@@ -9,8 +9,11 @@
   ``release/<variant>/<project>-<version>-<variant>.csOrchestratorManifestPart``. Not drawn in the graph: it needs
   every package.
 
-The packages in the group ``package`` (one row in the tree, opened on demand). The release itself, made of the
-records of every variant, is the release store's (S3c).
+- ``ReleaseStep`` (``release``, common): after every variant's part, the release made of the parts in the
+  workspace: ``release/<project>-<version>/``, the manifest and the archives, flat, the files of a GitHub release's
+  assets. The variants not built are a warning locally (a partial release).
+
+The packages in the group ``package`` (one row in the tree, opened on demand).
 """
 
 from collections.abc import Sequence
@@ -20,15 +23,16 @@ from pathlib import PurePosixPath
 
 from csorchestrator.domain.claims import Claim, File, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.package import Package
+from csorchestrator.domain.package import Package, Published
 from csorchestrator.domain.plan import resolve_need
-from csorchestrator.domain.release import RECORD_SUFFIX
+from csorchestrator.domain.release import record_file_name
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import Area
 
 PACKAGE_PREFIX = "package/"
 RECORD_ID = "release-manifest"
+RELEASE_ID = "release"
 PACKAGE_GROUP = "package"
 
 
@@ -58,6 +62,11 @@ class SourceOf:
 
 def release_folder(variant: Variant) -> PurePosixPath:
     return Area.RELEASE.folder / variant.name
+
+
+def released_folder(project: str, version: str) -> PurePosixPath:
+    """A release, as a GitHub release's assets: ``release/<project>-<version>``."""
+    return Area.RELEASE.folder / f"{project}-{version}"
 
 
 def _variant_of(step: Step) -> Variant | None:
@@ -164,7 +173,7 @@ class RecordStep(Step):
         variant = _variant_of(self)
         if variant is None:
             return None
-        return release_folder(variant) / f"{self.project}-{self.version}-{variant.name}{RECORD_SUFFIX}"
+        return release_folder(variant) / record_file_name(self.project, self.version, variant.name)
 
     def validate(self) -> tuple[Diagnostic, ...]:
         return _in_a_variant(self)
@@ -175,3 +184,30 @@ class RecordStep(Step):
 
     def settings(self) -> tuple[tuple[str, str], ...]:
         return ((PackagingSetting.FILE, str(self.file)),)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReleaseStep(Step):
+    """The release ``project`` ``version`` of the ``published`` repositories, built in ``variants``: made of the
+    variants' parts (``release-manifest``, each a need), in ``release/<project>-<version>``."""
+
+    project: str
+    version: str
+    published: tuple[Published, ...]
+    variants: tuple[Variant, ...]
+
+    in_graph = False
+
+    def __post_init__(self) -> None:
+        if RECORD_ID not in self.needs:
+            object.__setattr__(self, "needs", (*self.needs, RECORD_ID))
+
+    @property
+    def folder(self) -> PurePosixPath:
+        return released_folder(self.project, self.version)
+
+    def claims(self) -> tuple[Claim, ...]:
+        return (Claim(Folder(self.folder), f"the release {self.project} {self.version}"),)
+
+    def settings(self) -> tuple[tuple[str, str], ...]:
+        return ((PackagingSetting.FOLDER, str(self.folder)),)

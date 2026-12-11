@@ -9,6 +9,9 @@ declared ones). Beside the archive, ``<archive's name>.csOrchestratorPackage``: 
 
 A record: the packages' ``.csOrchestratorPackage``, the sources (commit and local changes from ``git status``; the
 ref the checkout asks, the project's own source its branch, else its tag, else its commit), how it was built.
+
+A release: the parts in the workspace merged (``release.merge``: its checks; the variants not built a warning, a
+partial release), then ``release/<project>-<version>`` made again whole: the manifest and the archives, flat.
 """
 
 import gzip
@@ -29,7 +32,7 @@ from csorchestrator.backends.local import LocalContext
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.packaging import PackageStep, RecordStep, SourceOf, release_folder
+from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, SourceOf, release_folder
 from csorchestrator.domain.plan import resolve_need
 from csorchestrator.domain.release import (
     PACKAGE_SUFFIX,
@@ -39,10 +42,15 @@ from csorchestrator.domain.release import (
     Source,
     Where,
     archive_name,
+    expected_release,
+    manifest_data,
+    merge,
     package_data,
     package_file_name,
     package_from_data,
     record_data,
+    record_file_name,
+    record_from_data,
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant
@@ -64,6 +72,7 @@ class LocalReleaseCode(StrEnum):
     WRITE = "package.write"
     PACKAGE_MISSING = "record.package-missing"
     SOURCE = "record.source"
+    NO_PART = "release.no-part"
 
 
 def _plan_steps(context: LocalContext) -> dict[Any, Step]:
@@ -272,3 +281,57 @@ def _source(
 def _tag(git: Git, folder: Path, commit: str) -> str | None:
     tags = git.tags_at(folder, commit)
     return tags[0] if isinstance(tags, tuple) and tags else None
+
+
+# --- a release ---
+
+
+def run_release(step: ReleaseStep, context: LocalContext) -> Result[None]:
+    workspace = context.info.workspace
+    expected = expected_release(step.project, step.version, step.published, step.variants)
+    if expected.value is None:
+        return Result.failure(replace(d, step=step.key) for d in expected.errors)
+    records: list[Record] = []
+    archives: dict[str, Path] = {}  # by name: where a variant's part has it
+    for variant in step.variants:
+        file = workspace / release_folder(variant) / record_file_name(step.project, step.version, variant.name)
+        if not file.is_file():
+            continue
+        read = record_from_data(json.loads(file.read_text(encoding="utf-8")))
+        if read.value is None:
+            return Result.failure(replace(d, step=step.key, message=f"{file}: {d.message}") for d in read.errors)
+        records.append(read.value)
+        for repo, built in read.value.packages.items():
+            archives.setdefault(built.archive, workspace / release_folder(variant) / repo / built.archive)
+    if not records:
+        return _error(
+            step,
+            LocalReleaseCode.NO_PART,
+            f"no variant's part of {step.project} {step.version} in {workspace / 'release'}",
+            hint="run the release-manifest step of a variant first",
+        )
+
+    def sha256_of(archive: str) -> str | None:
+        path = archives.get(archive)
+        return file_sha256(path) if path is not None and path.is_file() else None
+
+    merged = merge(expected.value, records, Where.LOCAL, partial=True, sha256_of=sha256_of)
+    diagnostics = tuple(replace(d, step=step.key) for d in merged.diagnostics)
+    if merged.value is None:
+        return Result.failure(diagnostics)
+    out = workspace / step.folder
+    try:
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        for name, path in archives.items():
+            shutil.copyfile(path, out / name)
+        data = json.dumps(manifest_data(merged.value), indent=2) + "\n"
+        (out / merged.value.file_name).write_text(data, encoding="utf-8")
+    except OSError as e:
+        return _error(step, LocalReleaseCode.WRITE, f"cannot write the release in {out}: {e}")
+    count = len(merged.value.variants)
+    context.output(f"{out}: {merged.value.file_name}, {len(archives)} archives")
+    partial = " (a partial release)" if merged.value.missing else ""
+    context.output(f"{count} of {len(expected.value.variants)} variants{partial}")
+    return Result.success(None, diagnostics)

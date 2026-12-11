@@ -27,8 +27,8 @@ builder requires that no repository is in, something published by a project with
 recorded (``Recipe.published``, with the repositories each is built against) and makes, per variant, the steps of the
 variant's part of the release (``domain.packaging``), tagged ``release``: the package of each published repository
 the variant makes (``package/<name>``, after its build), then the variant's part of the release manifest, its record
-(``release-manifest``). The release itself,
-of every variant's record, is the release store's.
+(``release-manifest``); then, common, the release made of every variant's part (``release``, in
+``<workspace>/release/<project>-<version>``).
 """
 
 from collections.abc import Sequence
@@ -42,7 +42,15 @@ from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import THE_PROJECT, BuildSource, FromCheckout
 from csorchestrator.domain.package import Package, Published, Use
-from csorchestrator.domain.packaging import PACKAGE_PREFIX, RECORD_ID, PackageStep, RecordStep, SourceOf
+from csorchestrator.domain.packaging import (
+    PACKAGE_PREFIX,
+    RECORD_ID,
+    RELEASE_ID,
+    PackageStep,
+    RecordStep,
+    ReleaseStep,
+    SourceOf,
+)
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.release import expected_release, system_of
@@ -246,6 +254,9 @@ class Project:
         if self.version is None:
             names = ", ".join(p.repo for p in published)
             raise ProjectError(f"{self.name}: publishes {names} and has no version (Project(..., version=...))")
+        folder = f"{self.name}-{self.version}"
+        if any(v.name == folder for v in self._variants):
+            raise ProjectError(f"{self.name}: the release folder {folder!r} is a variant's: another name or version")
         expected = expected_release(self.name, self.version, published, self._variants)
         if expected.value is None:
             error = expected.errors[0]
@@ -287,6 +298,17 @@ class Project:
                     cscmake=cscmake,
                 )
             )
+        steps.append(
+            ReleaseStep(
+                id=RELEASE_ID,
+                title=f"release {self.name} {self.version}",
+                tags=tags,
+                project=self.name,
+                version=self.version,
+                published=published,
+                variants=self._variants,
+            )
+        )
         return steps
 
     def _in(self, folders: Sequence[PurePosixPath]) -> tuple[str, ...]:

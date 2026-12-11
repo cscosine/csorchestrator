@@ -14,11 +14,11 @@ from csorchestrator.domain.cscmake_build import (
     name_sources,
 )
 from csorchestrator.domain.package import Package, Published, Use
-from csorchestrator.domain.packaging import PackageStep, RecordStep, SourceOf
+from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, SourceOf
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
-from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
@@ -148,6 +148,24 @@ def test_a_record_needs_its_variants_packages_and_names_every_source() -> None:
     assert record.sources == tuple(SourceOf(name, name) for name in (CSCMAKE, "eigen3", "fmt", "fmt-eigen", "data"))
     assert record.cscmake == CSCMAKE and not record.in_graph
     assert record.file == PurePosixPath("release", LINUX.name, f"libs-1.2.0-{LINUX.name}.csOrchestratorManifestPart")
+
+
+def test_the_release_last_after_every_variants_part() -> None:
+    p = _libs_in(LINUX, MAC)
+    release = p.steps()[-1]
+    assert isinstance(release, ReleaseStep) and release.scope == COMMON and release.needs == ("release-manifest",)
+    assert (release.folder, release.variants) == (PurePosixPath("release/libs-1.2.0"), (LINUX, MAC))
+    assert release.tags == {ProjectTag.RELEASE}
+    assert release.published == p.published() and not release.in_graph
+    plan = make_plan(name_sources(p.steps(), "libs"), ALL).value
+    assert plan is not None and plan.entries[-1].step == release  # after both variants' parts
+
+
+def test_a_release_folder_named_as_a_variant() -> None:
+    p = _project(variants=(Variant("libs-1.2.0"),))
+    p.repo("data", ref="main")
+    p.self_repo().build(_Script(requires=())).publish()
+    _compiled_mistake(p, "the release folder 'libs-1.2.0' is a variant's")
 
 
 def test_the_projects_own_source_in_a_record_and_its_package() -> None:

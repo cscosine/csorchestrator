@@ -98,7 +98,8 @@ foundation    file system, git, hashing, processes
 - A release (`domain.release`): `Expected` from the recipe, a `Record` per variant, `merge` into the `Manifest`.
   A variant's part (`domain.packaging`, made by the project API when something is published): `PackageStep`
   (its build's `Step.installed()` as a deterministic tar.gz, `backends.local_release`; group `package`) and
-  `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`), in `<workspace>/release/<variant>`; the GitHub handlers write nothing until S3f.
+  `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`), then `ReleaseStep` (`release`,
+  common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub release), in `<workspace>/release/<variant>`; the GitHub handlers write nothing until S3f.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

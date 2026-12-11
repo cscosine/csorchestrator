@@ -137,7 +137,7 @@ class Record:
 
     @property
     def file_name(self) -> str:
-        return f"{self.project}-{self.version}-{self.variant}{RECORD_SUFFIX}"
+        return record_file_name(self.project, self.version, self.variant)
 
 
 @dataclass(frozen=True)
@@ -169,6 +169,10 @@ class Manifest:
 
 def manifest_file_name(project: str, version: str) -> str:
     return f"{project}-{version}{MANIFEST_SUFFIX}"
+
+
+def record_file_name(project: str, version: str, variant: str) -> str:
+    return f"{project}-{version}-{variant}{RECORD_SUFFIX}"
 
 
 def system_of(variant: Variant) -> str:

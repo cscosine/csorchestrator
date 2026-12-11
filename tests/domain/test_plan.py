@@ -341,3 +341,14 @@ def test_a_large_recipe_is_planned_at_once() -> None:
     plan = make_plan(steps, ALL).value
     assert plan is not None and len(plan.selected) == len(steps)
     assert time.perf_counter() - started < 3  # quadratic, it took about 15 s
+
+
+def test_a_common_step_needing_an_id_of_the_variants_steps_comes_after_every_one() -> None:
+    """A release after every variant's part; a step of a variant never needs another variant's."""
+    a, b = PerVariant(Variant("a")), PerVariant(Variant("b"))
+    steps = [Step(id="release", needs=("part",)), Step(id="part", scope=a), Step(id="part", scope=b)]
+    ordered = run_order(steps).value
+    assert ordered is not None and [s.key for s in ordered][-1] == StepKey("release")
+    assert make_plan(steps, ALL).ok
+    other = make_plan([Step(id="x", scope=a, needs=("only-b",)), Step(id="only-b", scope=b)], ALL)
+    assert [d.code for d in other.errors] == [PlanCode.STEP_NEEDS_UNKNOWN]

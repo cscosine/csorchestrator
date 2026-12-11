@@ -19,10 +19,11 @@ from csorchestrator.backends.local_release import (
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished
 from csorchestrator.domain.package import Package
-from csorchestrator.domain.plan import make_plan
+from csorchestrator.domain.plan import SkipReason, make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
-from csorchestrator.domain.profile import Profile, Selection, TagTarget
-from csorchestrator.domain.release import Where, record_from_data
+from csorchestrator.domain.profile import Profile, Selection, StepTarget, TagTarget
+from csorchestrator.domain.release import ReleaseCode, Where, manifest_from_data, record_from_data
+from csorchestrator.domain.scope import Variant
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
 from csorchestrator.toolbox import cscmake
@@ -32,8 +33,11 @@ LINUX = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Co
 RELEASE_ONLY = Profile(name="release", selections=(Selection(target=TagTarget(ProjectTag.RELEASE)),))
 
 
-def _project(*, fmt_version: str | None = None) -> Project:
-    p = Project("libs", variants=(LINUX,), git="https://example.com/org", version="1.2.0")
+CLANG = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.CLANG, Generator.NINJA)
+
+
+def _project(*, fmt_version: str | None = None, variants: tuple[Variant, ...] = (LINUX,)) -> Project:
+    p = Project("libs", variants=variants, git="https://example.com/org", version="1.2.0")
     p.repo("csCMake", ref="v1.4.0", folder=cscmake.FOLDER)
     p.repo("eigen3", ref="v5").build(cscmake.CsCMake(RELEASE)).publish(Package.HEADERS)
     p.repo("fmt", ref="v12").build(cscmake.CsCMake(DEBUG, RELEASE)).publish(version=fmt_version)
@@ -73,10 +77,10 @@ def _installed(workspace: Path, *, fmt_configurations: tuple[str, ...] = ("debug
     _write(install / "fmt/lib/libfmt.a", "lib")
 
 
-def _run(workspace: Path, project: Project) -> list[object]:
+def _run(workspace: Path, project: Project, off: tuple[Variant, ...] = ()) -> list[object]:
     backend = make_backend(BackendKind.LOCAL, ()).value
     assert backend is not None
-    plan = make_plan(name_sources(project.steps(), "libs"), RELEASE_ONLY)
+    plan = make_plan(name_sources(project.steps(), "libs"), RELEASE_ONLY, off=dict.fromkeys(off, SkipReason.NOT_HERE))
     assert plan.value is not None, plan.errors
     bus = EventBus()
     events: list[object] = []
@@ -89,6 +93,50 @@ def _status(events: list[object]) -> tuple[Status, list[str]]:
     finished = events[-1]
     assert isinstance(finished, RunFinished)
     return finished.status, [d.code for e in events if isinstance(e, StepFinished) for d in e.diagnostics]
+
+
+def _workspace(tmp_path: Path) -> Path:
+    workspace = tmp_path / "ws"
+    for folder in ("csCMake", "src/eigen3", "src/fmt"):
+        _repository(workspace / folder)
+    _installed(workspace)
+    return workspace
+
+
+def test_a_release_of_the_variants_built_here(tmp_path: Path) -> None:
+    """The other variant not built here: a partial release, a warning; the folder holds what a GitHub release's
+    assets would."""
+    workspace = _workspace(tmp_path)
+    assert _status(_run(workspace, _project(variants=(LINUX, CLANG)), off=(CLANG,))) == (
+        Status.SUCCESS,
+        [ReleaseCode.VARIANT_MISSING],
+    )
+    folder = workspace / "release" / "libs-1.2.0"
+    manifest = manifest_from_data(json.loads((folder / "libs-1.2.0.csOrchestratorManifest").read_text())).value
+    assert manifest is not None and manifest.missing == (CLANG.name,) and list(manifest.variants) == [LINUX.name]
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [
+            "libs-1.2.0.csOrchestratorManifest",
+            "libs-1.2.0-eigen3-5.0.1-linux.tar.gz",
+            f"libs-1.2.0-fmt-12.1.0-{LINUX.name}.tar.gz",
+        ]
+    )
+    (folder / "stale.tar.gz").write_text("from an earlier release")
+    _run(workspace, _project(variants=(LINUX, CLANG)), off=(CLANG,))
+    assert not (folder / "stale.tar.gz").exists()  # made again whole
+
+
+def test_a_release_with_no_part_built(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    profile = Profile(name="release", selections=(Selection(target=StepTarget("release")),))
+    backend = make_backend(BackendKind.LOCAL, ()).value
+    plan = make_plan(name_sources(_project().steps(), "libs"), profile).value
+    assert backend is not None and plan is not None
+    bus = EventBus()
+    events: list[object] = []
+    bus.subscribe(events.append)
+    Executor(plan=plan, backend=backend, bus=bus, workspace=workspace).run()
+    assert _status(events) == (Status.FAILED, [LocalReleaseCode.NO_PART])
 
 
 def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
