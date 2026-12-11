@@ -429,6 +429,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `generate github` builds an `orin` variant on the arm64 image of its Ubuntu (`ubuntu-22.04-arm`,
   `ubuntu-24.04-arm`), tests included: those machines have the Orin's instructions. The GitHub smoke workflow builds
   one (csCMake `v1.4.0-rc2`).
+- S3a: `Repo.depends_on(..., use=Use.TEST)`: a dependency for a repository's tests only (Catch2), built first as any
+  other, and not one its consumers need (`Use.BUILD`, the default: they need it too); one call per use. A published
+  repository depending on one that is not, for its tests too, is an error when the release is made.
 
 ## v0.1.5 (2026-12-02)
 

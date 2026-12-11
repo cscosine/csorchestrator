@@ -6,6 +6,8 @@ steps of the domain::
     eigen = p.repo("eigen3", ref="v5.0.1").build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+    catch2 = p.repo("Catch2", ref="v3.16.1").build(CsCMake(DEBUG, RELEASE)).publish()
+    p.repo("CLI11", ref="v2.7.2").build(CsCMake(RELEASE)).depends_on(catch2, use=Use.TEST).publish(Package.HEADERS)
 
     def create_recipe() -> Recipe:
         return p.recipe()
@@ -14,6 +16,7 @@ What it compiles to: a checkout per repository (its name, in ``<workspace>/src/<
 per variant, the build step of each built repository (``build/<name>``), made by the ``Builder`` it names
 (``toolbox.cscmake.CsCMake``), needing the builds of what it depends on and the repositories in the folders its
 builder requires (csCMake's: ``<workspace>/csCMake``; csCMake is a repository as any other, checked out, not built);
+a dependency for the tests only (``Use.TEST``) is built first as well, and is not one its consumers need;
 in the order the repositories are declared. The project's own
 source (``self_repo``) is built in place. The steps are tagged by kind (``ProjectTag``) for the profiles, and mix with
 steps written by hand (``recipe(steps=...)``; ``Repo.checkout_id`` / ``build_id`` to name them as needs).
@@ -21,7 +24,8 @@ steps written by hand (``recipe(steps=...)``; ``Repo.checkout_id`` / ``build_id`
 A mistake is a ``ProjectError`` when it is made (a repository declared twice, built twice, a dependency on another
 project's repository) or when the project is compiled (a dependency on a repository not built, a cycle, a folder a
 builder requires that no repository is in). Publishing
-is recorded (``Recipe.published``), its effect, the release, comes with the release store (S6).
+is recorded (``Recipe.published``, with each package's dependencies by use), its effect, the release, comes with the
+release store (S3).
 """
 
 from collections.abc import Sequence
@@ -34,7 +38,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import THE_PROJECT, BuildSource, FromCheckout
-from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.package import Package, Published, Use
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.scope import Variant
@@ -87,7 +91,8 @@ class Repo:
         self._source = source
         self._checkout = checkout
         self._builder: Builder | None = None
-        self._depends_on: list[Repo] = []
+        self._depends_on: list[Repo] = []  # every one, in the order said
+        self._uses: dict[int, Use] = {}  # by id of the repository depended on
         self._published: Package | None = None
 
     @property
@@ -110,16 +115,24 @@ class Repo:
         self._builder = builder
         return self
 
-    def depends_on(self, *repos: "Repo") -> "Repo":
-        """Its builds need theirs (the same variant): built after them, against their install."""
+    def depends_on(self, *repos: "Repo", use: Use = Use.BUILD) -> "Repo":
+        """Its builds need theirs (the same variant): built after them, against their install; ``use``: to be built
+        against (its consumers need them too), or for its tests only (``Use.TEST``). One call per use."""
         for repo in repos:
             if repo._project is not self._project:
                 raise ProjectError(f"{self.name}: depends on {repo.name}, a repository of another project")
             if repo is self:
                 raise ProjectError(f"{self.name}: depends on itself")
-            if repo not in self._depends_on:
+            said = self._uses.get(id(repo))
+            if said is not None and said is not use:
+                raise ProjectError(f"{self.name}: depends on {repo.name} for {said.value} and for {use.value}")
+            if said is None:
                 self._depends_on.append(repo)
+                self._uses[id(repo)] = use
         return self
+
+    def _dependencies(self, use: Use) -> tuple[str, ...]:
+        return tuple(r.name for r in self._depends_on if self._uses[id(r)] is use)
 
     def publish(self, package: Package = Package.BINARIES) -> "Repo":
         """In the project's release, as ``package``; a repository not published is built and used, not released."""
@@ -217,7 +230,11 @@ class Project:
 
     def published(self) -> tuple[Published, ...]:
         self._check()
-        return tuple(Published(r.name, r._published) for r in self._repos if r._published is not None)
+        return tuple(
+            Published(r.name, r._published, r._dependencies(Use.BUILD), r._dependencies(Use.TEST))
+            for r in self._repos
+            if r._published is not None
+        )
 
     def recipe(
         self,

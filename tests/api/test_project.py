@@ -13,7 +13,7 @@ from csorchestrator.domain.cscmake_build import (
     FromCheckout,
     name_sources,
 )
-from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.package import Package, Published, Use
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
@@ -83,8 +83,22 @@ def test_the_recipe_records_what_is_published_and_adds_steps_by_hand() -> None:
     assert recipe.published == (
         Published("eigen3", Package.HEADERS),
         Published("fmt", Package.BINARIES),
-        Published("fmt-eigen", Package.HEADERS),
+        Published("fmt-eigen", Package.HEADERS, ("eigen3", "fmt")),
     )
+
+
+def test_a_dependency_for_the_tests_only() -> None:
+    """Built first as any dependency; recorded apart: its consumers do not need it."""
+    p = _project()
+    catch2 = p.repo("Catch2", ref="v3").build(CsCMake(DEBUG, RELEASE)).publish()
+    fmt = p.repo("fmt", ref="v12").build(CsCMake(DEBUG, RELEASE)).publish()
+    p.repo("spdlog", ref="v1").build(CsCMake(RELEASE)).depends_on(fmt).depends_on(catch2, use=Use.TEST).publish()
+    spdlog = next(b for b in _builds(p.steps()) if b.id == "build/spdlog")
+    assert spdlog.needs[-2:] == ("build/fmt", "build/Catch2")  # both built first
+    assert p.recipe().published[2] == Published("spdlog", Package.BINARIES, ("fmt",), ("Catch2",))
+    with pytest.raises(ProjectError, match="spdlog2: depends on fmt for build and for test"):
+        p.repo("spdlog2", ref="v1").depends_on(fmt).depends_on(fmt, use=Use.TEST)
+    p.repo("spdlog3", ref="v1").depends_on(fmt, fmt)  # said again for the same use: once
 
 
 def test_a_repository_not_built_is_only_checked_out() -> None:
