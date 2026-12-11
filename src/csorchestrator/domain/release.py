@@ -1,7 +1,7 @@
 """A release (plan S3): one manifest per release, made of one record per variant.
 
 - ``Expected``: what the recipe says a release holds, known before anything is built: its packages (kind, the
-  packages each depends on, for building and for its tests only) and its variants.
+  packages each is built against: its consumers need them too) and its variants.
 - ``Record``: what one variant's build made: where, when and with what it was built, the sources (ref, commit, local
   changes) and per package its version, configurations, archive and sha256. Written by the variant's build (a file
   of the workspace locally, an artifact in CI), the same code in both.
@@ -57,12 +57,11 @@ class Where(Enum):
 
 @dataclass(frozen=True)
 class PackageSpec:
-    """A package as the recipe says it: its kind, the packages of the release it needs (to be built against, and only
-    for its tests)."""
+    """A package as the recipe says it: its kind, the packages of the release it is built against (its consumers need
+    them too, and theirs: transitively). Those for its tests only are not here: no consumer needs them."""
 
     kind: Package
     depends: tuple[str, ...] = ()
-    test_depends: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -157,8 +156,7 @@ def expected_release(
     project: str, version: str, published: Sequence[Published], variants: Sequence[str]
 ) -> Result[Expected]:
     """The expected contents of a release of the recipe's ``published`` repositories, built in ``variants``. A
-    published repository depending on one not published is an error (for its tests too: a consumer building it
-    again would not find it)."""
+    published repository built against one not published is an error: its consumers would not find it."""
     names = {p.repo for p in published}
     errors = [
         Diagnostic.error(
@@ -167,12 +165,12 @@ def expected_release(
             hint=f"publish {d} too (Repo.publish)",
         )
         for p in published
-        for d in (*p.depends, *p.test_depends)
+        for d in p.depends
         if d not in names
     ]
     if errors:
         return Result.failure(errors)
-    packages = {p.repo: PackageSpec(p.package, p.depends, p.test_depends) for p in published}
+    packages = {p.repo: PackageSpec(p.package, p.depends) for p in published}
     return Result.success(Expected(project, version, packages, tuple(dict.fromkeys(variants))))
 
 
@@ -355,8 +353,7 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
         "version": expected.version,
         "store": manifest.store.value,
         "packages": {
-            name: {"kind": spec.kind.value, "depends": list(spec.depends), "test_depends": list(spec.test_depends)}
-            for name, spec in expected.packages.items()
+            name: {"kind": spec.kind.value, "depends": list(spec.depends)} for name, spec in expected.packages.items()
         },
         "expected_variants": list(expected.variants),
         "variants": {variant: _variant_part(record) for variant, record in manifest.variants.items()},
@@ -413,11 +410,7 @@ def manifest_from_data(data: object) -> Result[Manifest]:
         _schema(found, RELEASE_SCHEMA)
         project, version = _text(found, "project"), _text(found, "version")
         packages = {
-            name: PackageSpec(
-                _enum(Package, _text(spec, "kind")),
-                _texts(spec, "depends"),
-                _texts(spec, "test_depends"),
-            )
+            name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"))
             for name, spec in _mappings(found, "packages").items()
         }
         expected = Expected(project, version, packages, _texts(found, "expected_variants"))

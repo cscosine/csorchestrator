@@ -24,8 +24,8 @@ steps written by hand (``recipe(steps=...)``; ``Repo.checkout_id`` / ``build_id`
 A mistake is a ``ProjectError`` when it is made (a repository declared twice, built twice, a dependency on another
 project's repository) or when the project is compiled (a dependency on a repository not built, a cycle, a folder a
 builder requires that no repository is in). Publishing
-is recorded (``Recipe.published``, with each package's dependencies by use), its effect, the release, comes with the
-release store (S3).
+is recorded (``Recipe.published``, with the repositories each is built against), its effect, the release, comes with
+the release store (S3).
 """
 
 from collections.abc import Sequence
@@ -231,9 +231,7 @@ class Project:
     def published(self) -> tuple[Published, ...]:
         self._check()
         return tuple(
-            Published(r.name, r._published, r._dependencies(Use.BUILD), r._dependencies(Use.TEST))
-            for r in self._repos
-            if r._published is not None
+            Published(r.name, r._published, r._dependencies(Use.BUILD)) for r in self._repos if r._published is not None
         )
 
     def recipe(

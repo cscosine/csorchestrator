@@ -19,17 +19,16 @@ class Use(Enum):
     consumers need."""
 
     BUILD = "build"
-    """To be built against: its consumers need it too (a package of a release: its ``depends``)."""
+    """To be built against: its consumers need it too, transitively (a package of a release: its ``depends``)."""
     TEST = "test"
-    """For its tests only: its consumers do not (a package of a release: its ``test_depends``)."""
+    """For its tests only: its consumers do not (not in its package's ``depends``; it need not be published)."""
 
 
 @dataclass(frozen=True)
 class Published:
-    """A repository the project releases: its name, the kind of its package, the repositories of the project it
-    depends on (``Repo.depends_on``): to be built against, and for its tests only."""
+    """A repository the project releases: its name, the kind of its package, the repositories of the project it is
+    built against (``Repo.depends_on``, ``Use.BUILD``: its consumers need them too)."""
 
     repo: str
     package: Package
     depends: tuple[str, ...] = ()
-    test_depends: tuple[str, ...] = ()

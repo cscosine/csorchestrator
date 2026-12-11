@@ -70,13 +70,6 @@ def test_the_expected_contents_come_from_the_recipe() -> None:
     assert expected.packages["fmt-eigen"].depends == ("eigen3", "fmt")
     alone = expected_release("tpbl", "0.2.0", PUBLISHED[2:], (LINUX,))
     assert _codes(alone) == [ReleaseCode.UNPUBLISHED_DEPENDENCY] * 2  # its consumers would not find them
-    tested = Published("CLI11", Package.HEADERS, test_depends=("Catch2",))
-    with_tests = expected_release("tpbl", "0.2.0", (*PUBLISHED, tested), (LINUX,))
-    assert _codes(with_tests) == [ReleaseCode.UNPUBLISHED_DEPENDENCY]  # for its tests too
-    catch2 = Published("Catch2", Package.BINARIES)
-    found = expected_release("tpbl", "0.2.0", (*PUBLISHED, catch2, tested), (LINUX,)).value
-    assert found is not None and found.packages["CLI11"].test_depends == ("Catch2",)
-    assert found.packages["CLI11"].depends == ()
 
 
 def test_the_records_merged_into_the_manifest() -> None:

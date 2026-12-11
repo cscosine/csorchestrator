@@ -95,7 +95,9 @@ def test_a_dependency_for_the_tests_only() -> None:
     p.repo("spdlog", ref="v1").build(CsCMake(RELEASE)).depends_on(fmt).depends_on(catch2, use=Use.TEST).publish()
     spdlog = next(b for b in _builds(p.steps()) if b.id == "build/spdlog")
     assert spdlog.needs[-2:] == ("build/fmt", "build/Catch2")  # both built first
-    assert p.recipe().published[2] == Published("spdlog", Package.BINARIES, ("fmt",), ("Catch2",))
+    assert p.recipe().published[2] == Published(
+        "spdlog", Package.BINARIES, ("fmt",)
+    )  # Catch2: for its tests, not its consumers
     with pytest.raises(ProjectError, match="spdlog2: depends on fmt for build and for test"):
         p.repo("spdlog2", ref="v1").depends_on(fmt).depends_on(fmt, use=Use.TEST)
     p.repo("spdlog3", ref="v1").depends_on(fmt, fmt)  # said again for the same use: once
