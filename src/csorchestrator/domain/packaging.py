@@ -188,13 +188,15 @@ class RecordStep(Step):
 
 @dataclass(frozen=True, kw_only=True)
 class ReleaseStep(Step):
-    """The release ``project`` ``version`` of the ``published`` repositories, built in ``variants``: made of the
-    variants' parts (``release-manifest``, each a need), in ``release/<project>-<version>``."""
+    """The release ``project`` ``version`` of the ``published`` repositories, built in ``variants`` against
+    ``providers`` (name, version): made of the variants' parts (``release-manifest``, each a need), in
+    ``release/<project>-<version>``."""
 
     project: str
     version: str
     published: tuple[Published, ...]
     variants: tuple[Variant, ...]
+    providers: tuple[tuple[str, str], ...] = ()
 
     in_graph = False
 

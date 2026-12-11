@@ -100,10 +100,77 @@ def match(candidate: Platform, target: Platform) -> Match | None:
     return Match.FALLBACK if candidate.architecture_variant is ArchitectureVariant.GENERIC else None
 
 
-def best_match(candidates: Sequence[Platform], target: Platform) -> Platform | None:
-    """The candidate that fits ``target`` best: the exact one, else the generic one of its family, else none (a
-    consumer's variant choosing a provider's package)."""
-    fitting = [(m, c) for c in candidates if (m := match(c, target)) is not None]
-    exact = [c for m, c in fitting if m is Match.EXACT]
-    ranked = exact or [c for _, c in fitting]
-    return ranked[0] if ranked else None
+class Difference(Enum):
+    """How a provider's package of another variant than the consumer's still fits it (``compatible``), in the order
+    a difference weighs: a package without any is the consumer's own variant's."""
+
+    GENERIC = "generic"
+    """The generic code of the consumer's family (an ``orin`` consumer): it runs, untuned."""
+    COMPILER = "compiler"
+    """Another compiler of the same C++ library (gcc and clang on Linux: libstdc++; MSVC and clang-cl: MSVC's)."""
+    COMPILER_VERSION = "compiler-version"
+    """An older MSVC than the consumer's (binary compatible from 2015 on), or another of the same compiler."""
+    GENERATOR = "generator"
+    """Another generator: what is installed does not depend on it (the configurations are checked apart)."""
+
+
+_RUNTIME = {
+    Compiler.GCC: "libstdc++",
+    Compiler.CLANG: "libstdc++",
+    Compiler.APPLE_CLANG: "libc++",
+    Compiler.MSVC: "msvc",
+    Compiler.MSVC_CLANG: "msvc",
+}
+"""The C++ library a compiler's code links (csCMake's: clang on Linux with libstdc++)."""
+
+_MSVC_YEAR = {
+    CompilerVersion.MSVC_2022: 2022,
+    CompilerVersion.MSVC_2026: 2026,
+    Generator.VISUAL_STUDIO_2022: 2022,
+    Generator.VISUAL_STUDIO_2026: 2026,
+}
+
+
+def _msvc_year(platform: Platform) -> int | None:
+    """The MSVC of a Windows platform, when it says it (its compiler version, else its Visual Studio)."""
+    return _MSVC_YEAR.get(platform.compiler_version) or _MSVC_YEAR.get(platform.generator)
+
+
+def compatible(candidate: Platform, target: Platform) -> tuple[Difference, ...] | None:
+    """Whether a package built for ``candidate`` fits a consumer built for ``target``, and how it differs from it;
+    ``None``: it does not (another OS, OS version or architecture; made for another machine; another C++ library; a
+    newer MSVC than the consumer's)."""
+    if (candidate.host, candidate.os_version, candidate.architecture) != (
+        target.host,
+        target.os_version,
+        target.architecture,
+    ):
+        return None
+    tuned = candidate.architecture_variant
+    if tuned != target.architecture_variant and tuned is not ArchitectureVariant.GENERIC:
+        return None
+    if _RUNTIME[candidate.compiler] != _RUNTIME[target.compiler]:
+        return None
+    built, using = _msvc_year(candidate), _msvc_year(target)
+    if built is not None and using is not None and built > using:
+        return None
+    found = [
+        (Difference.GENERIC, tuned != target.architecture_variant),
+        (Difference.COMPILER, candidate.compiler != target.compiler),
+        (Difference.COMPILER_VERSION, (candidate.compiler_version, built) != (target.compiler_version, using)),
+        (Difference.GENERATOR, candidate.generator != target.generator),
+    ]
+    return tuple(d for d, differs in found if differs)
+
+
+def most_compatible(
+    candidates: Sequence[tuple[str, Platform]], target: Platform
+) -> tuple[str, tuple[Difference, ...]] | None:
+    """The candidate (by name) whose package fits ``target`` best, and how it differs: without the weightiest
+    difference (``Difference``'s order) if one can, then without the next, and so on; among equals the first.
+    ``None``: none fits (a consumer's variant choosing a provider's package)."""
+    fitting = [(name, d) for name, platform in candidates if (d := compatible(platform, target)) is not None]
+    if not fitting:
+        return None
+    order = list(Difference)
+    return min(fitting, key=lambda found: [d in found[1] for d in order])

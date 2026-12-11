@@ -467,6 +467,20 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   Where the release is, for now: a folder of this machine, `[providers.<name>] folder = "..."` in
   `cs-workspace.local.toml` (a warning in every run; a generated workflow never has it); the download of a GitHub
   release with S3g.
+- S3e: provider chains. A release's manifest records its providers (name, version), the provider packages each
+  package is built against, and each variant's platform. One `provide` step per variant (instead of one per provider)
+  resolves the whole chain: a provider's providers are reached recursively, each in the version its consumer's release
+  names; two versions of one provider (the recipe's against the chain's, or two paths) are refused, each trail named;
+  a package reached by several paths is unpacked once; one package name in two providers is refused. A provider's
+  variant: the consumer's own, else the most compatible one (same OS, version and architecture; its architecture
+  variant, else generic; a compiler of the same C++ library: gcc / clang on Linux, MSVC / clang-cl, an older MSVC for a
+  newer one; any generator), or the recipe's choice: `p.provider("csqt6", version=..., variant=function)`, the
+  provider's variants for one of the project, best first; declaring a provider reached only through the chain sets its
+  version and its variant there. The run says, per provider, the variant picked, why (this variant; the most
+  compatible, with each difference; the recipe's choice) and the trail that reached it (`csqt6 6.11.1: <variant> (the
+  most compatible: another compiler), from the recipe -> csfoundation 0.1.0 (csVisOpenGL)`), then a line per package.
+  Every provider of the chain needs its `[providers.<name>] folder` until S3g; a declared provider nothing reaches and
+  a folder no provider reaches are warnings.
 
 ## v0.1.5 (2026-12-02)
 

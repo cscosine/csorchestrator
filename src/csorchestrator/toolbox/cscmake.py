@@ -67,23 +67,6 @@ def variant(
     return Variant("-".join((SCHEMA, *(p.value for p in parts))), platform)
 
 
-def generic_twin(of: Variant) -> Variant | None:
-    """The variant of ``of``'s family made for every machine of its architecture (``generic``); ``None``: ``of`` is
-    the generic one, or only a name. A consumer's ``orin`` build takes a provider's package of it when there is no
-    ``orin`` one."""
-    platform = of.platform
-    if platform is None or platform.architecture_variant is ArchitectureVariant.GENERIC:
-        return None
-    return variant(
-        platform.host,
-        platform.os_version,
-        platform.architecture,
-        platform.compiler,
-        platform.generator,
-        compiler_version=platform.compiler_version,
-    )
-
-
 def default_variants(host: Host | None = None) -> tuple[Variant, ...]:
     """The variants a project builds unless it says otherwise, those of ``host`` only when given: Ubuntu 22.04 /
     24.04 / 26.04 (x64: Ninja Multi-Config, arm64: Ninja; gcc and clang), Windows (Visual Studio 2022 and 2026; MSVC

@@ -100,9 +100,11 @@ foundation    file system, git, hashing, processes
   is published): `PackageStep` (its build's `Step.installed()` as a deterministic tar.gz, `backends.local_release`;
   group `package`), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
   (`release`, common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub
-  release). A provider's packages: `domain.providing.ProvideStep` (`provide/<name>` per variant,
-  `backends.local_provide`: everything checked before anything is unpacked into `libs/<variant>/<package>`; its folder
-  from `[providers.<name>]`, `choose_providers` in `Session.steps`). The GitHub handlers write nothing until S3f / S3g.
+  release). The providers' packages: `domain.providing.ProvideStep` (`provide`, one per variant, every provider of the
+  recipe as a `ProviderRequest`); `providing.resolve` walks the chain (manifests through a reader: the store's), picks
+  each provider's variant (`platform.most_compatible`, or the recipe's `variant=` function) and says why with its trail
+  (`Picked.describe`); `backends.local_provide` reads the manifests from the `[providers.<name>]` folders
+  (`choose_providers` in `Session.steps`), checks every archive, then unpacks into `libs/<variant>/<package>`. The GitHub handlers write nothing until S3f / S3g.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

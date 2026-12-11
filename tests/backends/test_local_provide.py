@@ -16,7 +16,7 @@ from csorchestrator.domain.package import Package
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
-from csorchestrator.domain.providing import ProvideStep
+from csorchestrator.domain.providing import ProviderRequest, ProvideStep, ProvidingCode
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
@@ -25,9 +25,8 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
 from tests.backends.test_local_release import RELEASE_ONLY, _installed, _repository, _write
 
 LINUX = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
-ORIN = cscmake.variant(
-    Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.ARM64, Compiler.GCC, Generator.NINJA
-)  # only its name is used: a consumer variant with LINUX as its "twin"
+CLANG = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.CLANG, Generator.NINJA)
+ARM = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.ARM64, Compiler.GCC, Generator.NINJA)
 
 
 @pytest.fixture(scope="module")
@@ -67,20 +66,17 @@ def _provide(
     folder: Path | None,
     *packages: str,
     variant: Variant = LINUX,
-    candidates: tuple[str, ...] | None = None,
     configurations: tuple[Configuration, ...] = (),
     version: str = "1.2.0",
+    folders: tuple[tuple[str, Path], ...] = (),
 ) -> ProvideStep:
     return ProvideStep(
-        id="provide/libs",
+        id="provide",
         scope=PerVariant(variant),
-        provider="libs",
-        version=version,
-        packages=packages,
-        candidates=candidates or (variant.name,),
+        requests=(ProviderRequest("libs", version, packages),),
         system="linux",
         configurations_needed=configurations,
-        folder=folder,
+        folders=(*((("libs", folder),) if folder is not None else ()), *folders),
     )
 
 
@@ -101,16 +97,20 @@ def test_the_packages_named_and_theirs_unpacked_into_libs(release: Path, tmp_pat
     libs = workspace / "libs" / LINUX.name
     assert sorted(p.name for p in libs.iterdir()) == ["eigen3", "fmt", "fmt-eigen"]  # its dependencies too
     assert (libs / "fmt/lib/cmake/fmt/fmt-targets-debug.cmake").is_file() and (libs / "fmt" / PROVIDED).is_file()
-    assert lines[0] == f"fmt-eigen 1.0.1 (release): libs/{LINUX.name}/fmt-eigen, unpacked"
-    assert len(lines) == 3
+    assert lines[0] == f"libs 1.2.0: {LINUX.name} (this variant), from the recipe"  # what, why, the trail
+    assert lines[1] == f"  fmt-eigen 1.0.1 (release): libs/{LINUX.name}/fmt-eigen, unpacked"
+    assert len(lines) == 4
     again = _outcome(workspace, _provide(release, "fmt-eigen"))[2]
-    assert all(line.endswith("up to date") for line in again)
+    assert all(line.endswith("up to date") for line in again[1:])
 
 
-def test_an_orin_consumer_takes_the_generic_twin(release: Path, tmp_path: Path) -> None:
-    step = _provide(release, "fmt", variant=ORIN, candidates=("csv1-linux-orin-made-up", LINUX.name))
-    status, _, lines = _outcome(tmp_path / "consumer", step)
-    assert status is Status.SUCCESS and lines[0].endswith(f"(from {LINUX.name}, the generic twin)")
+def test_a_consumer_of_another_variant_takes_the_most_compatible(release: Path, tmp_path: Path) -> None:
+    """A folder no provider reaches: a warning (a misspelt name)."""
+    step = _provide(release, "fmt", variant=CLANG, folders=(("lisb", release),))
+    status, codes, lines = _outcome(tmp_path / "consumer", step)
+    assert status is Status.SUCCESS and codes == [ProvideCode.LOCAL_RELEASE, ProvideCode.FOLDER_UNUSED]
+    assert lines[0] == f"libs 1.2.0: {LINUX.name} (the most compatible: another compiler), from the recipe"
+    assert (tmp_path / "consumer" / "libs" / CLANG.name / "fmt" / PROVIDED).is_file()
 
 
 def test_every_problem_at_once_each_naming_its_package(release: Path, tmp_path: Path) -> None:
@@ -125,7 +125,7 @@ def test_every_problem_at_once_each_naming_its_package(release: Path, tmp_path: 
     step = _provide(copy, "nothere", "fmt", "eigen3", configurations=(DEBUG, RELEASE, paranoid))
     status, codes, _ = _outcome(tmp_path / "consumer", step)
     assert status is Status.FAILED
-    assert codes == [ProvideCode.PACKAGE_UNKNOWN, ProvideCode.CONFIGURATION, ProvideCode.ARCHIVE]
+    assert codes == [ProvidingCode.PACKAGE_UNKNOWN, ProvidingCode.CONFIGURATION, ProvideCode.ARCHIVE]
     assert not (tmp_path / "consumer" / "libs").exists()
 
 
@@ -134,10 +134,10 @@ def test_every_problem_at_once_each_naming_its_package(release: Path, tmp_path: 
     [
         (lambda release: _provide(None, "fmt"), ProvideCode.NO_SOURCE),
         (lambda release: _provide(release, "fmt", version="9.9.9"), ProvideCode.MANIFEST),  # no such manifest
-        (lambda release: _provide(release, "fmt", variant=ORIN), ProvideCode.VARIANT_MISSING),
+        (lambda release: _provide(release, "fmt", variant=ARM), ProvidingCode.VARIANT_MISSING),  # none fits
     ],
 )
-def test_a_release_that_cannot_be_read(release: Path, tmp_path: Path, step: object, code: ProvideCode) -> None:
+def test_a_release_that_cannot_be_read(release: Path, tmp_path: Path, step: object, code: str) -> None:
     status, codes, _ = _outcome(tmp_path / "consumer", step(release))  # type: ignore[operator]
     assert (status, codes) == (Status.FAILED, [code])
 

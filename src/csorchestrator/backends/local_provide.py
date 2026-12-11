@@ -1,10 +1,9 @@
-"""The local handler of ``ProvideStep``: a provider's release read from a folder of this machine.
+"""The local handler of ``ProvideStep``: the providers' releases read from folders of this machine.
 
-Everything is checked before anything is unpacked, and every problem reported at once, each naming its package: the
-manifest (of the provider and version asked), the release's variant (this one, else its generic twin), each package
-the recipe names and those it depends on (in the release, in the variant, with the configurations a multi-config
-consumer builds, its archive there with the sha256 of the manifest). Then each package into
-``<workspace>/libs/<variant>/<package>``, one line each; one already there from the same archive is left as it is.
+The chain resolved first (``providing.resolve``: every manifest read once, from its provider's folder; every archive
+checked, there with the sha256 of its manifest), every problem reported at once. Then a line per provider
+(its variant, why, the trail that reached it) and each package into ``<workspace>/libs/<variant>/<package>``, a line
+each; one already there from the same archive is left as it is.
 """
 
 import json
@@ -16,12 +15,10 @@ from pathlib import Path, PurePosixPath
 
 from csorchestrator.backends.local import LocalContext
 from csorchestrator.backends.local_release import file_sha256
-from csorchestrator.domain.claims import Claim, Folder
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.package import Package
-from csorchestrator.domain.providing import ProvideStep, libs_folder
-from csorchestrator.domain.release import Manifest, PackageBuilt, manifest_file_name, manifest_from_data
+from csorchestrator.domain.providing import ProvideStep, Unpack, libs_folder, resolve
+from csorchestrator.domain.release import Manifest, manifest_file_name, manifest_from_data
 from csorchestrator.domain.result import Result
 
 PROVIDED = ".csOrchestratorProvided"
@@ -32,139 +29,100 @@ class ProvideCode(StrEnum):
     NO_SOURCE = "provide.no-source"
     MANIFEST = "provide.manifest"
     OTHER_RELEASE = "provide.other-release"
-    VARIANT_MISSING = "provide.variant-missing"
-    PACKAGE_UNKNOWN = "provide.package-unknown"
-    PACKAGE_MISSING = "provide.package-missing"
-    CONFIGURATION = "provide.configuration"
     ARCHIVE = "provide.archive"
     LOCAL_RELEASE = "provide.local-release"
+    FOLDER_UNUSED = "provide.folder-unused"
     WRITE = "provide.write"
 
 
 def run_provide(step: ProvideStep, context: LocalContext) -> Result[None]:
-    what = f"{step.provider} {step.version}"
     variant = step.variant
     assert variant is not None  # validate says so before any run
-    if step.folder is None:
-        return _failure(
-            step,
-            ProvideCode.NO_SOURCE,
-            f"{what}: no release folder, and the download of its GitHub release is not there yet (S3g)",
-            hint=f'a release of your own: [providers.{step.provider}] folder = "..." in cs-workspace.local.toml',
+    resolved = resolve(step, lambda name, version: _manifest(step, name, version), lambda u: _archive(step, u))
+    if resolved.value is None:
+        return Result.failure(resolved.errors)
+    chain = resolved.value
+    warnings = list(resolved.warnings)
+    reached = {p.provider for p in chain.providers}
+    warnings += [
+        Diagnostic.warning(
+            ProvideCode.LOCAL_RELEASE,
+            f"{p.provider} {p.version} from {step.folder(p.provider)}: a release of this machine, not a published one",
+            step=step.key,
+            hint=f"for this machine only: [providers.{p.provider}] folder in cs-workspace.local.toml",
         )
-    manifest = _manifest(step, step.folder)
-    if manifest.value is None:
-        return Result.failure(manifest.errors)
-    chosen = next((c for c in step.candidates if c in manifest.value.variants), None)
-    if chosen is None:
-        variants = ", ".join(manifest.value.variants) or "none"
-        twin_too = " or of its generic twin" if len(step.candidates) > 1 else ""
-        return _failure(
-            step,
-            ProvideCode.VARIANT_MISSING,
-            f"{what} has no package of {variant.name}{twin_too}",
-            hint=f"its variants: {variants}",
+        for p in chain.providers
+    ]
+    warnings += [
+        Diagnostic.warning(
+            ProvideCode.FOLDER_UNUSED,
+            f"a release folder for {name}, which no provider of this build reaches",
+            step=step.key,
+            hint=f"[providers.{name}] in cs-workspace.local.toml: a provider's name, as its manifest says it",
         )
-    found = _packages(step, manifest.value, chosen, step.folder)
-    if isinstance(found, Result):
-        return found
-    local = Diagnostic.warning(
-        ProvideCode.LOCAL_RELEASE,
-        f"{what} from {step.folder}: a release of this machine, not a published one",
-        step=step.key,
-        hint=f"for this machine only: [providers.{step.provider}] folder in cs-workspace.local.toml",
-    )
-    twin = "" if chosen == variant.name else f" (from {chosen}, the generic twin)"
+        for name, _ in step.folders
+        if name not in reached
+    ]
+    for picked in chain.providers:
+        context.output(picked.describe())
     workspace = context.info.workspace
-    for name, built in found:
-        place = libs_folder(variant) / name
-        claimed = context.claim(Claim(Folder(place), f"{name} of {what}"))
-        if not claimed.ok:
-            return Result.failure(claimed.errors)
-        unpacked = _unpack(step.folder / built.archive, workspace / place, built.sha256)
+    for unpack in chain.packages:
+        place = libs_folder(variant) / unpack.name
+        folder = step.folder(unpack.provider)
+        assert folder is not None  # every manifest was read from one
+        unpacked = _unpack(folder / unpack.built.archive, workspace / place, unpack.built.sha256)
         if unpacked.value is None:
             return Result.failure(replace(d, step=step.key) for d in unpacked.errors)
         state = "unpacked" if unpacked.value else "up to date"
-        configurations = describe_configurations(built.configurations)
-        context.output(f"{name} {built.version} ({configurations}): {place}, {state}{twin}")
-    return Result.success(None, (local,))
+        configurations = describe_configurations(unpack.built.configurations)
+        context.output(f"  {unpack.name} {unpack.built.version} ({configurations}): {place}, {state}")
+    return Result.success(None, warnings)
 
 
-def _failure(step: ProvideStep, code: ProvideCode, message: str, hint: str | None = None) -> Result[None]:
-    return Result.failure([Diagnostic.error(code, message, step=step.key, hint=hint)])
-
-
-def _manifest(step: ProvideStep, folder: Path) -> Result[Manifest]:
-    file = folder / manifest_file_name(step.provider, step.version)
+def _manifest(step: ProvideStep, provider: str, version: str) -> Result[Manifest]:
+    """The manifest of ``provider`` ``version``, from its folder."""
+    folder = step.folder(provider)
+    if folder is None:
+        return _failure(
+            step,
+            ProvideCode.NO_SOURCE,
+            f"{provider} {version}: no release folder, and the download of its GitHub release is not there yet (S3g)",
+            hint=f'a release of your own: [providers.{provider}] folder = "..." in cs-workspace.local.toml',
+        )
+    file = folder / manifest_file_name(provider, version)
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        return _failure(step, ProvideCode.MANIFEST, f"cannot read the manifest {file}: {e}")  # type: ignore[return-value]
+        return _failure(step, ProvideCode.MANIFEST, f"cannot read the manifest {file}: {e}")
     read = manifest_from_data(data)
     if read.value is None:
         return Result.failure(
             replace(d, step=step.key, code=ProvideCode.MANIFEST, message=f"{file}: {d.message}") for d in read.errors
         )
-    if (read.value.project, read.value.version) != (step.provider, step.version):
-        return _failure(  # type: ignore[return-value]
+    if (read.value.project, read.value.version) != (provider, version):
+        return _failure(
             step,
             ProvideCode.OTHER_RELEASE,
-            f"{file} is the release {read.value.project} {read.value.version}, not {step.provider} {step.version}",
+            f"{file} is the release {read.value.project} {read.value.version}, not {provider} {version}",
         )
     return read
 
 
-def _packages(
-    step: ProvideStep, manifest: Manifest, chosen: str, folder: Path
-) -> list[tuple[str, PackageBuilt]] | Result[None]:
-    """The packages to unpack, those named first then what they depend on; or every problem found."""
-    problems: list[Diagnostic] = []
-    specs = manifest.expected.packages
+def _failure(step: ProvideStep, code: ProvideCode, message: str, hint: str | None = None) -> Result[Manifest]:
+    return Result.failure([Diagnostic.error(code, message, step=step.key, hint=hint)])
 
-    def error(code: ProvideCode, message: str, hint: str | None = None) -> None:
-        problems.append(Diagnostic.error(code, message, step=step.key, hint=hint))
 
-    for name in step.packages:
-        if name not in specs:
-            error(
-                ProvideCode.PACKAGE_UNKNOWN,
-                f"{name}: not a package of {step.provider} {step.version}",
-                hint="its packages: " + ", ".join(specs),
-            )
-    order: list[str] = []
-    waiting = [n for n in step.packages if n in specs]
-    while waiting:
-        name = waiting.pop(0)
-        if name not in order:
-            order.append(name)
-            waiting += [d for d in specs[name].depends if d in specs]
-    found: list[tuple[str, PackageBuilt]] = []
-    for name in order:
-        spec = specs[name]
-        part = chosen if spec.kind is Package.BINARIES else manifest.expected.headers_from.get(step.system)
-        record = manifest.variants.get(part) if part is not None else None
-        built = record.packages.get(name) if record is not None else None
-        if built is None:
-            where = chosen if spec.kind is Package.BINARIES else f"the {step.system} headers"
-            error(ProvideCode.PACKAGE_MISSING, f"{name}: no package in {where} of the release (a partial release)")
-            continue
-        missing = [c for c in step.configurations_needed if c not in built.configurations]
-        if spec.kind is Package.BINARIES and missing:
-            error(
-                ProvideCode.CONFIGURATION,
-                f"{name} {built.version} has no {describe_configurations(missing)} (it has"
-                f" {describe_configurations(built.configurations)}): a multi-config build configures every"
-                f" configuration it builds",
-                hint="build fewer configurations here, or release them in the provider",
-            )
-        archive = folder / built.archive
-        if not archive.is_file():
-            error(ProvideCode.ARCHIVE, f"{name}: {archive} is not there")
-        elif file_sha256(archive) != built.sha256:
-            error(ProvideCode.ARCHIVE, f"{name}: {archive} is not the archive of the manifest (its sha256 differs)")
-        else:
-            found.append((name, built))
-    return Result.failure(problems) if problems else found
+def _archive(step: ProvideStep, unpack: Unpack) -> list[Diagnostic]:
+    folder = step.folder(unpack.provider)
+    assert folder is not None  # its manifest was read from it
+    archive = folder / unpack.built.archive
+    what = f"{unpack.name} of {unpack.provider}"
+    if not archive.is_file():
+        return [Diagnostic.error(ProvideCode.ARCHIVE, f"{what}: {archive} is not there", step=step.key)]
+    if file_sha256(archive) != unpack.built.sha256:
+        message = f"{what}: {archive} is not the archive of the manifest (its sha256 differs)"
+        return [Diagnostic.error(ProvideCode.ARCHIVE, message, step=step.key)]
+    return []
 
 
 def _unpack(archive: Path, target: Path, sha256: str) -> Result[bool]:

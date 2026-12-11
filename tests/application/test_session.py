@@ -8,7 +8,7 @@ from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable
 from csorchestrator.domain.plan import Skipped, SkipReason
 from csorchestrator.domain.platform import Architecture, ArchitectureVariant, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import AllSteps, Profile, Selection
-from csorchestrator.domain.providing import ProvideStep, ProvidingCode
+from csorchestrator.domain.providing import ProviderRequest, ProvideStep
 from csorchestrator.domain.scope import PerVariant
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.profiles import LOCAL_FILE, ProfilesCode
@@ -154,30 +154,28 @@ def test_on_an_orin_the_generic_variants_run_when_chosen(tmp_path: Path) -> None
 
 
 def test_a_providers_release_folder_from_the_developers_file(tmp_path: Path) -> None:
-    """Relative to the file; for the run, never for a generated workflow; a folder of a provider the recipe has not,
-    an error."""
+    """Relative to the file; for the run, never for a generated workflow; every one, a provider of the chain's
+    too."""
     project = tmp_path / "project"
     project.mkdir()
-    (project / LOCAL_FILE).write_text('[providers.tpbl]\nfolder = "../tpbl/release/tpbl-1.0.0"\n', encoding="utf-8")
+    (project / LOCAL_FILE).write_text(
+        '[providers.tpbl]\nfolder = "../tpbl/release/tpbl-1.0.0"\n[providers.csqt6]\nfolder = "/r/csqt6"\n',
+        encoding="utf-8",
+    )
     variant = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
     provide = ProvideStep(
-        id="provide/tpbl",
+        id="provide",
         scope=PerVariant(variant),
-        provider="tpbl",
-        version="1.0.0",
-        packages=("fmt",),
-        candidates=(variant.name,),
+        requests=(ProviderRequest("tpbl", "1.0.0", ("fmt",)),),
         system="linux",
     )
     session = Session.open(Recipe(name="r", steps=(provide,)), project, tmp_path / "ws").value
     assert session is not None
     (chosen,) = session.steps().value or ()
-    assert isinstance(chosen, ProvideStep) and chosen.folder == tmp_path / "tpbl/release/tpbl-1.0.0"
+    assert isinstance(chosen, ProvideStep) and chosen.folder("tpbl") == tmp_path / "tpbl/release/tpbl-1.0.0"
+    assert chosen.folder("csqt6") == Path("/r/csqt6")  # reached through tpbl
     (generated,) = session.steps(developer=False).value or ()
-    assert isinstance(generated, ProvideStep) and generated.folder is None
-    other = Session.open(Recipe(name="r", steps=()), project, tmp_path / "ws").value
-    assert other is not None
-    assert [d.code for d in other.steps().errors] == [ProvidingCode.CHOICE_UNKNOWN]
+    assert isinstance(generated, ProvideStep) and generated.folders == ()
 
 
 def test_a_providers_table_of_the_wrong_shape(tmp_path: Path) -> None:

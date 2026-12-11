@@ -27,8 +27,10 @@ class Use(Enum):
 @dataclass(frozen=True)
 class Published:
     """A repository the project releases: its name, the kind of its package, the repositories of the project it is
-    built against (``Repo.depends_on``, ``Use.BUILD``: its consumers need them too)."""
+    built against and the providers' packages, ``(provider, package)`` (``Repo.depends_on``, ``Use.BUILD``: its
+    consumers need them too)."""
 
     repo: str
     package: Package
     depends: tuple[str, ...] = ()
+    uses: tuple[tuple[str, str], ...] = ()

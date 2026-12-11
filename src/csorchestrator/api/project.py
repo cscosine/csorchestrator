@@ -31,7 +31,7 @@ the variant makes (``package/<name>``, after its build), then the variant's part
 ``<workspace>/release/<project>-<version>``).
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -54,12 +54,11 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
-from csorchestrator.domain.providing import PROVIDE_PREFIX, ProvideStep
+from csorchestrator.domain.providing import PROVIDE_ID, ProviderRequest, ProvideStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import CSCMAKE, Area
-from csorchestrator.toolbox.cscmake import generic_twin
 
 BUILD_PREFIX = "build/"
 
@@ -168,10 +167,9 @@ class Repo:
                 )
             self._provided.setdefault((provider.name, package), use)
 
-    @property
-    def _providers(self) -> tuple[str, ...]:
-        """The providers it depends on, in the order said."""
-        return tuple(dict.fromkeys(provider for provider, _ in self._provided))
+    def _uses_of(self, use: Use) -> tuple[tuple[str, str], ...]:
+        """The providers' packages it depends on for ``use``: ``(provider, package)``."""
+        return tuple(k for k, u in self._provided.items() if u is use)
 
     def _dependencies(self, use: Use) -> tuple[str, ...]:
         return tuple(r.name for r in self._depends_on if self._uses[id(r)] is use)
@@ -201,10 +199,13 @@ class Provider:
     """Another project's release the repositories build against (``Project.provider``): its packages by name,
     ``tpl["fmt", "eigen3"]`` or ``tpl.package("fmt", "eigen3")``; those they depend on come with them."""
 
-    def __init__(self, project: "Project", name: str, version: str) -> None:
+    def __init__(
+        self, project: "Project", name: str, version: str, variant: Callable[[Variant], Sequence[str]] | None
+    ) -> None:
         self._project = project
         self.name = name
         self.version = version
+        self._variant = variant
 
     def __getitem__(self, names: str | tuple[str, ...]) -> Provided:
         return self.package(*((names,) if isinstance(names, str) else names))
@@ -255,15 +256,21 @@ class Project:
         checkout = self._checkout(name, ref, url, place, depth if depth is not None else self._depth)
         return self._add(Repo(self, name, FromCheckout(name), checkout))
 
-    def provider(self, name: str, *, version: str) -> Provider:
+    def provider(
+        self, name: str, *, version: str, variant: Callable[[Variant], Sequence[str]] | None = None
+    ) -> Provider:
         """The release ``version`` of the project ``name`` (its manifest's): its packages, by name, are what the
-        repositories depend on. Where the release is: a folder of this machine (``[providers.<name>] folder`` in
-        ``cs-workspace.local.toml``); its GitHub release with S3g."""
+        repositories depend on; the providers it is built against come with them, each in the version its release
+        names. Declaring one of those (no repository naming its packages) sets its version (checked against the
+        chain's) and its ``variant`` there. ``variant``: the provider's variants for one of this project, best first
+        (the first one built is taken); by default this project's own, else the most compatible one. Where the
+        release is: a folder of this machine (``[providers.<name>] folder`` in ``cs-workspace.local.toml``); its
+        GitHub release with S3g."""
         if any(p.name == name for p in self._providers):
             raise ProjectError(f"{self.name}: the provider {name!r} is declared twice")
         if not version.strip():
             raise ProjectError(f"{self.name}: the provider {name!r} has no version")
-        provider = Provider(self, name, version)
+        provider = Provider(self, name, version, variant)
         self._providers.append(provider)
         return provider
 
@@ -306,7 +313,7 @@ class Project:
                 variant=variant,
                 needs=(
                     *self._in(repo._builder.requires),
-                    *(PROVIDE_PREFIX + p for p in repo._providers),
+                    *((PROVIDE_ID,) if repo._provided else ()),
                     *(d.build_id for d in repo._depends_on),
                 ),
                 tags=frozenset({ProjectTag.BUILD}),
@@ -318,34 +325,39 @@ class Project:
         return (*checkouts, *self._provide_steps(builds), *builds.values(), *self._release_steps())
 
     def _provide_steps(self, builds: dict[tuple[Variant, str], Step]) -> list[Step]:
-        """Per variant, a step per provider: the packages the repositories name; the configurations of the
-        multi-config builds that use it."""
+        """Per variant, one step for every provider: the packages the repositories name, the recipe's choice of
+        variant; the configurations of the variant's builds (a multi-config one: its configure needs them all)."""
+        if not self._providers:
+            return []
         steps: list[Step] = []
         for variant in self._variants:
-            twin = generic_twin(variant)
             multi = variant.platform is not None and variant.platform.generator.multi_config
-            for provider in self._providers:
-                users = [r for r in self._repos if provider.name in r._providers]
-                packages = tuple(dict.fromkeys(k[1] for r in users for k in r._provided if k[0] == provider.name))
-                configurations = (
-                    tuple(dict.fromkeys(c for r in users for c in builds[variant, r.name].configurations()))
-                    if multi
-                    else ()
+            configurations = (
+                tuple(dict.fromkeys(c for (v, _), b in builds.items() if v == variant for c in b.configurations()))
+                if multi
+                else ()
+            )
+            requests = tuple(
+                ProviderRequest(
+                    provider.name,
+                    provider.version,
+                    tuple(dict.fromkeys(k[1] for r in self._repos for k in r._provided if k[0] == provider.name)),
+                    tuple(provider._variant(variant)) if provider._variant is not None else None,
                 )
-                steps.append(
-                    ProvideStep(
-                        id=PROVIDE_PREFIX + provider.name,
-                        title=f"{provider.name} {provider.version}",
-                        scope=PerVariant(variant),
-                        tags=frozenset({ProjectTag.PROVIDE}),
-                        provider=provider.name,
-                        version=provider.version,
-                        packages=packages,
-                        candidates=(variant.name, *((twin.name,) if twin is not None else ())),
-                        system=system_of(variant),
-                        configurations_needed=configurations,
-                    )
+                for provider in self._providers
+            )
+            names = ", ".join(p.name for p in self._providers)
+            steps.append(
+                ProvideStep(
+                    id=PROVIDE_ID,
+                    title=f"providers: {names}",
+                    scope=PerVariant(variant),
+                    tags=frozenset({ProjectTag.PROVIDE}),
+                    requests=requests,
+                    system=system_of(variant),
+                    configurations_needed=configurations,
                 )
+            )
         return steps
 
     def _release_steps(self) -> list[Step]:
@@ -358,7 +370,8 @@ class Project:
         folder = f"{self.name}-{self.version}"
         if any(v.name == folder for v in self._variants):
             raise ProjectError(f"{self.name}: the release folder {folder!r} is a variant's: another name or version")
-        expected = expected_release(self.name, self.version, published, self._variants)
+        providers = tuple((p.name, p.version) for p in self._providers)
+        expected = expected_release(self.name, self.version, published, self._variants, dict(providers))
         if expected.value is None:
             error = expected.errors[0]
             raise ProjectError(f"{self.name}: {error.message} ({error.hint})" if error.hint else error.message)
@@ -408,6 +421,7 @@ class Project:
                 version=self.version,
                 published=published,
                 variants=self._variants,
+                providers=providers,
             )
         )
         return steps
@@ -419,7 +433,9 @@ class Project:
     def published(self) -> tuple[Published, ...]:
         self._check()
         return tuple(
-            Published(r.name, r._published, r._dependencies(Use.BUILD)) for r in self._repos if r._published is not None
+            Published(r.name, r._published, r._dependencies(Use.BUILD), r._uses_of(Use.BUILD))
+            for r in self._repos
+            if r._published is not None
         )
 
     def recipe(
@@ -458,9 +474,6 @@ class Project:
                     f"{repo.name}: built with {builder.name}, which needs <workspace>/{missing[0]}, and no"
                     f" repository is there (repo(..., folder={str(missing[0])!r}))"
                 )
-        for provider in self._providers:
-            if not any(provider.name in r._providers for r in self._repos):
-                raise ProjectError(f"{self.name}: the provider {provider.name} is declared and no repository uses it")
         cycle = _a_cycle(self._repos)
         if cycle:
             raise ProjectError(f"{self.name}: a cycle of dependencies: {' -> '.join(r.name for r in cycle)}")

@@ -37,12 +37,13 @@ DEBUG, RELEASE = Configuration("debug"), Configuration("release")
 PUBLISHED = (
     Published("eigen3", Package.HEADERS),
     Published("fmt", Package.BINARIES),
-    Published("fmt-eigen", Package.HEADERS, ("eigen3", "fmt")),
+    Published("fmt-eigen", Package.HEADERS, ("eigen3", "fmt"), (("csqt6", "qt6"),)),
 )
+PROVIDERS = {"csqt6": "6.11.1"}
 
 
 def _expected() -> Expected:
-    expected = expected_release("tpbl", "0.2.0", PUBLISHED, (LINUX_VARIANT, ORIN_VARIANT)).value
+    expected = expected_release("tpbl", "0.2.0", PUBLISHED, (LINUX_VARIANT, ORIN_VARIANT), PROVIDERS).value
     assert expected is not None
     return expected
 
@@ -78,12 +79,15 @@ def test_the_expected_contents_come_from_the_recipe() -> None:
     assert expected.variants == (LINUX, ORIN)
     assert expected.packages["fmt-eigen"].kind is Package.HEADERS
     assert expected.packages["fmt-eigen"].depends == ("eigen3", "fmt")
+    assert expected.packages["fmt-eigen"].uses == (("csqt6", "qt6"),)
+    assert expected.providers == PROVIDERS
+    assert expected.platforms == {LINUX: LINUX_VARIANT.platform, ORIN: ORIN_VARIANT.platform}
     assert expected.headers_from == {"linux": LINUX}  # the system's first variant
     mac = cscmake.variant(Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.XCODE)
-    two = expected_release("tpbl", "0.2.0", PUBLISHED, (ORIN_VARIANT, mac, LINUX_VARIANT)).value
+    two = expected_release("tpbl", "0.2.0", PUBLISHED, (ORIN_VARIANT, mac, LINUX_VARIANT), {}).value
     assert two is not None and two.headers_from == {"linux": ORIN, "macos": mac.name}
     assert two.makes(ORIN, "eigen3") and not two.makes(LINUX, "eigen3") and two.makes(LINUX, "fmt")
-    alone = expected_release("tpbl", "0.2.0", PUBLISHED[2:], (LINUX_VARIANT,))
+    alone = expected_release("tpbl", "0.2.0", PUBLISHED[2:], (LINUX_VARIANT,), {})
     assert _codes(alone) == [ReleaseCode.UNPUBLISHED_DEPENDENCY] * 2  # its consumers would not find them
 
 
@@ -171,6 +175,8 @@ def test_the_json_data_round_trip() -> None:
     assert manifest is not None
     data = json.loads(json.dumps(manifest_data(manifest)))
     assert "variant" not in data["variants"][LINUX] and data["expected_variants"] == [LINUX, ORIN]  # once, as its key
+    assert data["platforms"][ORIN]["architecture_variant"] == "orin" and data["providers"] == PROVIDERS
+    assert data["packages"]["fmt-eigen"]["uses"] == [{"provider": "csqt6", "package": "qt6"}]
     back = manifest_from_data(data).value
     assert isinstance(back, Manifest) and back == manifest
 

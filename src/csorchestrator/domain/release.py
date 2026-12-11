@@ -1,7 +1,8 @@
 """A release (plan S3): one manifest per release, made of one record per variant.
 
 - ``Expected``: what the recipe says a release holds, known before anything is built: its packages (kind, the
-  packages each is built against: its consumers need them too) and its variants.
+  packages each is built against, of the release and of its providers: its consumers need them too), its providers
+  (name, version) and its variants (each one's platform: what a consumer's variant is matched against).
 - ``PackageBuilt``: one package as a variant's build made it (its version, configurations, archive, sha256), written
   beside its archive (``<archive's name>.csOrchestratorPackage``).
 - ``Record``: what one variant's build made, its part of the release manifest
@@ -25,6 +26,16 @@ from typing import Any, TypeVar
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.platform import (
+    Architecture,
+    ArchitectureVariant,
+    Compiler,
+    CompilerVersion,
+    Generator,
+    Host,
+    OsVersion,
+    Platform,
+)
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 
@@ -65,24 +76,30 @@ class Where(Enum):
 
 @dataclass(frozen=True)
 class PackageSpec:
-    """A package as the recipe says it: its kind, the packages of the release it is built against (its consumers need
-    them too, and theirs: transitively). Those for its tests only are not here: no consumer needs them."""
+    """A package as the recipe says it: its kind, the packages of the release it is built against and those of its
+    providers, ``(provider, package)`` (its consumers need them too, and theirs: transitively). Those for its tests
+    only are not here: no consumer needs them."""
 
     kind: Package
     depends: tuple[str, ...] = ()
+    uses: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class Expected:
     """What a release holds, from the recipe: its packages and the variants they are built in. ``headers_from``: per
     system, the variant whose build makes its headers packages (one archive per system, not per variant: a
-    multi-config build installs headers per configuration, a single-config one does not), the system's first."""
+    multi-config build installs headers per configuration, a single-config one does not), the system's first.
+    ``platforms``: each variant's (a variant that is only a name has none); ``providers``: the releases it is built
+    against, by name, their version."""
 
     project: str
     version: str
     packages: Mapping[str, PackageSpec]
     variants: tuple[str, ...]
     headers_from: Mapping[str, str]
+    platforms: Mapping[str, Platform]
+    providers: Mapping[str, str]
 
     def makes(self, variant: str, package: str) -> bool:
         """Whether ``variant``'s build makes ``package``: a binaries package in every variant, a headers package in
@@ -193,10 +210,15 @@ def package_file_name(archive: str) -> str:
 
 
 def expected_release(
-    project: str, version: str, published: Sequence[Published], variants: Sequence[Variant]
+    project: str,
+    version: str,
+    published: Sequence[Published],
+    variants: Sequence[Variant],
+    providers: Mapping[str, str],
 ) -> Result[Expected]:
-    """The expected contents of a release of the recipe's ``published`` repositories, built in ``variants``. A
-    published repository built against one not published is an error: its consumers would not find it."""
+    """The expected contents of a release of the recipe's ``published`` repositories, built in ``variants`` against
+    ``providers`` (name: version). A published repository built against one not published is an error: its consumers
+    would not find it."""
     names = {p.repo for p in published}
     errors = [
         Diagnostic.error(
@@ -210,12 +232,13 @@ def expected_release(
     ]
     if errors:
         return Result.failure(errors)
-    packages = {p.repo: PackageSpec(p.package, p.depends) for p in published}
+    packages = {p.repo: PackageSpec(p.package, p.depends, p.uses) for p in published}
     headers_from: dict[str, str] = {}
     for variant in variants:
         headers_from.setdefault(system_of(variant), variant.name)
     in_order = tuple(dict.fromkeys(v.name for v in variants))
-    return Result.success(Expected(project, version, packages, in_order, headers_from))
+    platforms = {v.name: v.platform for v in variants if v.platform is not None}
+    return Result.success(Expected(project, version, packages, in_order, headers_from, platforms, dict(providers)))
 
 
 def merge(
@@ -409,13 +432,44 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
         "project": expected.project,
         "version": expected.version,
         "store": manifest.store.value,
+        "providers": dict(expected.providers),
         "packages": {
-            name: {"kind": spec.kind.value, "depends": list(spec.depends)} for name, spec in expected.packages.items()
+            name: {
+                "kind": spec.kind.value,
+                "depends": list(spec.depends),
+                "uses": [{"provider": provider, "package": package} for provider, package in spec.uses],
+            }
+            for name, spec in expected.packages.items()
         },
         "expected_variants": list(expected.variants),
+        "platforms": {variant: _platform_part(platform) for variant, platform in expected.platforms.items()},
         "headers_from": dict(expected.headers_from),
         "variants": {variant: _variant_part(record) for variant, record in manifest.variants.items()},
     }
+
+
+def _platform_part(platform: Platform) -> dict[str, str]:
+    return {
+        "host": platform.host.value,
+        "os_version": platform.os_version.value,
+        "architecture": platform.architecture.value,
+        "architecture_variant": platform.architecture_variant.value,
+        "compiler": platform.compiler.value,
+        "compiler_version": platform.compiler_version.value,
+        "generator": platform.generator.value,
+    }
+
+
+def _platform_from(data: Mapping[str, Any]) -> Platform:
+    return Platform(
+        host=_enum(Host, _text(data, "host")),
+        os_version=_enum(OsVersion, _text(data, "os_version")),
+        architecture=_enum(Architecture, _text(data, "architecture")),
+        architecture_variant=_enum(ArchitectureVariant, _text(data, "architecture_variant")),
+        compiler=_enum(Compiler, _text(data, "compiler")),
+        compiler_version=_enum(CompilerVersion, _text(data, "compiler_version")),
+        generator=_enum(Generator, _text(data, "generator")),
+    )
 
 
 def _identity(record: Record) -> dict[str, Any]:
@@ -469,11 +523,18 @@ def manifest_from_data(data: object) -> Result[Manifest]:
         _schema(found, RELEASE_SCHEMA)
         project, version = _text(found, "project"), _text(found, "version")
         packages = {
-            name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"))
+            name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec))
             for name, spec in _mappings(found, "packages").items()
         }
-        headers_from = {k: _text(found["headers_from"], k) for k in _mapping(found.get("headers_from"), "headers_from")}
-        expected = Expected(project, version, packages, _texts(found, "expected_variants"), headers_from)
+        expected = Expected(
+            project,
+            version,
+            packages,
+            _texts(found, "expected_variants"),
+            _texts_by_name(found, "headers_from"),
+            {variant: _platform_from(p) for variant, p in _mappings(found, "platforms").items()},
+            _texts_by_name(found, "providers"),
+        )
         variants = {
             variant: _record_part(part, project, version, variant)
             for variant, part in _mappings(found, "variants").items()
@@ -549,6 +610,19 @@ def _texts(data: Mapping[str, Any], key: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise _FormatError(f"{key} is missing or not a list of texts")
     return tuple(value)
+
+
+def _texts_by_name(data: Mapping[str, Any], key: str) -> dict[str, str]:
+    value = _mapping(data.get(key), key)
+    return {str(k): _text(value, k) for k in value}
+
+
+def _uses(data: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    value = data.get("uses")
+    if not isinstance(value, list):
+        raise _FormatError("uses is missing or not a list")
+    found = [_mapping(u, "a use") for u in value]
+    return tuple((_text(u, "provider"), _text(u, "package")) for u in found)
 
 
 def _flag(data: Mapping[str, Any], key: str) -> bool:

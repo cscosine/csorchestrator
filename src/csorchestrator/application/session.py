@@ -211,9 +211,7 @@ class Session:
         if chosen.value is None:
             return chosen
         provided = choose_providers(chosen.value, self.providers if developer else {})
-        if provided.value is None:
-            return provided
-        return Result.success(name_sources(provided.value, self.project.name), chosen.diagnostics)
+        return Result.success(name_sources(provided, self.project.name), chosen.diagnostics)
 
     def origins(
         self,

@@ -288,7 +288,7 @@ def _tag(git: Git, folder: Path, commit: str) -> str | None:
 
 def run_release(step: ReleaseStep, context: LocalContext) -> Result[None]:
     workspace = context.info.workspace
-    expected = expected_release(step.project, step.version, step.published, step.variants)
+    expected = expected_release(step.project, step.version, step.published, step.variants, dict(step.providers))
     if expected.value is None:
         return Result.failure(replace(d, step=step.key) for d in expected.errors)
     records: list[Record] = []

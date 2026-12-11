@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable, runnable_here, unrunnable
@@ -6,13 +8,15 @@ from csorchestrator.domain.platform import (
     ArchitectureVariant,
     Compiler,
     CompilerVersion,
+    Difference,
     Generator,
     Host,
     Match,
     OsVersion,
     Platform,
-    best_match,
+    compatible,
     match,
+    most_compatible,
 )
 from csorchestrator.domain.scope import Variant
 from csorchestrator.toolbox import cscmake
@@ -172,8 +176,48 @@ def test_the_match_of_a_family() -> None:
     assert match(_platform(ORIN_GCC), _platform(GENERIC_GCC)) is None  # made for another machine
 
 
-def test_a_consumer_takes_the_providers_most_specific_package() -> None:
-    packages = [_platform(GENERIC_GCC), _platform(ORIN_GCC), _platform(GENERIC_CLANG)]
-    assert best_match(packages, _platform(ORIN_GCC)) == _platform(ORIN_GCC)
-    assert best_match(packages, _platform(ORIN_CLANG)) == _platform(GENERIC_CLANG)  # the fallback
-    assert best_match([_platform(ORIN_GCC)], _platform(GENERIC_GCC)) is None
+def test_a_consumer_takes_the_providers_most_compatible_package() -> None:
+    packages = [(v.name, _platform(v)) for v in (GENERIC_GCC, ORIN_GCC, GENERIC_CLANG)]
+    assert most_compatible(packages, _platform(ORIN_GCC)) == (ORIN_GCC.name, ())
+    # the machine's own build first, even from the other compiler of the same runtime
+    assert most_compatible(packages, _platform(ORIN_CLANG)) == (ORIN_GCC.name, (Difference.COMPILER,))
+    assert most_compatible(packages[::2], _platform(ORIN_CLANG)) == (GENERIC_CLANG.name, (Difference.GENERIC,))
+    only_gcc = [(GENERIC_GCC.name, _platform(GENERIC_GCC))]
+    assert most_compatible(only_gcc, _platform(GENERIC_CLANG)) == (GENERIC_GCC.name, (Difference.COMPILER,))
+    assert most_compatible([(ORIN_GCC.name, _platform(ORIN_GCC))], _platform(GENERIC_GCC)) is None
+
+
+def _windows(compiler: Compiler, generator: Generator, version: CompilerVersion = CompilerVersion.DEFAULT) -> Platform:
+    return Platform(
+        host=Host.WINDOWS,
+        os_version=OsVersion.WINDOWS_10,
+        architecture=Architecture.X64,
+        compiler=compiler,
+        generator=generator,
+        compiler_version=version,
+    )
+
+
+def test_what_fits_a_consumer_of_another_variant() -> None:
+    """csqt6's case: Qt built in a few variants, every consumer of the OS takes one of them."""
+    msvc_2022 = _windows(Compiler.MSVC, Generator.NINJA, CompilerVersion.MSVC_2022)
+    clang_cl_2026 = _windows(Compiler.MSVC_CLANG, Generator.VISUAL_STUDIO_2026)
+    assert compatible(msvc_2022, clang_cl_2026) == (
+        Difference.COMPILER,
+        Difference.COMPILER_VERSION,
+        Difference.GENERATOR,
+    )
+    assert compatible(clang_cl_2026, msvc_2022) is None  # a newer MSVC than the consumer's
+    assert compatible(_platform(GENERIC_GCC), _platform(GENERIC_CLANG)) == (Difference.COMPILER,)  # libstdc++
+    mac = Platform(
+        host=Host.MACOS,
+        os_version=OsVersion.MACOS_15,
+        architecture=Architecture.ARM64,
+        compiler=Compiler.APPLE_CLANG,
+        generator=Generator.NINJA,
+    )
+    assert compatible(mac, replace(mac, generator=Generator.XCODE)) == (Difference.GENERATOR,)
+    assert compatible(mac, replace(mac, os_version=OsVersion.MACOS_26)) is None
+    linux = _platform(GENERIC_GCC)
+    assert compatible(replace(mac, host=linux.host, os_version=linux.os_version), linux) is None  # libc++
+    assert compatible(_platform(GENERIC_GCC), replace(linux, architecture=Architecture.X64)) is None
