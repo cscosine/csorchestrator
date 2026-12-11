@@ -1,8 +1,9 @@
 """A session: a recipe, its workspace and the profiles it can use; plans a profile and starts a run. Shared by the
 command line and the view-model, so that a run starts the same way from each of them."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +14,13 @@ from csorchestrator.backends.backend import Backend
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, CheckoutSetting, choose_checkouts
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.cscmake_build import name_sources
-from csorchestrator.domain.plan import Plan, make_plan
+from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.host import HostPlatform, Unrunnable, runnable_here
+from csorchestrator.domain.plan import Plan, SkipReason, make_plan
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.bus import EventBus, Sink
 from csorchestrator.engine.executor import Executor, RunningExecution
@@ -29,6 +34,11 @@ MODE_OPTION = "--mode"
 """The command line's option of every checkout's mode in a run."""
 
 
+class SessionCode(StrEnum):
+    VARIANT_UNKNOWN = "variant-unknown"
+    VARIANT_NOT_HERE = "variant-not-here"
+
+
 @dataclass(frozen=True, kw_only=True)
 class Session:
     recipe: Recipe
@@ -39,9 +49,12 @@ class Session:
     backends: Mapping[BackendKind, Backend[Any]]
     repos: Mapping[str, CheckoutChoice]
     """The developer's choices per checkout (``[repos.<id>]`` of ``cs-workspace.local.toml``)."""
+    host: HostPlatform | None = None
+    """This host's platform (``toolbox.host_probe``): a run leaves out the variants it cannot run; ``None``: every
+    variant runs (a generated workflow, the tests)."""
 
     @staticmethod
-    def open(recipe: Recipe, project: Path, workspace: Path) -> Result["Session"]:
+    def open(recipe: Recipe, project: Path, workspace: Path, host: HostPlatform | None = None) -> Result["Session"]:
         """The profiles and choices of ``project`` (its ``cs-workspace.local.toml``) and every backend with the
         recipe's extensions (a step kind handled twice fails here); the workspace is the caller's to create."""
         local = load_local(project)
@@ -61,6 +74,7 @@ class Session:
                 available=available.value,
                 backends=made,
                 repos=local.value.repos,
+                host=host,
             )
         )
 
@@ -70,7 +84,7 @@ class Session:
         saved = save_profile(self.project, profile, taken=taken, comment=comment)
         if saved.value is None:
             return Result.failure(saved.diagnostics)
-        return Session.open(self.recipe, self.project, self.workspace)
+        return Session.open(self.recipe, self.project, self.workspace, self.host)
 
     def edit_profile(self, name: str, profile: Profile | None, comment: str) -> Result["Session"]:
         """Overwrite (``profile`` named ``name``), rename (named otherwise) or delete (``None``) one of the
@@ -79,7 +93,7 @@ class Session:
         edited = edit_profile(self.project, name, profile, taken=taken, comment=comment)
         if edited.value is None:
             return Result.failure(edited.diagnostics)
-        return Session.open(self.recipe, self.project, self.workspace)
+        return Session.open(self.recipe, self.project, self.workspace, self.host)
 
     def own(self, name: str) -> bool:
         """A profile of the developer's file: it can be overwritten, renamed and deleted."""
@@ -89,23 +103,81 @@ class Session:
     def history(self) -> RunHistory:
         return RunHistory(self.workspace)
 
+    @property
+    def variants(self) -> tuple[Variant, ...]:
+        """The recipe's variants, in the order of its steps."""
+        return tuple(dict.fromkeys(v for s in self.recipe.steps for v in sorted(s.scope.variants(), key=_name)))
+
+    def verdicts(self) -> dict[Variant, Unrunnable | None]:
+        """Each variant of the recipe: ``None`` when it runs on this host, else why not (no host: every one runs)."""
+        if self.host is None:
+            return dict.fromkeys(self.variants)
+        return runnable_here(self.variants, self.host)
+
+    def variants_off(self, chosen: Collection[Variant] | None = None) -> dict[Variant, SkipReason]:
+        """The variants a run leaves out, and why: not on this host, else not in ``chosen`` (``None``: every one that
+        runs here)."""
+        off: dict[Variant, SkipReason] = {}
+        for variant, reason in self.verdicts().items():
+            if reason is not None:
+                off[variant] = SkipReason.NOT_HERE
+            elif chosen is not None and variant not in chosen:
+                off[variant] = SkipReason.NOT_CHOSEN
+        return off
+
+    def choose_variants(self, words: Sequence[str]) -> Result[frozenset[Variant]]:
+        """The variants named by ``words``, each a variant's name or a compiler (its variants that run here). A word
+        that names nothing, a variant that does not run here or a compiler with none that runs: an error."""
+        verdicts = self.verdicts()
+        by_name = {v.name: v for v in verdicts}
+        compilers = {c.value: c for c in Compiler}
+        chosen: set[Variant] = set()
+        errors: list[Diagnostic] = []
+        not_here = SessionCode.VARIANT_NOT_HERE
+        for word in words:
+            if word in by_name:
+                reason = verdicts[by_name[word]]
+                if reason is not None:
+                    errors.append(Diagnostic.error(not_here, f"variant {word} does not run here: {reason.describe()}"))
+                chosen.add(by_name[word])
+            elif word in compilers:
+                runs = {v for v, reason in verdicts.items() if reason is None and _compiler(v) is compilers[word]}
+                if not runs:
+                    errors.append(Diagnostic.error(not_here, f"no variant of compiler {word} runs on this host"))
+                chosen |= runs
+            else:
+                hint = "the variants: describe; the compilers: " + ", ".join(compilers)
+                errors.append(
+                    Diagnostic.error(SessionCode.VARIANT_UNKNOWN, f"no variant or compiler {word}", hint=hint)
+                )
+        return Result.failure(errors) if errors else Result.success(frozenset(chosen))
+
     def plan(
-        self, profile_name: str, mode: CheckoutMode | None = None, choices: Mapping[str, CheckoutChoice] | None = None
+        self,
+        profile_name: str,
+        mode: CheckoutMode | None = None,
+        choices: Mapping[str, CheckoutChoice] | None = None,
+        variants: Collection[Variant] | None = None,
     ) -> Result[Plan]:
         profile = find_profile(self.available, profile_name)
         if profile.value is None:
             return Result.failure(profile.diagnostics)
-        return self.plan_for(profile.value, mode, choices)
+        return self.plan_for(profile.value, mode, choices, variants)
 
     def plan_for(
-        self, profile: Profile, mode: CheckoutMode | None = None, choices: Mapping[str, CheckoutChoice] | None = None
+        self,
+        profile: Profile,
+        mode: CheckoutMode | None = None,
+        choices: Mapping[str, CheckoutChoice] | None = None,
+        variants: Collection[Variant] | None = None,
     ) -> Result[Plan]:
         """``mode``: of every checkout in this run; per checkout, over it, the profile's modes, the developer's file,
-        then ``choices`` (made in a UI for this session)."""
+        then ``choices`` (made in a UI for this session). ``variants``: the ones this run builds (``None``: every one
+        that runs here); the others, and those this host cannot run, are left out (``variants_off``)."""
         steps = self.steps(profile, mode, choices)
         if steps.value is None:
             return Result.failure(steps.diagnostics)
-        return make_plan(steps.value, profile, self.recipe.rules)
+        return make_plan(steps.value, profile, self.recipe.rules, off=self.variants_off(variants))
 
     def steps(
         self,
@@ -190,6 +262,14 @@ class Session:
         return Executor(
             plan=plan, backend=self.backends[backend], bus=bus, workspace=self.workspace, project=self.project
         ).start()
+
+
+def _name(variant: Variant) -> str:
+    return variant.name
+
+
+def _compiler(variant: Variant) -> Compiler | None:
+    return variant.platform.compiler if variant.platform is not None else None
 
 
 def destructive_actions(plan: Plan) -> tuple[str, ...]:

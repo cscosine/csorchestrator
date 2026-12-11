@@ -309,3 +309,22 @@ def test_a_group_is_validated_and_selected() -> None:
     profile = Profile(name="p", selections=(Selection(target=GroupTarget("libs")),))
     plan = make_plan([Step(id="a", group="libs"), Step(id="b"), Step(id="c", group="libs")], profile).value
     assert plan is not None and [e.step.id for e in plan.selected] == ["a", "c"]
+
+
+def test_the_steps_of_a_variant_left_out_are_skipped_with_why() -> None:
+    steps = [
+        Step(id="get"),
+        Step(id="build", needs=("get",), scope=LINUX),
+        Step(id="build", needs=("get",), scope=MAC),
+        Step(id="test", needs=("build",), scope=MAC),
+    ]
+    result = make_plan(steps, ALL, off={MAC.variant: SkipReason.NOT_HERE})
+    plan = result.value
+    assert plan is not None and not result.diagnostics  # a step left out is no missing need
+    decisions = {e.step.key.describe(): e.decision for e in plan.entries}
+    assert isinstance(decisions["get"], Selected) and isinstance(decisions["build [linux]"], Selected)
+    assert decisions["build [mac]"] == Skipped(SkipReason.NOT_HERE)
+    assert decisions["test [mac]"] == Skipped(SkipReason.NOT_HERE)
+    chosen = make_plan(steps, ALL, off={LINUX.variant: SkipReason.NOT_CHOSEN}).value
+    linux = chosen.entry(steps[1].key) if chosen is not None else None
+    assert linux is not None and linux.decision == Skipped(SkipReason.NOT_CHOSEN)

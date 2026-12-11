@@ -7,9 +7,12 @@ import pytest
 
 from csorchestrator.application import cli, session
 from csorchestrator.application.cli import ExitCode, main
+from csorchestrator.domain.host import HostPlatform
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.engine.executor import RunningExecution
 from csorchestrator.engine.profiles import LOCAL_FILE, load_local
 from csorchestrator.engine.workspace_link import is_link, remove_link
+from csorchestrator.toolbox import host_probe
 from tests.smoke import smoke_recipe
 
 SMOKE = Path(smoke_recipe.__file__)
@@ -382,3 +385,52 @@ def test_the_workspace_moved(run: Cli, tmp_path: Path) -> None:
     assert not is_link(run.workspace) and run.workspace.is_dir()
     assert run("workspace", "--home", "--yes") == ExitCode.INVALID and "already" in run.err.getvalue()
     assert run("--workspace", str(big), "workspace") == ExitCode.INVALID and "its own" in run.err.getvalue()
+
+
+VARIANTS = """
+from csorchestrator.api.recipe import Recipe
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
+from csorchestrator.domain.scope import PerVariant
+from csorchestrator.domain.step import Step
+from csorchestrator.toolbox import cscmake
+
+U22, X64, MULTI = OsVersion.UBUNTU_22_04, Architecture.X64, Generator.NINJA_MULTI_CONFIG
+VARIANTS = (
+    cscmake.variant(Host.LINUX, U22, X64, Compiler.GCC, MULTI),
+    cscmake.variant(Host.LINUX, U22, X64, Compiler.CLANG, MULTI),
+    cscmake.variant(Host.WINDOWS, OsVersion.WINDOWS_10, X64, Compiler.MSVC, Generator.VISUAL_STUDIO_2022),
+)
+
+
+def create_recipe() -> Recipe:
+    return Recipe(name="variants", steps=tuple(Step(id="build", scope=PerVariant(v)) for v in VARIANTS))
+"""
+GCC = "csv1-linux-ubuntu22.04-x64-generic-gcc-default-ninjamulticonfig"
+MSVC = "csv1-windows-v10-x64-generic-msvc-default-msvc2022"
+
+
+def test_the_variants_of_this_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ubuntu = HostPlatform(
+        host=Host.LINUX,
+        os_version=OsVersion.UBUNTU_22_04,
+        architecture=Architecture.X64,
+        compilers=frozenset({Compiler.GCC, Compiler.CLANG}),
+        generators=frozenset({Generator.NINJA_MULTI_CONFIG}),
+    )
+    monkeypatch.setattr(host_probe, "probe", lambda: ubuntu)
+    script = tmp_path / "variants_project.py"
+    script.write_text(VARIANTS, encoding="utf-8")
+
+    def cli(*argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        return main(["--recipe", str(script), *argv], out=out, err=err), out.getvalue(), err.getvalue()
+
+    code, text, _ = cli("describe")
+    assert code == ExitCode.OK and "variants: 2 of 3 run on this host:" in text
+    assert f"not here:\n  {MSVC}: another operating system\n" in text
+    code, text, _ = cli("describe", "-p", "all", "--variant", "clang")
+    assert code == ExitCode.OK and f"- build [{GCC}]" in text and f"- build [{MSVC}]" in text
+    assert "its variant is not chosen" in text and "its variant does not run on this host" in text
+    for word, message in ((MSVC, "does not run here"), ("nope", "no variant or compiler nope")):
+        code, _, err = cli("run", "--variant", word)
+        assert code == ExitCode.INVALID and message in err, word

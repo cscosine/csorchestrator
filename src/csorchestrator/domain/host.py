@@ -42,6 +42,21 @@ class Unrunnable(Enum):
     MORE_SPECIFIC = "more-specific"
     """Its family has a variant made for this machine, which runs instead."""
 
+    def describe(self) -> str:
+        return _WORDS[self]
+
+
+_WORDS = {
+    Unrunnable.HOST: "another operating system",
+    Unrunnable.OS_VERSION: "another version of the operating system",
+    Unrunnable.ARCHITECTURE: "another architecture",
+    Unrunnable.ARCHITECTURE_VARIANT: "made for another machine",
+    Unrunnable.COMPILER: "its compiler is not installed",
+    Unrunnable.COMPILER_VERSION: "its compiler is not installed in its version",
+    Unrunnable.GENERATOR: "its CMake generator is not installed",
+    Unrunnable.MORE_SPECIFIC: "a variant of its family made for this machine runs instead",
+}
+
 
 @dataclass(frozen=True, kw_only=True)
 class HostPlatform:

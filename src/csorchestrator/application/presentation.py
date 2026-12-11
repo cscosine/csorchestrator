@@ -29,6 +29,7 @@ from csorchestrator.application.view_model import Place as OpenPlace
 from csorchestrator.domain.checkout import CheckoutMode
 from csorchestrator.domain.configuration import Configuration, OnlyConfigurations
 from csorchestrator.domain.diagnostic import Level
+from csorchestrator.domain.host import Unrunnable
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.plan import Decision, Reused, Selected, Skipped
 from csorchestrator.domain.profile import (
@@ -43,6 +44,7 @@ from csorchestrator.domain.profile import (
     TagTarget,
     Target,
 )
+from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Action
 from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.clean import Area, Kept
@@ -347,6 +349,20 @@ CLEAN_CHOICES: tuple[tuple[str, str, Area | None], ...] = (
     ("all", "the workspace, the run history kept", Area.ALL),
 )
 """The shells' Clean menu: a value, its label, the area (``None``: the run history)."""
+
+
+def variants_here_lines(verdicts: Mapping[Variant, Unrunnable | None]) -> list[str]:
+    """How many of the recipe's variants run here, and why each other does not (none with a platform: nothing)."""
+    if not any(v.platform is not None for v in verdicts):
+        return []
+    runs = [v for v, reason in verdicts.items() if reason is None]
+    lines = [f"variants: {len(runs)} of {len(verdicts)} run on this host" + (":" if runs else "")]
+    lines += [f"  {v.name}" for v in runs]
+    others = [(v, reason) for v, reason in verdicts.items() if reason is not None]
+    if others:
+        lines.append("not here:")
+        lines += [f"  {v.name}: {reason.describe()}" for v, reason in others]
+    return lines
 
 
 def decision_mark(decision: Decision | None) -> str:

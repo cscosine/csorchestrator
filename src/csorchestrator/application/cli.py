@@ -30,12 +30,14 @@ from csorchestrator.application.checkouts import checkout_states, checkout_view,
 from csorchestrator.application.generate import Target, generate_github, workflow_path
 from csorchestrator.application.graph import layer_lines, layout, mermaid
 from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
+from csorchestrator.application.presentation import variants_here_lines
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
-from csorchestrator.domain.plan import Reused, Selected, Skipped, run_order
+from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, run_order
 from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
 from csorchestrator.engine.clean import Area, apply_clean, plan_clean
 from csorchestrator.engine.console import ConsoleSink, diagnostic_lines, on_configurations
@@ -43,6 +45,7 @@ from csorchestrator.engine.guard import csorchestrator_version, internal_error, 
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
 from csorchestrator.engine.move_workspace import apply_move, place_of, plan_move
 from csorchestrator.engine.run_record import StepOutcome
+from csorchestrator.toolbox import host_probe
 
 Confirm = Callable[[str], bool]
 
@@ -74,8 +77,18 @@ def _ask(question: str) -> bool:
     return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 
+def _planned(session: Session, args: argparse.Namespace, profile: str) -> Result[Plan]:
+    """The plan of ``profile`` in the variants of ``--variant`` (none: every one that runs here)."""
+    if not args.variant:
+        return session.plan(profile, _mode(args))
+    chosen = session.choose_variants(args.variant)
+    if chosen.value is None:
+        return Result.failure(chosen.diagnostics)
+    return session.plan(profile, _mode(args), variants=chosen.value)
+
+
 def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitCode:
-    planned = console.session.plan(args.profile, _mode(args))
+    planned = _planned(console.session, args, args.profile)
     console.report(planned.diagnostics)
     plan = planned.value
     if plan is None:
@@ -112,7 +125,7 @@ def _mode(args: argparse.Namespace) -> CheckoutMode | None:
 
 def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
     session = console.session
-    planned = session.plan(args.profile, _mode(args)) if args.profile else None
+    planned = _planned(session, args, args.profile) if args.profile else None
     if planned is not None:
         console.report(planned.diagnostics)
         if planned.value is None:
@@ -138,6 +151,7 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
         return ExitCode.OK
     recipe = session.recipe
     lines = [f"recipe {recipe.name}: {len(recipe.steps)} step(s), workspace {session.workspace}"]
+    lines += variants_here_lines(session.verdicts())
     if plan is None:
         lines.append("what a profile does with each step: describe -p <profile>")
     else:
@@ -395,9 +409,15 @@ def _parser() -> argparse.ArgumentParser:
     modes = [m.value for m in CheckoutMode]
     mode_help = "the mode of every checkout in this run (a checkout's own choice is over it)"
     run.add_argument(MODE_OPTION, choices=modes, help=mode_help)
+    variant_help = (
+        "only this variant, by name, or the variants of a compiler (gcc, clang, ...) that run here; repeatable"
+        " (default: every variant that runs on this host)"
+    )
+    run.add_argument("--variant", action="append", metavar="NAME|COMPILER", help=variant_help)
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
     describe.add_argument(MODE_OPTION, choices=modes, help=mode_help)
+    describe.add_argument("--variant", action="append", metavar="NAME|COMPILER", help=variant_help + " (with -p)")
     describe.add_argument(
         "--graph",
         nargs="?",
@@ -511,7 +531,8 @@ def _command(
     elif args.command in _SHELLS and script is None and recipe is None and args.workspace is None:
         return _shell(args.command, None, err)  # no project: the start screen
     else:
-        opened_project = open_project(script=script, workspace=args.workspace, recipe=recipe)
+        host = host_probe.probe() if args.command in ("run", "describe", *_SHELLS) else None
+        opened_project = open_project(script=script, workspace=args.workspace, recipe=recipe, host=host)
         _tell(opened_project.diagnostics, err)
         if opened_project.value is None:
             return ExitCode.INVALID

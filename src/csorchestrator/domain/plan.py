@@ -9,7 +9,7 @@ of the graph (``run_order``), applies the profile, and steps doing the same work
 import functools
 import heapq
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import TypeVar
@@ -20,7 +20,7 @@ from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.profile import Profile
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.scope import COMMON, Scope
+from csorchestrator.domain.scope import COMMON, Scope, Variant
 from csorchestrator.domain.step import Action, ActionRun, Step
 
 _STEP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]*$")
@@ -59,10 +59,16 @@ class SkipReason(Enum):
     NOT_IN_PROFILE = "not-in-profile"
     EARLIER_FAILURE = "earlier-failure"
     STOPPED = "stopped"
+    NOT_HERE = "not-here"
+    """Its variant does not run on this host (``domain.host``)."""
+    NOT_CHOSEN = "not-chosen"
+    """Its variant is not one the developer chose for this run."""
 
     def describe(self) -> str:
         return {
             SkipReason.NOT_IN_PROFILE: "not in the profile",
+            SkipReason.NOT_HERE: "its variant does not run on this host",
+            SkipReason.NOT_CHOSEN: "its variant is not chosen",
             SkipReason.EARLIER_FAILURE: "an earlier step failed",
             SkipReason.STOPPED: "the run was stopped",
         }[self]
@@ -334,8 +340,16 @@ def validate(steps: Sequence[Step], rules: Sequence[PlanRule] = ()) -> Result[di
     return Result.success(claims, diagnostics)
 
 
-def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule] = ()) -> Result[Plan]:
-    """Validate the whole recipe, apply the profile; every problem is a diagnostic, all of them reported at once."""
+def make_plan(
+    steps: Sequence[Step],
+    profile: Profile,
+    rules: Sequence[PlanRule] = (),
+    *,
+    off: Mapping[Variant, SkipReason] | None = None,
+) -> Result[Plan]:
+    """Validate the whole recipe, apply the profile; every problem is a diagnostic, all of them reported at once.
+    ``off``: the variants this run leaves out, each with why (not on this host, not chosen): their steps are
+    skipped, whatever the profile selects; the recipe is validated whole."""
     validated = validate(steps, rules)
     if validated.value is None:
         return Result.failure(validated.diagnostics)
@@ -364,7 +378,10 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
     for step in steps:
         runs = chosen.get(step.key)
         decision: Decision
-        if runs is None:
+        left_out = _left_out(step, off or {})
+        if left_out is not None:
+            decision = Skipped(left_out)
+        elif runs is None:
             decision = Skipped(SkipReason.NOT_IN_PROFILE)
         else:
             work = (type(step), frozenset(claims[step.key]), runs)
@@ -381,8 +398,13 @@ def make_plan(steps: Sequence[Step], profile: Profile, rules: Sequence[PlanRule]
             hint=f"add {need!r} to the profile if they are not",
         )
         for step in steps
-        if step.key in chosen
+        if step.key in chosen and _left_out(step, off or {}) is None
         for need in step.needs
         if resolve_need(need, step.scope, keys) not in chosen
     ]
     return Result.success(Plan(profile=profile, entries=tuple(entries)), [*validated.diagnostics, *warnings])
+
+
+def _left_out(step: Step, off: Mapping[Variant, SkipReason]) -> SkipReason | None:
+    """Why ``step``'s variants leave it out of this run (a common step: never)."""
+    return next((off[v] for v in step.scope.variants() if v in off), None)

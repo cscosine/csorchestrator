@@ -15,6 +15,7 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.recipe_file import load_recipe
 from csorchestrator.application.session import Session
 from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.host import HostPlatform
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.profiles import load_local
@@ -84,9 +85,12 @@ def script_of(script: Path | None, workspace: Path | None) -> Result[Path | None
     return Result.success(recorded.value.script)
 
 
-def open_project(*, script: Path | None, workspace: Path | None, recipe: Recipe | None = None) -> Result[Opened]:
+def open_project(
+    *, script: Path | None, workspace: Path | None, recipe: Recipe | None = None, host: HostPlatform | None = None
+) -> Result[Opened]:
     """The session of a project: its script (or ``recipe``, given by the script itself), its workspace (created when
-    missing, its recipe recorded). Every notice on the way is in the result."""
+    missing, its recipe recorded). ``host``: this host's platform (the variants it runs; ``None``: every one). Every
+    notice on the way is in the result."""
     found = script_of(script, workspace)
     if found.value is None and recipe is None:
         if found.diagnostics:
@@ -113,7 +117,7 @@ def open_project(*, script: Path | None, workspace: Path | None, recipe: Recipe 
         if recorded.errors:
             return Result.failure([*notices, *recorded.diagnostics])
         notices += recorded.diagnostics
-    opened = Session.open(recipe, project, ws)
+    opened = Session.open(recipe, project, ws, host)
     if opened.value is None:
         return Result.failure([*notices, *opened.diagnostics])
     return Result.success(Opened(opened.value, script), notices)

@@ -397,6 +397,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   recorded in the recipe (`Recipe.published`); the release comes with the release store.
 - S2g-4b: a command whose output stops being read (`describe | head`) ends quietly with exit code 141, as the shell's
   tools; it was an internal error with a bug report.
+- S4a-c: a run builds only the variants that run on this host. The host is probed (OS and version, architecture,
+  the machine, e.g. a Jetson Orin, the compilers and CMake generators installed). In a family of variants, one made
+  for this machine (`orin`) runs instead of the generic one. The other variants' steps are skipped, with why. `describe`
+  lists which variants run here and why each other does not. `run` and `describe -p` take `--variant NAME|COMPILER`
+  (repeatable) to build only some of them.
 
 ## v0.1.5 (2026-12-02)
 

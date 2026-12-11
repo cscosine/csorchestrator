@@ -1,10 +1,16 @@
 from pathlib import Path, PurePosixPath
 
 from csorchestrator.api.recipe import Recipe
-from csorchestrator.application.session import Session
+from csorchestrator.application.session import Session, SessionCode
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutCode, CheckoutMode
+from csorchestrator.domain.host import HostPlatform, Unrunnable
+from csorchestrator.domain.plan import Skipped, SkipReason
+from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import AllSteps, Profile, Selection
+from csorchestrator.domain.scope import PerVariant
+from csorchestrator.domain.step import Step
 from csorchestrator.engine.profiles import LOCAL_FILE, ProfilesCode
+from csorchestrator.toolbox import cscmake
 
 EVERYTHING = (Selection(target=AllSteps()),)
 
@@ -62,3 +68,53 @@ def test_a_wrong_file_does_not_open(tmp_path: Path) -> None:
     (project / LOCAL_FILE).write_text("[repos.a]\nwhat = 1\n", encoding="utf-8")
     result = Session.open(Recipe(name="r", steps=()), project, tmp_path / "ws")
     assert [d.code for d in result.errors] == [ProfilesCode.KEY_UNKNOWN]
+
+
+U22, X64, MULTI = OsVersion.UBUNTU_22_04, Architecture.X64, Generator.NINJA_MULTI_CONFIG
+GCC = cscmake.variant(Host.LINUX, U22, X64, Compiler.GCC, MULTI)
+CLANG = cscmake.variant(Host.LINUX, U22, X64, Compiler.CLANG, MULTI)
+WINDOWS = cscmake.variant(Host.WINDOWS, OsVersion.WINDOWS_10, X64, Compiler.MSVC, Generator.VISUAL_STUDIO_2022)
+UBUNTU = HostPlatform(
+    host=Host.LINUX,
+    os_version=U22,
+    architecture=X64,
+    compilers=frozenset({Compiler.GCC, Compiler.CLANG}),
+    generators=frozenset({MULTI}),
+)
+
+
+def _variants_session(tmp_path: Path, host: HostPlatform | None = UBUNTU) -> Session:
+    steps = (Step(id="get"), *(Step(id="build", needs=("get",), scope=PerVariant(v)) for v in (GCC, CLANG, WINDOWS)))
+    session = Session.open(Recipe(name="r", steps=steps), tmp_path, tmp_path / "ws", host=host).value
+    assert session is not None
+    return session
+
+
+def _skipped(session: Session, words: tuple[str, ...] = ()) -> dict[str, SkipReason]:
+    chosen = session.choose_variants(words).value if words else None
+    plan = session.plan("all", variants=chosen).value
+    assert plan is not None
+    return {e.step.key.describe(): e.decision.reason for e in plan.entries if isinstance(e.decision, Skipped)}
+
+
+def test_a_run_builds_the_variants_of_this_host(tmp_path: Path) -> None:
+    session = _variants_session(tmp_path)
+    assert session.verdicts() == {GCC: None, CLANG: None, WINDOWS: Unrunnable.HOST}
+    assert _skipped(session) == {f"build [{WINDOWS.name}]": SkipReason.NOT_HERE}
+    assert _skipped(session, ("clang",)) == {
+        f"build [{GCC.name}]": SkipReason.NOT_CHOSEN,
+        f"build [{WINDOWS.name}]": SkipReason.NOT_HERE,
+    }
+    assert _skipped(session, (GCC.name,))[f"build [{CLANG.name}]"] is SkipReason.NOT_CHOSEN
+    assert not _skipped(_variants_session(tmp_path, host=None))  # no host: every variant
+
+
+def test_a_variant_chosen_that_does_not_run_here(tmp_path: Path) -> None:
+    session = _variants_session(tmp_path)
+    for words, code in (
+        ((WINDOWS.name,), SessionCode.VARIANT_NOT_HERE),
+        (("msvc",), SessionCode.VARIANT_NOT_HERE),
+        (("nope",), SessionCode.VARIANT_UNKNOWN),
+    ):
+        assert [d.code for d in session.choose_variants(words).errors] == [code], words
+    assert "another operating system" in session.choose_variants((WINDOWS.name,)).errors[0].message
