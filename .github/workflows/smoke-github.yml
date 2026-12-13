@@ -25,6 +25,7 @@ jobs:
             runner: ubuntu-24.04
             multi_config: false
             msvc: false
+            headers: linux
           - variant: csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja
             runner: ubuntu-24.04-arm
             multi_config: false
@@ -33,10 +34,12 @@ jobs:
             runner: macos-15
             multi_config: true
             msvc: false
+            headers: macos
           - variant: csv1-windows-v10-x64-generic-msvc-default-msvc2022
             runner: windows-2022
             multi_config: true
             msvc: false
+            headers: windows
           - variant: csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja
             runner: windows-2025-vs2026
             multi_config: false
@@ -47,114 +50,205 @@ jobs:
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
+      - name: the project
+        uses: actions/checkout@v6
       - name: csCMake v1.4.0-rc3
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
           ref: v1.4.0-rc3
-          path: src/csCMake
+          path: _csw/src/csCMake
           fetch-depth: "1"
       - name: eigen3 feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/eigen3
           ref: feature/csorchestrator-1.0
-          path: src/eigen3
+          path: _csw/src/eigen3
           fetch-depth: "1"
       - name: fmt feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt
           ref: feature/csorchestrator-1.0
-          path: src/fmt
+          path: _csw/src/fmt
           fetch-depth: "1"
       - name: fmt-eigen feature/csorchestrator-1.0
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt-eigen
           ref: feature/csorchestrator-1.0
-          path: src/fmt-eigen
+          path: _csw/src/fmt-eigen
           fetch-depth: "1"
       - name: "build/eigen3: configure release"
         if: "${{ !matrix.multi_config }}"
         shell: bash
-        working-directory: src/eigen3
+        working-directory: _csw/src/eigen3
         run: "cmake --preset ${{ matrix.variant }}-release"
       - name: "build/eigen3: configure"
         if: "${{ matrix.multi_config }}"
         shell: bash
-        working-directory: src/eigen3
+        working-directory: _csw/src/eigen3
         run: "cmake --preset ${{ matrix.variant }}"
       - name: "build/eigen3: build release"
         shell: bash
-        working-directory: src/eigen3
+        working-directory: _csw/src/eigen3
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
       - name: "build/eigen3: install release"
         shell: bash
-        working-directory: src/eigen3
+        working-directory: _csw/src/eigen3
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
       - name: "build/eigen3: test release"
         shell: bash
-        working-directory: src/eigen3
+        working-directory: _csw/src/eigen3
         run: "ctest --preset test-${{ matrix.variant }}-release"
       - name: "build/fmt: configure debug"
         if: "${{ !matrix.multi_config }}"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-debug"
       - name: "build/fmt: configure release"
         if: "${{ !matrix.multi_config }}"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-release"
       - name: "build/fmt: configure"
         if: "${{ matrix.multi_config }}"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}"
       - name: "build/fmt: build debug"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-debug"
       - name: "build/fmt: build release"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
       - name: "build/fmt: install debug"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-debug"
       - name: "build/fmt: install release"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
       - name: "build/fmt: test debug"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-debug"
       - name: "build/fmt: test release"
         shell: bash
-        working-directory: src/fmt
+        working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-release"
       - name: "build/fmt-eigen: configure release"
         if: "${{ !matrix.multi_config }}"
         shell: bash
-        working-directory: src/fmt-eigen
+        working-directory: _csw/src/fmt-eigen
         run: "cmake --preset ${{ matrix.variant }}-release"
       - name: "build/fmt-eigen: configure"
         if: "${{ matrix.multi_config }}"
         shell: bash
-        working-directory: src/fmt-eigen
+        working-directory: _csw/src/fmt-eigen
         run: "cmake --preset ${{ matrix.variant }}"
       - name: "build/fmt-eigen: build release"
         shell: bash
-        working-directory: src/fmt-eigen
+        working-directory: _csw/src/fmt-eigen
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
       - name: "build/fmt-eigen: install release"
         shell: bash
-        working-directory: src/fmt-eigen
+        working-directory: _csw/src/fmt-eigen
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
       - name: "build/fmt-eigen: test release"
         shell: bash
-        working-directory: src/fmt-eigen
+        working-directory: _csw/src/fmt-eigen
         run: "ctest --preset test-${{ matrix.variant }}-release"
+      - name: Python for csorchestrator
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: csorchestrator
+        shell: bash
+        run: python -m pip install .
+      - name: package/eigen3
+        if: "${{ matrix.headers }}"
+        shell: bash
+        run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo eigen3 --part '${{ matrix.headers }}' --configurations release --install _csw/install/${{ matrix.variant }}/eigen3 --out _csw/release/${{ matrix.variant }}/eigen3"
+      - name: package/fmt
+        shell: bash
+        run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo fmt --part ${{ matrix.variant }} --configurations debug release --install _csw/install/${{ matrix.variant }}/fmt --out _csw/release/${{ matrix.variant }}/fmt"
+      - name: package/fmt-eigen
+        if: "${{ matrix.headers }}"
+        shell: bash
+        run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo fmt-eigen --part '${{ matrix.headers }}' --configurations release --install _csw/install/${{ matrix.variant }}/fmt-eigen --out _csw/release/${{ matrix.variant }}/fmt-eigen"
+      - name: release-manifest
+        if: "${{ matrix.headers }}"
+        shell: bash
+        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --packages eigen3 fmt fmt-eigen --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
+      - name: release-manifest
+        if: "${{ !matrix.headers }}"
+        shell: bash
+        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --packages fmt --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
+      - name: "upload ${{ matrix.variant }}"
+        uses: actions/upload-artifact@v7
+        with:
+          name: "${{ matrix.variant }}"
+          path: "_csw/release/${{ matrix.variant }}"
+          if-no-files-found: error
+          compression-level: "0"
+          overwrite: true
+          retention-days: "7"
+  release:
+    needs:
+      - build
+    runs-on: ubuntu-latest
+    steps:
+      - name: the project
+        uses: actions/checkout@v6
+      - name: Python for csorchestrator
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: csorchestrator
+        shell: bash
+        run: python -m pip install .
+      - name: "the variants' parts"
+        uses: actions/download-artifact@v8
+        with:
+          path: _csw/release
+      - name: release
+        shell: bash
+        env:
+          EXPECTED: |
+            {
+              "project": "smoke-github",
+              "version": "0.0.0-smoke",
+              "providers": {},
+              "packages": {
+                "eigen3": {"kind": "headers", "depends": [], "uses": []},
+                "fmt": {"kind": "binaries", "depends": [], "uses": []},
+                "fmt-eigen": {"kind": "headers", "depends": ["eigen3", "fmt"], "uses": []}
+              },
+              "expected_variants": ["csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja", "csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja", "csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig", "csv1-windows-v10-x64-generic-msvc-default-msvc2022", "csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja"],
+              "platforms": {
+                "csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja": {"host": "linux", "os_version": "ubuntu24.04", "architecture": "x64", "architecture_variant": "generic", "compiler": "gcc", "compiler_version": "default", "generator": "ninja"},
+                "csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja": {"host": "linux", "os_version": "ubuntu24.04", "architecture": "arm64", "architecture_variant": "orin", "compiler": "gcc", "compiler_version": "default", "generator": "ninja"},
+                "csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig": {"host": "macos", "os_version": "macos15", "architecture": "arm64", "architecture_variant": "generic", "compiler": "appleclang", "compiler_version": "default", "generator": "ninjamulticonfig"},
+                "csv1-windows-v10-x64-generic-msvc-default-msvc2022": {"host": "windows", "os_version": "v10", "architecture": "x64", "architecture_variant": "generic", "compiler": "msvc", "compiler_version": "default", "generator": "msvc2022"},
+                "csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja": {"host": "windows", "os_version": "v10", "architecture": "x64", "architecture_variant": "generic", "compiler": "msvc", "compiler_version": "msvc_2026_18", "generator": "ninja"}
+              },
+              "headers_from": {
+                "linux": "csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja",
+                "macos": "csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig",
+                "windows": "csv1-windows-v10-x64-generic-msvc-default-msvc2022"
+              }
+            }
+        run: "csorchestrator-ci release --where github --parts _csw/release --out _csw/release/smoke-github-0.0.0-smoke --expected \"$EXPECTED\""
+      - name: upload smoke-github-0.0.0-smoke
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-github-0.0.0-smoke
+          path: _csw/release/smoke-github-0.0.0-smoke
+          if-no-files-found: error
+          compression-level: "0"
+          overwrite: true

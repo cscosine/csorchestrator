@@ -4,7 +4,7 @@ own step kinds; the project API (``api.project``) builds it from repositories an
 from dataclasses import dataclass
 
 from csorchestrator.api.extension import Extension
-from csorchestrator.backends.github_workflow import ON_DEMAND, Triggers
+from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.package import Published
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.profile import Profile
@@ -22,5 +22,8 @@ class Recipe:
     rules: tuple[PlanRule, ...] = ()
     triggers: Triggers = ON_DEMAND
     """When its generated GitHub workflow runs (``generate github``): on demand only by default."""
+    csorchestrator: InstallFrom | None = None
+    """The csorchestrator its generated workflow installs, for the steps it runs there (the release's): ``None``: the
+    released one that generates it."""
     published: tuple[Published, ...] = ()
     """The repositories the project releases (``Repo.publish``): the release store's (S6)."""

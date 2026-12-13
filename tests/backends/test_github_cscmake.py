@@ -53,7 +53,7 @@ def test_a_build_is_a_workflow_step_per_command_in_its_checkout() -> None:
     build = cscmake.build(id="build/fmt", source=FromCheckout("fmt"), variant=LINUX, configurations=(DEBUG, RELEASE))
     result, steps = _fragment(build, RUN, (DEBUG,))
     v = LINUX.name
-    common = {"shell": "bash", "working-directory": "src/fmt"}
+    common = {"shell": "bash", "working-directory": "_csw/src/fmt"}
     assert result.ok and steps == [
         {"name": "build/fmt: configure debug", **common, "run": f"cmake --preset {v}-debug"},
         {"name": "build/fmt: build debug", **common, "run": f"cmake --build --preset build-{v}-debug"},

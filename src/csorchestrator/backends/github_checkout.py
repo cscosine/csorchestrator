@@ -6,7 +6,7 @@ import shlex
 from enum import StrEnum
 from pathlib import PurePosixPath
 
-from csorchestrator.backends.github import GitHubContext
+from csorchestrator.backends.github import GitHubContext, on_runner
 from csorchestrator.domain.checkout import Checkout, Submodules
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
@@ -57,7 +57,7 @@ def checkout_fragment(step: Checkout, context: GitHubContext) -> Result[None]:
     with_: dict[str, str] = {
         "repository": url.path,
         "ref": step.ref,
-        "path": str(step.folder),
+        "path": on_runner(step.folder),
         "fetch-depth": str(step.depth or 0),  # 0: the whole history
     }
     if step.secret is not None:
@@ -82,7 +82,7 @@ def _some_submodules(step: Checkout, paths: tuple[PurePosixPath, ...]) -> dict[s
     workflow_step: dict[str, object] = {
         "name": f"{step.label}: submodules",
         "shell": "bash",
-        "working-directory": str(step.folder),
+        "working-directory": on_runner(step.folder),
         "run": update,
     }
     if step.secret is not None:

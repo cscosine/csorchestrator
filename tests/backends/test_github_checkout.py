@@ -32,7 +32,7 @@ def test_the_workflow_step_of_a_checkout() -> None:
         title="Qt 6",
         url="git@github.com:qt/qt5.git",
         ref="v6.12.0",
-        folder=PurePosixPath("_csw/qt6"),
+        folder=PurePosixPath("qt6"),
         depth=1,
         secret="ACTIONS_ORG_ACCESS",
     )
@@ -55,7 +55,7 @@ def test_the_workflow_step_of_a_checkout() -> None:
         {
             "name": "core",
             "uses": "actions/checkout@v6",
-            "with": {"repository": "cscosine/csCore", "ref": "main", "path": "src/csCore", "fetch-depth": "0"},
+            "with": {"repository": "cscosine/csCore", "ref": "main", "path": "_csw/src/csCore", "fetch-depth": "0"},
         }
     ]
 
@@ -64,7 +64,7 @@ def _nanobind(**fields: object) -> Checkout:
     values: dict[str, object] = {
         "url": "https://github.com/cscosine/nanobind.git",
         "ref": "v3.1.0",
-        "folder": PurePosixPath("_csw/nanobind"),
+        "folder": PurePosixPath("nanobind"),
     } | fields
     return Checkout(id="nanobind", **values)  # type: ignore[arg-type]
 

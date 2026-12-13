@@ -495,6 +495,22 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - `api.project.standard_profiles()`: the profiles of every project, by its steps' tags (`StandardProfile`):
   `checkout`, `checkout-build` (with the providers), `build` (the providers and the builds of the sources as they
   are), `release`; `p.recipe(profiles=standard_profiles())`. The tpbl preview uses them.
+- S3f: releases on GitHub, up to the files of one. The workflow of `generate github` makes each variant's packages and
+  record and uploads them (an artifact named as the variant, kept 7 days); a `release` job, after every variant's,
+  merges them and uploads `<project>-<version>`, the manifest and the archives (what a tag will publish, S7). Strict
+  there: every variant, no local changes; a profile that makes the part of some variants only is refused when it is
+  generated.
+  - `csorchestrator-ci package | record | release`: csorchestrator's own work in a release as a command, every value on
+    its line. The workflow is the recipe whole: neither the recipe nor the project is read on the runner; the
+    checkouts, the builds and the tests stay the tools' own commands. The command loads the data of a release and git
+    only (the layer `csorchestrator.ci`), and the local steps run the same code.
+  - The csorchestrator a workflow installs, for that command: the released one that generates it, else the recipe's,
+    `p.recipe(csorchestrator=FromGit("<tag or branch>"))` (needed while it is a development version); after the
+    builds, and only in a workflow with a release.
+  - On a runner the workspace is `_csw` in the project's checkout, as on a developer's machine (it was the job's
+    folder): every path of a generated workflow changes.
+  - A headers package is one step, run in the variants that make it (`if: matrix.headers`, the system they make it
+    for).
 
 ## v0.1.5 (2026-12-02)
 

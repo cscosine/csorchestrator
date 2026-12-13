@@ -4,8 +4,11 @@ own, in the order of the plan, with its id as ``${{ matrix.variant }}``. One job
 variant (its id, its runner, its setups; Linux first, then macOS, Windows), so the workflow grows with the steps of
 a variant, not with the number of variants. Variants whose steps differ (a single- and a multi-config generator
 configure differently) share the steps they have in common; a step not every variant has runs under an ``if`` (the
-generator's kind, ``matrix.multi_config``, or the variants by name). Native steps only (B5): nothing of
-csorchestrator runs on the runner.
+generator's kind, ``matrix.multi_config``; a field its fragment brings, ``Fragment.matrix``; or the variants by
+name). Native steps (B5) but for csorchestrator's own work: only a job with such a step
+(``RunnerNeed.CSORCHESTRATOR``) installs csorchestrator, right before the first one (after the builds: the Python set
+up for it is not theirs), in the version the recipe names (``InstallFrom``). A release is made by a second job,
+after every variant's.
 
 The runners: the GitHub-hosted image of each variant's OS, version and architecture (Ubuntu x64 and arm64, macOS
 arm64, Windows x64 with the Visual Studio of the variant); CMake, Ninja and the compilers come with the images. A
@@ -18,11 +21,14 @@ table for both later, plan B11).
 
 import difflib
 import json
+import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from csorchestrator.backends.github import Fragment, WorkflowStep
+from csorchestrator.backends.github import Fragment, JobKind, RunnerNeed, WorkflowStep
+from csorchestrator.backends.github_checkout import ACTIONS_CHECKOUT
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.platform import Architecture, CompilerVersion, Generator, Host, OsVersion, Platform
@@ -35,6 +41,15 @@ COMMON_RUNNER = "ubuntu-latest"
 COMMON_JOB = "common"
 JOB = "build"
 """The matrix job."""
+RELEASE_JOB = "release"
+"""The job after every variant's."""
+SETUP_PYTHON = "actions/setup-python@v6"
+PYTHON = "3.14"
+"""For csorchestrator on a runner (an image's own may be older than it needs)."""
+THE_PROJECT = "."
+"""What pip installs for ``FromTheProject``: the job's working folder."""
+CSORCHESTRATOR_GIT = "https://github.com/cscosine/csorchestrator.git"
+_RELEASED = re.compile(r"(?P<release>\d+\.\d+\.\d+)(?:rc(?P<rc>\d+))?")
 MULTI_CONFIG = "multi_config"
 """The matrix field of a multi-config generator (a step only for one kind: its configure)."""
 VARIANT = "variant"
@@ -58,6 +73,7 @@ NINJA_GENERATORS = (Generator.NINJA, Generator.NINJA_MULTI_CONFIG)
 class GitHubWorkflowCode(StrEnum):
     NO_RUNNER = "github.runner"
     NO_PLATFORM = "github.platform"
+    NOT_RELEASED = "github.csorchestrator"
 
 
 class Setup(StrEnum):
@@ -105,6 +121,44 @@ ON_DEMAND = Triggers()
 """Run on demand only (``workflow_dispatch``): a recipe that says nothing else."""
 
 
+@dataclass(frozen=True)
+class FromGit:
+    """csorchestrator at ``ref`` (a tag, a branch) of its repository."""
+
+    ref: str
+
+
+@dataclass(frozen=True)
+class FromTheProject:
+    """The project is csorchestrator itself: its own source."""
+
+
+InstallFrom = FromGit | FromTheProject
+"""Where a workflow installs csorchestrator from, for the steps that are its own work."""
+
+
+def requirement(chosen: InstallFrom | None, version: str) -> Result[str]:
+    """What pip installs on a runner: the ``chosen`` csorchestrator; ``None``: the release ``version`` (the one that
+    generates), by its tag (one not released has none: an error)."""
+    match chosen:
+        case FromTheProject():
+            return Result.success(THE_PROJECT)
+        case FromGit(ref):
+            pass
+        case None:
+            found = _RELEASED.fullmatch(version)
+            if found is None:
+                message = f"the workflow runs csorchestrator, and {version} is not a release it can install"
+                hint = 'name one in the recipe: p.recipe(csorchestrator=FromGit("<tag or branch>"))'
+                return Result.failure([Diagnostic.error(GitHubWorkflowCode.NOT_RELEASED, message, hint=hint)])
+            ref = f"v{found['release']}" + (f"-rc{found['rc']}" if found["rc"] else "")
+    return Result.success(f"csorchestrator @ git+{CSORCHESTRATOR_GIT}@{ref}")
+
+
+def runs_csorchestrator(fragments: Sequence[Fragment]) -> bool:
+    return any(RunnerNeed.CSORCHESTRATOR in f.needs for f in fragments)
+
+
 def runner_for(platform: Platform) -> Runner | None:
     """The GitHub-hosted runner of ``platform``; ``None``: GitHub has none."""
     match platform.host:
@@ -126,31 +180,66 @@ class _Planned:
     variant: Variant
     runner: Runner
     steps: tuple[object, ...]  # the plan's, the variant's id as the matrix's
+    fields: Mapping[str, str]  # its fragments' matrix fields
+
+    @property
+    def conditions(self) -> dict[str, bool]:
+        """What an ``if`` can ask of its matrix entry, by field."""
+        return {MULTI_CONFIG: _multi_config(self.variant), **{name: bool(v) for name, v in self.fields.items()}}
 
 
-def assemble(name: str, fragments: Sequence[Fragment], triggers: Triggers = ON_DEMAND) -> Result[dict[str, object]]:
-    """The workflow of ``fragments`` (a GitHub run of a plan, in its order), named ``name``."""
+def assemble(
+    name: str, fragments: Sequence[Fragment], triggers: Triggers = ON_DEMAND, installed: str = ""
+) -> Result[dict[str, object]]:
+    """The workflow of ``fragments`` (a GitHub run of a plan, in its order), named ``name``; ``installed``: the
+    csorchestrator pip installs where a fragment needs it (``requirement``)."""
     variants = list(dict.fromkeys(v for f in fragments if (v := _variant(f.step)) is not None))
-    common = [s for f in fragments if _variant(f.step) is None for s in f.workflow_steps]
+    building = [f for f in fragments if f.job is JobKind.BUILD]
+    releasing = [f for f in fragments if f.job is JobKind.RELEASE]
+    common = [f for f in building if _variant(f.step) is None]
     problems: list[Diagnostic] = []
     planned: list[_Planned] = []
     for variant in sorted(variants, key=_host_order):
         runner = _runner(variant, problems)
         if runner is None:
             continue
-        own = [s for f in fragments if _variant(f.step) == variant for s in f.workflow_steps]
-        steps = tuple(_as_matrix(s, variant.name) for s in (*common, *own))
-        planned.append(_Planned(variant, runner, steps))
+        own = [f for f in building if _variant(f.step) == variant]
+        steps = tuple(_as_matrix(s, variant.name) for s in _job_steps((*common, *own), installed))
+        fields = {name: value for f in own for name, value in f.matrix.items()}
+        planned.append(_Planned(variant, runner, steps, fields))
     if problems:
         return Result.failure(problems)
     jobs: dict[str, object] = {}
     if not variants:
-        jobs[COMMON_JOB] = {"runs-on": COMMON_RUNNER, "steps": common}
+        jobs[COMMON_JOB] = {"runs-on": COMMON_RUNNER, "steps": _job_steps(common, installed)}
     if planned:
         jobs[JOB] = _matrix_job(planned)
+    if releasing:
+        jobs[RELEASE_JOB] = {"needs": list(jobs), "runs-on": COMMON_RUNNER, "steps": _job_steps(releasing, installed)}
     return Result.success(
         {"name": name, "on": triggers.on(), "permissions": {"contents": "read"}, "jobs": jobs},
     )
+
+
+def _job_steps(fragments: Sequence[Fragment], installed: str) -> list[WorkflowStep]:
+    """The steps of ``fragments`` with what they need on the runner: the project checked out first (the action
+    empties the folder; only for a step of its own source, or to install csorchestrator from it), csorchestrator
+    installed before the first step that runs it."""
+    steps: list[WorkflowStep] = []
+    needed = {need for f in fragments for need in f.needs}
+    if RunnerNeed.PROJECT in needed or (RunnerNeed.CSORCHESTRATOR in needed and installed == THE_PROJECT):
+        steps.append({"name": "the project", "uses": ACTIONS_CHECKOUT})
+    ready = False
+    for fragment in fragments:
+        if RunnerNeed.CSORCHESTRATOR in fragment.needs and not ready:
+            install = shlex.join(["python", "-m", "pip", "install", installed])
+            steps.append(
+                {"name": "Python for csorchestrator", "uses": SETUP_PYTHON, "with": {"python-version": PYTHON}}
+            )
+            steps.append({"name": "csorchestrator", "shell": "bash", "run": install})
+            ready = True
+        steps += fragment.workflow_steps
+    return steps
 
 
 def _matrix_job(planned: Sequence[_Planned]) -> dict[str, object]:
@@ -163,8 +252,7 @@ def _matrix_job(planned: Sequence[_Planned]) -> dict[str, object]:
         groups.setdefault(json.dumps(one.steps), []).append(one)
     merged = _merge([group[0].steps for group in groups.values()])
     members = list(groups.values())
-    by_generator = _by_generator(members)
-    conditions = [_condition(on, members, by_generator) for _, on in merged]
+    conditions = [_condition([one for index in sorted(on) for one in members[index]], planned) for _, on in merged]
     uses_generator = any(c is not None and MULTI_CONFIG in c for c in conditions)
     setups = sorted({s for one in planned for s in one.runner.setup})
     entries = [
@@ -173,6 +261,7 @@ def _matrix_job(planned: Sequence[_Planned]) -> dict[str, object]:
             RUNNER: one.runner.label,
             **({MULTI_CONFIG: _multi_config(one.variant)} if uses_generator else {}),
             **{setup.value: setup in one.runner.setup for setup in setups},
+            **one.fields,
         }
         for one in planned
     ]
@@ -212,28 +301,19 @@ def _multi_config(variant: Variant) -> bool:
     return variant.platform is not None and variant.platform.generator.multi_config
 
 
-def _by_generator(members: Sequence[Sequence[_Planned]]) -> dict[bool, frozenset[int]]:
-    """The groups whose variants are all multi-config (``True``) or all single-config (``False``)."""
-    found: dict[bool, set[int]] = {True: set(), False: set()}
-    for index, group in enumerate(members):
-        kinds = {_multi_config(one.variant) for one in group}
-        if len(kinds) == 1:
-            found[kinds.pop()].add(index)
-    return {kind: frozenset(groups) for kind, groups in found.items()}
-
-
-def _condition(
-    on: frozenset[int], members: Sequence[Sequence[_Planned]], by_generator: Mapping[bool, frozenset[int]]
-) -> str | None:
-    """When a merged step runs: ``None`` in every group; the generator's kind when it says the groups exactly (the
-    common case: configure); else the variants by name."""
-    if len(on) == len(members):
+def _condition(on: Sequence[_Planned], planned: Sequence[_Planned]) -> str | None:
+    """When a merged step runs: ``None`` in every variant; the field of the matrix that says its variants exactly, set
+    or not (the generator's kind for configure, a fragment's own); else the variants by name. An entry without a
+    field: not set."""
+    names = [one.variant.name for one in on]
+    if len(names) == len(planned):
         return None
-    for multi, groups in by_generator.items():
-        mixed = len(groups) + len(by_generator[not multi]) < len(members)
-        if on == groups and not mixed:
-            return f"${{{{ {'' if multi else '!'}matrix.{MULTI_CONFIG} }}}}"
-    names = [one.variant.name for index in sorted(on) for one in members[index]]
+    for name in dict.fromkeys(name for one in planned for name in one.conditions):
+        having = {one.variant.name for one in planned if one.conditions.get(name, False)}
+        if having == set(names):
+            return f"${{{{ matrix.{name} }}}}"
+        if having and having.isdisjoint(names) and len(having) + len(names) == len(planned):
+            return f"${{{{ !matrix.{name} }}}}"
     return f"${{{{ contains(fromJSON('{json.dumps(names)}'), matrix.{VARIANT}) }}}}"
 
 

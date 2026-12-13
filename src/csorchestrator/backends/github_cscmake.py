@@ -9,7 +9,7 @@ condition."""
 import shlex
 from enum import StrEnum
 
-from csorchestrator.backends.github import GitHubContext
+from csorchestrator.backends.github import GitHubContext, RunnerNeed, on_runner
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
     CLEAN,
@@ -43,14 +43,16 @@ def cscmake_fragment(step: CsCMakeBuild, context: GitHubContext) -> Result[None]
             GitHubCsCMakeCode.LOCAL_ONLY,
             f"the {context.action.name!r} action of a build is for a developer's build folder, not a workflow",
         )
+    needs: frozenset[RunnerNeed] = frozenset()
     match step.source:
         case TheProject():
             folder = PROJECT_FOLDER
+            needs = frozenset({RunnerNeed.PROJECT})
         case FromCheckout() as source:
             found = source_step([e.step for e in context.info.plan.entries], source, step)
             if not isinstance(found, Checkout):
                 return _error(step, GitHubCsCMakeCode.SOURCE, f"{source.describe()} is not a checkout of the plan")
-            folder = str(found.folder)
+            folder = on_runner(found.folder)
     context.add(
         *(
             {
@@ -60,7 +62,8 @@ def cscmake_fragment(step: CsCMakeBuild, context: GitHubContext) -> Result[None]
                 "run": shlex.join(command.words),
             }
             for command in planned
-        )
+        ),
+        needs=needs,
     )
     return Result.success(None)
 

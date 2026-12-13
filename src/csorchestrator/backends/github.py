@@ -1,17 +1,56 @@
-"""The GitHub backend: each handler adds the workflow steps of its step to the run, as fragments; S7 assembles them
-into the workflow (jobs, matrix, release). Nothing runs here: a handler describes what GitHub will run."""
+"""The GitHub backend: each handler adds the workflow steps of its step to the run, as fragments;
+``backends.github_workflow`` assembles them into the workflow (jobs, matrix, release). Nothing runs here: a handler
+describes what GitHub will run.
+
+A runner has the folders of a project on a developer's machine: the project's repository in the job's working folder,
+the workspace in its ``_csw``. A handler whose step is csorchestrator's own work (a package, a record, a release)
+says that its fragment needs csorchestrator there (``RunnerNeed``)."""
 
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import PurePosixPath
 
 from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.step import Action, Step
+from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 
 WorkflowStep = Mapping[str, object]
 """One step of a GitHub Actions job, in the structure of its YAML (``uses``, ``with``, ``run``, ``name``...)."""
+
+WORKSPACE = PurePosixPath(STANDALONE_WORKSPACE)
+"""The workspace on a runner, from the job's working folder (the project's repository)."""
+
+
+def on_runner(folder: PurePosixPath) -> str:
+    """A folder of the workspace, from the job's working folder."""
+    return str(WORKSPACE / folder)
+
+
+def matrix_field(name: str) -> str:
+    """The value of a field of the variant's matrix entry, in a workflow step."""
+    return f"${{{{ matrix.{name} }}}}"
+
+
+class RunnerNeed(Enum):
+    """What a fragment needs on the runner before its steps, beside the plan's own steps."""
+
+    PROJECT = "project"
+    """The project's repository, checked out in the job's working folder."""
+    CSORCHESTRATOR = "csorchestrator"
+    """``csorchestrator-ci`` installed."""
+
+
+class JobKind(Enum):
+    """The job a fragment is in."""
+
+    BUILD = "build"
+    """A variant's (a common step: every variant's)."""
+    RELEASE = "release"
+    """The one after every variant's."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -21,6 +60,11 @@ class Fragment:
     step: StepKey
     action: str
     workflow_steps: tuple[WorkflowStep, ...]
+    needs: frozenset[RunnerNeed] = frozenset()
+    job: JobKind = JobKind.BUILD
+    matrix: Mapping[str, str] = field(default_factory=dict)
+    """Fields of the variant's matrix entry its steps read (``matrix_field``), not empty: the same steps in variants
+    with other values are one step, and a step of only the variants with the field runs where it is set."""
 
 
 class GitHubRun(BackendRun["GitHubContext"]):
@@ -61,9 +105,25 @@ class GitHubContext(StepContext):
         super().__init__(info=info, step=step, action=action, configurations=configurations)
         self.run_state = run_state
 
-    def add(self, *workflow_steps: WorkflowStep) -> None:
-        """Add workflow steps for this action of this step."""
-        self.run_state.add(Fragment(step=self.step.key, action=self.action.name, workflow_steps=tuple(workflow_steps)))
+    def add(
+        self,
+        *workflow_steps: WorkflowStep,
+        needs: frozenset[RunnerNeed] = frozenset(),
+        job: JobKind = JobKind.BUILD,
+        matrix: Mapping[str, str] | None = None,
+    ) -> None:
+        """Add workflow steps for this action of this step: what they ``need`` on the runner, the ``job`` they are
+        in, the ``matrix`` fields they read."""
+        self.run_state.add(
+            Fragment(
+                step=self.step.key,
+                action=self.action.name,
+                workflow_steps=tuple(workflow_steps),
+                needs=needs,
+                job=job,
+                matrix=matrix or {},
+            )
+        )
 
 
 class GitHubBackend(Backend[GitHubContext]):

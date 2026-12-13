@@ -22,6 +22,7 @@ dependencies = []
 
 [project.scripts]
 csorchestrator = "csorchestrator.application.cli:entry"
+csorchestrator-ci = "csorchestrator.ci.command_line:entry"
 
 [project.optional-dependencies]
 dev = [
@@ -136,6 +137,7 @@ layers = [
     "engine",
     "backends",
     "stores",
+    "ci",
     "domain",
     "foundation",
 ]
@@ -154,6 +156,7 @@ source_modules = [
     "csorchestrator.engine",
     "csorchestrator.backends",
     "csorchestrator.stores",
+    "csorchestrator.ci",
     "csorchestrator.domain",
     "csorchestrator.foundation",
 ]

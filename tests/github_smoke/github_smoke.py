@@ -8,12 +8,15 @@ Ninja Multi-Config, Windows Visual Studio, and Windows Ninja (the Visual Studio 
 
     eigen3, fmt <- fmt-eigen
 
+Then their packages, each variant's part uploaded, and the release of them all (an artifact of the run), by
+this repository's own ``csorchestrator-ci``::
+
     csorchestrator --recipe tests/github_smoke/github_smoke.py generate github -o .github/workflows/smoke-github.yml
 """
 
 from csorchestrator.api.project import Project
 from csorchestrator.api.recipe import Recipe
-from csorchestrator.backends.github_workflow import Triggers
+from csorchestrator.backends.github_workflow import FromTheProject, Triggers
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.platform import Architecture, Compiler, CompilerVersion, Generator, Host, OsVersion
 from csorchestrator.domain.scope import Variant
@@ -23,7 +26,7 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 WORKFLOW = ".github/workflows/smoke-github.yml"
 GIT = "https://github.com/cscosine"
 VERSION = "0.0.0-smoke"
-"""Of its release parts, made by each variant (never published)."""
+"""Of its release, an artifact of the run (never published)."""
 CSCMAKE_REF = "v1.4.0-rc3"
 """The first csCMake with the ``orin`` presets and csCMake in ``<workspace>/src/csCMake``."""
 LIBRARIES_REF = "feature/csorchestrator-1.0"
@@ -57,4 +60,4 @@ def create_recipe() -> Recipe:
     eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
-    return p.recipe(triggers=TRIGGERS)
+    return p.recipe(triggers=TRIGGERS, csorchestrator=FromTheProject())

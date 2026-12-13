@@ -10,8 +10,8 @@ from pathlib import Path
 
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import Project, ProjectTag
-from csorchestrator.backends.local_release import (
-    LocalReleaseCode,
+from csorchestrator.ci.release_work import (
+    ReleaseWorkCode,
     file_sha256,
     installed_configurations,
     package_version,
@@ -38,7 +38,7 @@ CLANG = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Co
 
 
 def _project(*, fmt_version: str | None = None, variants: tuple[Variant, ...] = (LINUX,)) -> Project:
-    p = Project("libs", variants=variants, git="https://example.com/org", version="1.2.0")
+    p = Project("libs", variants=variants, git="https://github.com/org", version="1.2.0")
     p.repo("csCMake", ref="v1.4.0")
     p.repo("eigen3", ref="v5").build(cscmake.CsCMake(RELEASE)).publish(Package.HEADERS)
     p.repo("fmt", ref="v12").build(cscmake.CsCMake(DEBUG, RELEASE)).publish(version=fmt_version)
@@ -137,7 +137,7 @@ def test_a_release_with_no_part_built(tmp_path: Path) -> None:
     events: list[object] = []
     bus.subscribe(events.append)
     Executor(plan=plan, backend=backend, bus=bus, workspace=workspace).run()
-    assert _status(events) == (Status.FAILED, [LocalReleaseCode.NO_PART])
+    assert _status(events) == (Status.FAILED, [ReleaseWorkCode.NO_PART])
 
 
 def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
@@ -197,7 +197,7 @@ def test_a_package_holds_every_configuration_its_build_declares(tmp_path: Path) 
         _repository(workspace / folder)
     _installed(workspace, fmt_configurations=("release",))
     status, codes = _status(_run(workspace, _project()))
-    assert status is Status.FAILED and LocalReleaseCode.CONFIGURATION in codes
+    assert status is Status.FAILED and ReleaseWorkCode.CONFIGURATION in codes
 
 
 def test_an_archive_is_the_same_bytes_for_the_same_files(tmp_path: Path) -> None:
@@ -221,7 +221,7 @@ def test_a_packages_version_is_the_one_named_as_its_repository(tmp_path: Path) -
     _write(tmp_path / "lib/cmake/zstd/zstdConfigVersion.cmake", 'set(PACKAGE_VERSION "1.5.7")')
     _write(tmp_path / "lib/cmake/extra/extraConfigVersion.cmake", 'set(PACKAGE_VERSION "0.1")')
     assert package_version(tmp_path, "ZSTD").value == "1.5.7"
-    assert package_version(tmp_path, "other").errors[0].code == LocalReleaseCode.VERSION
+    assert package_version(tmp_path, "other").errors[0].code == ReleaseWorkCode.VERSION
     assert package_version(tmp_path / "lib/cmake/extra", "other").value == "0.1"  # the only one
     assert "no CMake version file" in package_version(tmp_path / "include", "x").errors[0].message
 

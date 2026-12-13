@@ -425,13 +425,10 @@ def record_data(record: Record) -> dict[str, Any]:
     return {"schema": RECORD_SCHEMA, **_identity(record), **_variant_part(record)}
 
 
-def manifest_data(manifest: Manifest) -> dict[str, Any]:
-    expected = manifest.expected
+def expected_data(expected: Expected) -> dict[str, Any]:
     return {
-        "schema": RELEASE_SCHEMA,
         "project": expected.project,
         "version": expected.version,
-        "store": manifest.store.value,
         "providers": dict(expected.providers),
         "packages": {
             name: {
@@ -444,6 +441,14 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
         "expected_variants": list(expected.variants),
         "platforms": {variant: _platform_part(platform) for variant, platform in expected.platforms.items()},
         "headers_from": dict(expected.headers_from),
+    }
+
+
+def manifest_data(manifest: Manifest) -> dict[str, Any]:
+    return {
+        "schema": RELEASE_SCHEMA,
+        "store": manifest.store.value,
+        **expected_data(manifest.expected),
         "variants": {variant: _variant_part(record) for variant, record in manifest.variants.items()},
     }
 
@@ -516,32 +521,43 @@ def record_from_data(data: object) -> Result[Record]:
         return _refused(bad)
 
 
+def expected_from_data(data: object) -> Result[Expected]:
+    """The expected contents from their plain JSON data; a missing or wrong field: a diagnostic."""
+    try:
+        return Result.success(_expected_part(_mapping(data, "the expected release")))
+    except _FormatError as bad:
+        return _refused(bad)
+
+
 def manifest_from_data(data: object) -> Result[Manifest]:
     """A manifest from its plain JSON data; a wrong schema, a missing or wrong field: a diagnostic."""
     try:
         found = _mapping(data, "the manifest")
         _schema(found, RELEASE_SCHEMA)
-        project, version = _text(found, "project"), _text(found, "version")
-        packages = {
-            name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec))
-            for name, spec in _mappings(found, "packages").items()
-        }
-        expected = Expected(
-            project,
-            version,
-            packages,
-            _texts(found, "expected_variants"),
-            _texts_by_name(found, "headers_from"),
-            {variant: _platform_from(p) for variant, p in _mappings(found, "platforms").items()},
-            _texts_by_name(found, "providers"),
-        )
+        expected = _expected_part(found)
         variants = {
-            variant: _record_part(part, project, version, variant)
+            variant: _record_part(part, expected.project, expected.version, variant)
             for variant, part in _mappings(found, "variants").items()
         }
         return Result.success(Manifest(_enum(Where, _text(found, "store")), expected, variants))
     except _FormatError as bad:
         return _refused(bad)
+
+
+def _expected_part(data: Mapping[str, Any]) -> Expected:
+    packages = {
+        name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec))
+        for name, spec in _mappings(data, "packages").items()
+    }
+    return Expected(
+        _text(data, "project"),
+        _text(data, "version"),
+        packages,
+        _texts(data, "expected_variants"),
+        _texts_by_name(data, "headers_from"),
+        {variant: _platform_from(p) for variant, p in _mappings(data, "platforms").items()},
+        _texts_by_name(data, "providers"),
+    )
 
 
 def _record_part(data: Mapping[str, Any], project: str, version: str, variant: str) -> Record:

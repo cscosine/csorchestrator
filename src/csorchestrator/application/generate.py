@@ -1,8 +1,9 @@
 """``csorchestrator generate github``: the workflow of a profile, from the recipe alone (plan S2g-2). The plan runs
 through the GitHub backend, whose handlers write each step's workflow steps instead of running it; the fragments are
 assembled into a job per variant (``backends.github_workflow``) and written as YAML with a header that says it is
-generated. The developer's file (``cs-workspace.local.toml``: their refs, depths, folders, profiles) is not read:
-the workflow is the recipe's, the same on every machine. Offline, nothing is run."""
+generated. A release's own work is written as ``csorchestrator-ci`` commands: the recipe is not read on the runner.
+The developer's file (``cs-workspace.local.toml``: their refs, depths, folders, profiles) is not read: the workflow is
+the recipe's, the same on every machine. Offline, nothing is run."""
 
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -11,7 +12,7 @@ from csorchestrator.api.extension import BackendKind
 from csorchestrator.application.session import Session
 from csorchestrator.backends.backend import RunInfo
 from csorchestrator.backends.github import Fragment, GitHubBackend, GitHubRun
-from csorchestrator.backends.github_workflow import assemble
+from csorchestrator.backends.github_workflow import assemble, requirement, runs_csorchestrator
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.events import RunEvent, StepFinished
 from csorchestrator.domain.plan import make_plan
@@ -93,7 +94,13 @@ def generate_github(session: Session, profile_name: str, version: str) -> Result
     if problems or collecting.run is None:
         return Result.failure(problems)
     fragments: list[Fragment] = collecting.run.fragments
-    workflow = assemble(session.recipe.name, fragments, session.recipe.triggers)
+    installed = ""
+    if runs_csorchestrator(fragments):
+        required = requirement(session.recipe.csorchestrator, version)
+        if required.value is None:
+            return Result.failure(required.diagnostics)
+        installed = required.value
+    workflow = assemble(session.recipe.name, fragments, session.recipe.triggers, installed)
     if workflow.value is None:
         return Result.failure(workflow.diagnostics)
     header = (

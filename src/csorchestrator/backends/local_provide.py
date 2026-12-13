@@ -14,7 +14,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
 from csorchestrator.backends.local import LocalContext
-from csorchestrator.backends.local_release import file_sha256
+from csorchestrator.ci.release_work import file_sha256
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import ProvideStep, Unpack, libs_folder, resolve

@@ -2,17 +2,22 @@
 matrix, Linux first, the common steps (checkouts) in each, a runner's setup where its entry says; the triggers; a
 variant GitHub cannot run is an error."""
 
-from csorchestrator.backends.github import Fragment
+from csorchestrator.backends.github import Fragment, JobKind, RunnerNeed, matrix_field
 from csorchestrator.backends.github_workflow import (
     COMMON_JOB,
     JOB,
     MATRIX_VARIANT,
+    RELEASE_JOB,
     SETUP_MSVC,
+    THE_PROJECT,
+    FromGit,
+    FromTheProject,
     GitHubWorkflowCode,
     Runner,
     Setup,
     Triggers,
     assemble,
+    requirement,
     runner_for,
 )
 from csorchestrator.domain.key import StepKey
@@ -121,6 +126,28 @@ def test_a_step_of_some_variants_runs_on_those_by_name() -> None:
     ]
 
 
+def test_a_matrix_field_of_a_fragment_folds_its_steps() -> None:
+    """The same step with another value in two of three variants: one step, run where the field is set; the others'
+    own one where it is not."""
+
+    def part(variant: Variant, value: str) -> Fragment:
+        step = {"run": f"package {matrix_field('headers')}"}
+        return Fragment(
+            step=StepKey("p", PerVariant(variant)), action="run", workflow_steps=(step,), matrix={"headers": value}
+        )
+
+    fragments = [part(LINUX, "linux"), part(MACOS, "macos"), _fragment("other", LINUX_ARM)]
+    job = _jobs(assemble("demo", fragments).value)[JOB]
+    steps, strategy = job["steps"], job["strategy"]
+    assert isinstance(steps, list) and isinstance(strategy, dict)
+    assert [(s["run"], s["if"]) for s in steps] == [
+        ("package ${{ matrix.headers }}", "${{ matrix.headers }}"),
+        ("other", "${{ !matrix.headers }}"),
+    ]
+    entries = {e["variant"]: e.get("headers") for e in strategy["matrix"]["include"]}
+    assert entries == {LINUX.name: "linux", MACOS.name: "macos", LINUX_ARM.name: None}
+
+
 def test_the_triggers() -> None:
     assert assemble("demo", []).value["on"] == {"workflow_dispatch": {}}  # type: ignore[index]
     triggers = Triggers(branches=("main",), paths=("x.yml",), schedule="0 3 * * 1")
@@ -136,3 +163,38 @@ def test_without_variants_one_job_and_no_runner_an_error() -> None:
     refused = assemble("demo", [_fragment("build", MACOS_X64), _fragment("build", Variant("bare"))])
     assert refused.value is None
     assert [d.code for d in refused.diagnostics] == [GitHubWorkflowCode.NO_RUNNER, GitHubWorkflowCode.NO_PLATFORM]
+
+
+def test_the_csorchestrator_a_workflow_installs() -> None:
+    """The recipe's, else the released one that generates; one not released has no tag."""
+    git = "csorchestrator @ git+https://github.com/cscosine/csorchestrator.git@"
+    assert requirement(FromGit("next"), "1.0.0.dev0").value == git + "next"
+    assert requirement(FromTheProject(), "1.0.0.dev0").value == "."
+    assert requirement(None, "1.2.0").value == git + "v1.2.0"
+    assert requirement(None, "1.2.0rc3").value == git + "v1.2.0-rc3"
+    assert [d.code for d in requirement(None, "1.0.0.dev0").diagnostics] == [GitHubWorkflowCode.NOT_RELEASED]
+
+
+def test_csorchestrator_installed_before_its_first_step_and_the_release_job_last() -> None:
+    needs = frozenset({RunnerNeed.CSORCHESTRATOR})
+    own = [
+        Fragment(step=StepKey(name, PerVariant(LINUX)), action="run", workflow_steps=({"run": name},), needs=needs)
+        for name in ("package", "record")
+    ]
+    release = Fragment(
+        step=StepKey("release"), action="run", workflow_steps=({"run": "release"},), needs=needs, job=JobKind.RELEASE
+    )
+    fragments = [_fragment("checkout", None), _fragment("build", LINUX), *own, release]
+    jobs = _jobs(assemble("demo", fragments, installed=THE_PROJECT).value)
+
+    def what(job: str) -> list[object]:
+        steps = jobs[job]["steps"]
+        assert isinstance(steps, list)
+        return [s.get("name", s.get("run")) for s in steps]
+
+    setup = ["Python for csorchestrator", "csorchestrator"]
+    assert what(JOB) == ["the project", "checkout", "build", *setup, "package", "record"]  # ".": the project's own
+    assert what(RELEASE_JOB) == ["the project", *setup, "release"] and jobs[RELEASE_JOB]["needs"] == [JOB]
+    jobs = _jobs(assemble("demo", fragments, installed="csorchestrator @ git+https://x@v1").value)
+    assert what(JOB) == ["checkout", "build", *setup, "package", "record"]  # a released one: no need of the project
+    assert what(RELEASE_JOB) == [*setup, "release"]

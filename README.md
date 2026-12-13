@@ -45,6 +45,7 @@ src/csorchestrator/
   engine        profiles, selection, executor (thread-safe, cancellable), events and sinks, guards
   backends      the handlers of each step type: local, GitHub
   stores        releases: GitHub, a local folder
+  ci            csorchestrator-ci: a release's work, as a generated workflow runs it (no recipe)
   domain        steps with actions and extras, plans, profiles, events, diagnostics, results (no I/O)
   foundation    file system, git, hashing, processes
 tests/          pytest; coverage at least 80%

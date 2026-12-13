@@ -1,0 +1,38 @@
+"""What ``csorchestrator-ci`` loads: the data of a release and git, nothing of a recipe, a plan or the engine, and no
+package besides csorchestrator. A module more here is a decision."""
+
+import subprocess
+import sys
+
+ALLOWED = {
+    "csorchestrator",
+    "csorchestrator.ci",
+    "csorchestrator.ci.command_line",
+    "csorchestrator.ci.release_work",
+    "csorchestrator.domain",
+    "csorchestrator.domain.configuration",
+    "csorchestrator.domain.diagnostic",
+    "csorchestrator.domain.key",
+    "csorchestrator.domain.package",
+    "csorchestrator.domain.platform",
+    "csorchestrator.domain.release",
+    "csorchestrator.domain.result",
+    "csorchestrator.domain.scope",
+    "csorchestrator.foundation",
+    "csorchestrator.foundation.cancel",
+    "csorchestrator.foundation.git",
+    "csorchestrator.foundation.process",
+    "csorchestrator.foundation.stream",
+    "csorchestrator.foundation.version",
+}
+LOADED = """
+import sys
+before = set(sys.modules)
+import csorchestrator.ci.command_line
+print(*(m for m in set(sys.modules) - before if m.split(".")[0] not in sys.stdlib_module_names))
+"""
+
+
+def test_what_the_command_loads() -> None:
+    done = subprocess.run([sys.executable, "-c", LOADED], check=True, capture_output=True, text=True)
+    assert set(done.stdout.split()) == ALLOWED
