@@ -13,7 +13,9 @@ unpacked into ``<workspace>/libs/<variant>/<package>``, where csCMake's ``CMAKE_
 - What was picked is said, with why and the trail that reached it (``Picked.describe``).
 
 Where a release is: a folder of this machine (``folders``, the developer's ``[providers.<name>] folder`` in
-``cs-workspace.local.toml``: a local release, a warning in every run); none: its GitHub release (S3g).
+``cs-workspace.local.toml``: a local release, a warning in every run); none: its GitHub release, the tag
+``v<version>`` of the provider's repository beside the recipe's own (``host``, ``release_url``), what is needed of it
+downloaded into ``<workspace>/downloads/<project>-<version>`` (``download_folder``).
 """
 
 import re
@@ -82,6 +84,16 @@ def libs_folder(variant: Variant) -> PurePosixPath:
     return Area.LIBS.folder / variant.name
 
 
+def download_folder(provider: str, version: str) -> PurePosixPath:
+    """Where a provider's release is downloaded, its files as in the release."""
+    return Area.DOWNLOADS.folder / f"{provider}-{version}"
+
+
+def release_url(host: str, provider: str, version: str, file: str) -> str:
+    """A file of a provider's GitHub release: ``<host>/<provider>/releases/download/v<version>/<file>``."""
+    return f"{host}/{provider}/releases/download/v{version}/{file}"
+
+
 @dataclass(frozen=True)
 class ProviderRequest:
     """A provider the recipe declares, for one variant: its version, the packages its repositories name (none: one
@@ -106,6 +118,8 @@ class ProvideStep(Step):
     """This variant's system: the one of the headers packages taken."""
     avoid: tuple[Difference, ...] = tuple(Difference)
     """The differences of a provider's variant from this one, in the order they are avoided (``most_compatible``)."""
+    host: str | None = None
+    """Where the providers' repositories are (``https://github.com/me``): those of the recipe, unless it says none."""
     folders: tuple[tuple[str, Path], ...] = ()
     """The release folders of this machine, by provider (``[providers.<name>] folder``); a provider without one: its
     GitHub release."""
@@ -130,10 +144,14 @@ class ProvideStep(Step):
 
     def settings(self) -> tuple[tuple[str, str], ...]:
         folders = "; ".join(f"{name}: {folder}" for name, folder in self.folders)
+        published = f"GitHub releases of {self.host}" if self.host is not None else ""
         return (
             (ProvideSetting.PROVIDERS, ", ".join(r.describe() for r in self.requests)),
             (ProvideSetting.AVOID, ", ".join(_DIFFERENCE[d] for d in avoid_order(self.avoid))),
-            (ProvideSetting.FROM, folders or "their GitHub releases"),
+            (
+                ProvideSetting.FROM,
+                "; ".join(part for part in (folders, published) if part),
+            ),
         )
 
 

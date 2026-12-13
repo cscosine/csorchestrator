@@ -16,6 +16,7 @@ from csorchestrator.foundation.git import (
     is_commit_id,
     normalise_url,
     parse_status,
+    web_url,
 )
 from csorchestrator.foundation.process import Exited, Stopped
 from csorchestrator.foundation.stream import Stream
@@ -230,3 +231,10 @@ def test_a_token_is_a_header_never_an_argument(repo: TestRepo, monkeypatch: pyte
     Git(CancellationToken()).run(["fetch"])
     without = seen["env"]
     assert isinstance(without, dict) and without.get("GIT_CONFIG_KEY_0") != environment["GIT_CONFIG_KEY_0"]
+
+
+def test_the_web_address_of_a_repository(tmp_path: Path) -> None:
+    for ssh in ("git@github.com:me", "ssh://git@github.com/me"):
+        assert web_url(ssh) == "https://github.com/me"
+    assert web_url("https://github.com/me/") == "https://github.com/me"
+    assert web_url(str(tmp_path)) == tmp_path.resolve().as_uri() == web_url(tmp_path.resolve().as_uri())

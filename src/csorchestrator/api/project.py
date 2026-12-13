@@ -61,6 +61,7 @@ from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import CSCMAKE, Area
+from csorchestrator.foundation.git import web_url
 
 
 class ProjectTag(StrEnum):
@@ -309,8 +310,9 @@ class Project:
         names. Declaring one of those (no repository naming its packages) sets its version (checked against the
         chain's) and its ``variant`` there. ``variant``: the provider's variants for one of this project, best first
         (the first one built is taken); by default this project's own, else the most compatible one. Where the
-        release is: a folder of this machine (``[providers.<name>] folder`` in ``cs-workspace.local.toml``); its
-        GitHub release with S3g."""
+        release is: the GitHub release of its tag ``v<version>``, in its repository beside this project's
+        (``<git>/<name>``); or a folder of this machine (``[providers.<name>] folder`` in
+        ``cs-workspace.local.toml``)."""
         if any(p.name == name for p in self._providers):
             raise ProjectError(f"{self.name}: the provider {name!r} is declared twice")
         if not version.strip():
@@ -395,6 +397,7 @@ class Project:
                     requests=requests,
                     system=system_of(variant),
                     avoid=self._avoid,
+                    host=web_url(self._git) if self._git is not None else None,
                 )
             )
         return steps

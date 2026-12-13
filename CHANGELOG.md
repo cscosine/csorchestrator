@@ -517,6 +517,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     (single-config)` (the other kind's is skipped), `Set up Python`, `Install csorchestrator (v1.0.0)`, `Package
     eigen3 (headers)`, `Write variant manifest` (one step for every variant: the packages made there), `Upload
     artifact <variant>`; the job `Assemble release`, which checks that no package is missing.
+- S3g, first part: a provider's GitHub release is downloaded, on a developer's machine. A provider without a
+  `[providers.<name>] folder` comes from the release of its tag `v<version>`, in its repository beside the project's
+  (`<git>/<name>`, public): its manifest, then the archives needed, into `<workspace>/downloads/<project>-<version>`, the
+  files as in the release. Each archive is checked against the manifest's sha256; what is there and right is not
+  downloaded again (no network). Tried again when the network or the server fails for a moment; a file is there whole or
+  not at all; a stop stops it. `clean downloads` empties them. A generated workflow does not download them yet.
 - Projects on csCMake's `-short` layouts are built: `CsCMake(DEBUG, RELEASE, folders=BuildFolders.SHORT)` for a
   repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
   (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe

@@ -1,6 +1,7 @@
 """The local handler of a provider: a release made here by the S3c steps (a provider project), then read from its
 folder by a consumer's provide step."""
 
+import shutil
 import tarfile
 from pathlib import Path
 
@@ -67,12 +68,14 @@ def _provide(
     variant: Variant = LINUX,
     version: str = "1.2.0",
     folders: tuple[tuple[str, Path], ...] = (),
+    host: str | None = None,
 ) -> ProvideStep:
     return ProvideStep(
         id="provide",
         scope=PerVariant(variant),
         requests=(ProviderRequest("libs", version, packages),),
         system="linux",
+        host=host,
         folders=(*((("libs", folder),) if folder is not None else ()), *folders),
     )
 
@@ -99,6 +102,41 @@ def test_the_packages_named_and_theirs_unpacked_into_libs(release: Path, tmp_pat
     assert len(lines) == 4
     again = _outcome(workspace, _provide(release, "fmt-eigen"))[2]
     assert all(line.endswith("up to date") for line in again[1:])
+
+
+def test_a_release_of_github_is_downloaded_once(release: Path, tmp_path: Path) -> None:
+    """``file://`` in place of GitHub, the same addresses: what is needed only, then no network."""
+    published = tmp_path / "me/libs/releases/download/v1.2.0"
+    shutil.copytree(release, published)
+    step = _provide(None, "fmt", host=(tmp_path / "me").as_uri())
+    workspace = tmp_path / "consumer"
+    status, codes, lines = _outcome(workspace, step)
+    assert (status, codes) == (Status.SUCCESS, [])  # a published one: no warning
+    downloads = workspace / "downloads/libs-1.2.0"
+    (archive,) = published.glob("*-fmt-12*.tar.gz")
+    assert sorted(p.name for p in downloads.iterdir()) == sorted(["libs-1.2.0.csOrchestratorManifest", archive.name])
+    assert [line.split("/")[-1] for line in lines if line.startswith("downloading")] == [
+        "libs-1.2.0.csOrchestratorManifest",
+        archive.name,
+    ]
+    assert (workspace / "libs" / LINUX.name / "fmt" / PROVIDED).is_file()
+
+    original = archive.read_bytes()
+    shutil.rmtree(published)
+    status, _, lines = _outcome(workspace, step)
+    assert status is Status.SUCCESS and lines[-1].endswith("up to date") and len(lines) == 2
+    (downloads / archive.name).write_bytes(b"cut")  # not the manifest's: asked again, then checked
+    assert _outcome(workspace, step)[:2] == (Status.FAILED, [ProvideCode.DOWNLOAD])
+    published.mkdir()
+    archive.write_bytes(b"another file")
+    assert _outcome(workspace, step)[:2] == (Status.FAILED, [ProvideCode.ARCHIVE])
+    archive.write_bytes(original)
+    assert _outcome(workspace, step)[0] is Status.SUCCESS
+
+
+def test_a_release_not_published_is_said(tmp_path: Path) -> None:
+    step = _provide(None, "fmt", host=tmp_path.as_uri())
+    assert _outcome(tmp_path / "consumer", step)[:2] == (Status.FAILED, [ProvideCode.DOWNLOAD])
 
 
 def test_a_consumer_of_another_variant_takes_the_most_compatible(release: Path, tmp_path: Path) -> None:

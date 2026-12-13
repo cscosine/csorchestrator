@@ -133,6 +133,14 @@ def normalise_url(url: str) -> RepoUrl:
     return RepoUrl(host, path)
 
 
+def web_url(url: str) -> str:
+    """The address over the web of what ``url`` names: an SSH one as HTTPS, the others as they are (no token)."""
+    if "://" in url and urlsplit(url).scheme != "ssh":
+        return url.rstrip("/")
+    found = normalise_url(url)
+    return f"https://{found.host}/{found.path}" if found.host else Path(found.path).as_uri()
+
+
 def is_commit_id(ref: str) -> bool:
     """A full commit id (40 hex digits): resolved without asking the remote."""
     return bool(_SHA.match(ref))

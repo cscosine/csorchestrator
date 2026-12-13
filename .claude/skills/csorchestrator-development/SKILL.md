@@ -105,8 +105,8 @@ foundation    file system, git, hashing, processes
   release). The providers' packages: `domain.providing.ProvideStep` (`provide`, one per variant, every provider of the
   recipe as a `ProviderRequest`); `providing.resolve` walks the chain (manifests through a reader: the store's), picks
   each provider's variant (`platform.most_compatible`, or the recipe's `variant=` function) and says why with its trail
-  (`Picked.describe`); `backends.local_provide` reads the manifests from the `[providers.<name>]` folders
-  (`choose_providers` in `Session.steps`), checks every archive, then unpacks into `libs/<variant>/<package>`. The GitHub handlers write nothing until S3f / S3g.
+  (`Picked.describe`); `backends.local_provide` reads the manifests from the `[providers.<name>]` folders, else downloads the GitHub release into `downloads/` (`foundation.download`)
+  (`choose_providers` in `Session.steps`), checks every archive, then unpacks into `libs/<variant>/<package>`. The GitHub handler of `ProvideStep` writes nothing until the second part of S3g.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

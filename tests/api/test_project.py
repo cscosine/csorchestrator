@@ -375,7 +375,7 @@ def test_a_provider_a_step_per_variant_before_the_builds_using_it() -> None:
     assert linux.requests == (ProviderRequest("tpbl", "1.0.0", ("fmt", "eigen3", "Catch2")),)
     assert linux.system == "linux"
     assert linux.tags == {ProjectTag.PROVIDE}
-    assert linux.folders == ()
+    assert linux.folders == () and linux.host == GIT
     builds = {b.id: b for b in _builds(p.steps()) if b.scope == PerVariant(LINUX)}
     assert "provide" in builds["build/csCore"].needs and "provide" in builds["build/csLie"].needs
     assert make_plan(name_sources(p.steps(), "libs"), ALL).ok

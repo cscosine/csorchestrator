@@ -15,6 +15,8 @@ class Area(Enum):
     DEPLOY = "deploy"
     RELEASE = "release"
     """The archives and the record of each variant, before a release is made of them: ``release/<variant>``."""
+    DOWNLOADS = "downloads"
+    """The providers' releases downloaded, what was needed of each: ``downloads/<project>-<version>``."""
 
     @property
     def folder(self) -> PurePosixPath:
