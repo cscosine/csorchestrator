@@ -112,6 +112,13 @@ foundation    file system, git, hashing, processes
   into `downloads/` (`foundation.download`), every archive checked, then unpacked into `libs/<variant>/<package>`. The
   workflow step (`backends.github_release.provide_fragment`) is one for every variant, what each takes in its
   `CSORCHESTRATOR_PROVIDERS`.
+- The system's packages (`domain.system`, apt only): `Repo.system(apt=, when=, use=)` as `SystemNeed`; its condition `On`
+  is data, matched against the consumer's variant; with `Use.BUILD` in the manifest (`PackageSpec.system`). `resolve`
+  collects those of the packages taken (`Resolution.system`). The step `system` (`domain.system_step`, Linux only) is the
+  first of the plan: locally it looks and never installs (`backends.local_system`; the providers' manifests only,
+  `provide_work.system_needs`; one command for every variant of the run). On a runner `csorchestrator-ci provide` writes
+  them in `libs/<variant>/.csOrchestratorSystem` and `csorchestrator-ci system` (`ci.system_work`), right after, installs
+  them.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

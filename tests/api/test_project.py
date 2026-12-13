@@ -22,6 +22,8 @@ from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
+from csorchestrator.domain.system import On, SystemNeed
+from csorchestrator.domain.system_step import SystemStep
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 
@@ -439,3 +441,24 @@ def test_a_repository_using_a_provider_is_built() -> None:
     p = _project()
     p.repo("app", ref="main").depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
     _compiled_mistake(p, "app: depends on others but is not built")
+
+
+def test_the_system_packages_of_a_repository() -> None:
+    """A step per Linux variant before its builds; the needs of its consumers are released, the others are not."""
+    clang = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.CLANG, Generator.NINJA)
+    p = _project(variants=(LINUX, clang, MAC))
+    core = p.repo("csCore", ref="main").build(CsCMake(RELEASE)).publish()
+    core.system(apt=["libomp-dev"], when=On(compiler=Compiler.CLANG)).system(apt=["gperf"], use=Use.BUILD_ONLY)
+    core.system(apt=["xvfb"], use=Use.TEST)
+    by_variant = {s.variant: s for s in p.steps() if isinstance(s, SystemStep)}
+    names = {v: [n.name for n in s.own] for v, s in by_variant.items()}
+    assert names == {LINUX: ["gperf", "xvfb"], clang: ["libomp-dev", "gperf", "xvfb"]}
+    needs = {b.scope: b.needs for b in _builds(p.steps())}
+    assert "system" in needs[PerVariant(clang)] and "system" not in needs[PerVariant(MAC)]
+    assert p.published()[0].system == (SystemNeed(("libomp-dev",), On(compiler=Compiler.CLANG)),)
+    core.depends_on(p.provider("tpbl", version="1.0.0")["fmt"], use=Use.BUILD_ONLY)
+    assert p.published()[0].uses == ()
+    assert [s.id for s in p.steps()][:3] == ["system", "system", "csCMake"]  # before the checkouts
+    for wrong in ([], ["vim-"], "libomp-dev"):
+        with pytest.raises(ProjectError, match="system"):
+            core.system(apt=wrong)

@@ -4,6 +4,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from csorchestrator.domain.system import SystemNeed
+
 
 class Package(Enum):
     """The kind of a published repository's package."""
@@ -15,11 +17,13 @@ class Package(Enum):
 
 
 class Use(Enum):
-    """What a repository depends on another for (``Repo.depends_on``): both are built first, the use says what its
-    consumers need."""
+    """What a repository needs something for, another repository (``Repo.depends_on``) or a package of the system
+    (``Repo.system``): there first whatever the use, which says what its consumers need."""
 
     BUILD = "build"
     """To be built against: its consumers need it too, transitively (a package of a release: its ``depends``)."""
+    BUILD_ONLY = "build-only"
+    """To build it, a tool or a library inside it: its consumers do not."""
     TEST = "test"
     """For its tests only: its consumers do not (not in its package's ``depends``; it need not be published)."""
 
@@ -28,9 +32,10 @@ class Use(Enum):
 class Published:
     """A repository the project releases: its name, the kind of its package, the repositories of the project it is
     built against and the providers' packages, ``(provider, package)`` (``Repo.depends_on``, ``Use.BUILD``: its
-    consumers need them too)."""
+    consumers need them too), what it needs of the system (as them)."""
 
     repo: str
     package: Package
     depends: tuple[str, ...] = ()
     uses: tuple[tuple[str, str], ...] = ()
+    system: tuple[SystemNeed, ...] = ()

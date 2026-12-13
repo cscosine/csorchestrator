@@ -17,7 +17,8 @@ per variant, the build step of each built repository (``build/<name>``), made by
 (``toolbox.cscmake.CsCMake``), needing the builds of what it depends on and the repositories in the folders its
 builder requires (csCMake's: ``<workspace>/src/csCMake``; csCMake is a repository as any other, checked out, not
 built);
-a dependency for the tests only (``Use.TEST``) is built first as well, and is not one its consumers need;
+a dependency for the tests only (``Use.TEST``), or only to build it (``Use.BUILD_ONLY``), is built first as well, and is
+not one its consumers need;
 in the order the repositories are declared. The project's own
 source (``self_repo``) is built in place. The steps are tagged by kind (``ProjectTag``) for the profiles, and mix with
 steps written by hand (``recipe(steps=...)``; ``Repo.checkout_id`` / ``build_id`` to name them as needs).
@@ -54,13 +55,15 @@ from csorchestrator.domain.packaging import (
     SourceOf,
 )
 from csorchestrator.domain.plan import PlanRule
-from csorchestrator.domain.platform import Difference, avoid_order
+from csorchestrator.domain.platform import Difference, Host, avoid_order
 from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
+from csorchestrator.domain.system import ANY, On, SystemNeed, each_once, is_apt_name, needed_by
+from csorchestrator.domain.system_step import SYSTEM_ID, SystemStep
 from csorchestrator.domain.workspace import CSCMAKE, Area
 from csorchestrator.foundation.git import web_url
 
@@ -150,6 +153,7 @@ class Repo:
         self._depends_on: list[Repo] = []  # every one, in the order said
         self._uses: dict[int, Use] = {}  # by id of the repository depended on
         self._provided: dict[tuple[str, str], Use] = {}  # (provider, package): its use, in the order said
+        self._system: list[tuple[SystemNeed, Use]] = []
         self._published: Package | None = None
         self._version: str | None = None
 
@@ -176,7 +180,7 @@ class Repo:
     def depends_on(self, *items: "Repo | Provided", use: Use = Use.BUILD) -> "Repo":
         """Its builds need theirs (the same variant): built after them, against their install; or packages of a
         provider (``tpl["fmt"]``): its builds after they are there. ``use``: to be built against (its consumers need
-        them too), or for its tests only (``Use.TEST``). One call per use."""
+        them too), only to build it (``Use.BUILD_ONLY``), or for its tests only (``Use.TEST``). One call per use."""
         for item in items:
             if isinstance(item, Provided):
                 self._depends_on_provided(item, use)
@@ -205,6 +209,20 @@ class Repo:
                     f"{self.name}: depends on {package} of {provider.name} for {said.value} and for {use.value}"
                 )
             self._provided.setdefault((provider.name, package), use)
+
+    def system(self, *, apt: Sequence[str], when: On = ANY, use: Use = Use.BUILD) -> "Repo":
+        """Packages of Ubuntu its builds need (``apt``, their exact names), there before the builds: installed on a
+        runner; looked for on a developer's machine before anything else runs, the command to install what is missing
+        said. ``when``: for the builds it matches only, ``On(compiler=Compiler.CLANG)``. ``use``: its consumers need
+        them too (the default: a library it links, what it runs with), recorded in the release; or not
+        (``Use.BUILD_ONLY``, ``Use.TEST``). One call per use and condition."""
+        if isinstance(apt, str) or not apt:
+            raise ProjectError(f"{self.name}: system(apt=[...]): a list of packages")
+        wrong = [name for name in apt if not is_apt_name(name)]
+        if wrong:
+            raise ProjectError(f"{self.name}: system: {wrong[0]!r} is not a name of an apt package")
+        self._system.append((SystemNeed(tuple(dict.fromkeys(apt)), when), use))
+        return self
 
     def _uses_of(self, use: Use) -> tuple[tuple[str, str], ...]:
         """The providers' packages it depends on for ``use``: ``(provider, package)``."""
@@ -350,10 +368,12 @@ class Project:
     # --- compiled ---
 
     def steps(self) -> tuple[Step, ...]:
-        """The repositories' checkouts, then per variant the builds, in the order declared, then per variant its part
-        of the release."""
+        """What is needed of the system, first: missing, nothing else runs. Then the repositories' checkouts, per
+        variant the providers' packages, the builds, in the order declared, and its part of the release."""
         self._check()
         checkouts = [r._checkout for r in self._repos if r._checkout is not None]
+        system = self._system_steps()
+        systems = {s.variant for s in system}
         builds = {
             (variant, repo.name): repo._builder.step(
                 id=repo.build_id,
@@ -362,6 +382,7 @@ class Project:
                 needs=(
                     *self._in(repo._builder.requires),
                     *((PROVIDE_ID,) if repo._provided else ()),
+                    *((SYSTEM_ID,) if variant in systems else ()),
                     *(d.build_id for d in repo._depends_on),
                 ),
                 tags=frozenset({ProjectTag.BUILD}),
@@ -370,7 +391,7 @@ class Project:
             for repo in self._repos
             if repo._builder is not None
         }
-        return (*checkouts, *self._provide_steps(), *builds.values(), *self._release_steps())
+        return (*system, *checkouts, *self._provide_steps(), *builds.values(), *self._release_steps())
 
     def _provide_steps(self) -> list[Step]:
         """Per variant, one step for every provider: the packages the repositories name, the recipe's choice of
@@ -399,6 +420,28 @@ class Project:
                     system=system_of(variant),
                     avoid=self._avoid,
                     host=web_url(self._git) if self._git is not None else None,
+                )
+            )
+        return steps
+
+    def _system_steps(self) -> list[SystemStep]:
+        """Per Linux variant, what the repositories need of the system for it; a project with providers has the step
+        anyway: what their packages need is in their manifests."""
+        steps = []
+        for variant in self._variants:
+            own = each_once(
+                p for r in self._repos for p in needed_by((need for need, _ in r._system), variant.platform, r.name)
+            )
+            linux = variant.platform is not None and variant.platform.host is Host.LINUX
+            if not own and not (self._providers and linux):
+                continue
+            steps.append(
+                SystemStep(
+                    id=SYSTEM_ID,
+                    title="system packages",
+                    scope=PerVariant(variant),
+                    tags=frozenset({ProjectTag.PROVIDE}),
+                    own=own,
                 )
             )
         return steps
@@ -476,7 +519,13 @@ class Project:
     def published(self) -> tuple[Published, ...]:
         self._check()
         return tuple(
-            Published(r.name, r._published, r._dependencies(Use.BUILD), r._uses_of(Use.BUILD))
+            Published(
+                r.name,
+                r._published,
+                r._dependencies(Use.BUILD),
+                r._uses_of(Use.BUILD),
+                tuple(need for need, use in r._system if use is Use.BUILD),
+            )
             for r in self._repos
             if r._published is not None
         )
@@ -509,7 +558,7 @@ class Project:
             unbuilt = [d.name for d in repo._depends_on if not d.built]
             if unbuilt:
                 raise ProjectError(f"{repo.name}: depends on {', '.join(unbuilt)}, not built (build())")
-            if not repo.built and (repo._depends_on or repo._provided):
+            if not repo.built and (repo._depends_on or repo._provided or repo._system):
                 raise ProjectError(f"{repo.name}: depends on others but is not built (build())")
             if repo._published is not None and not repo.built:
                 raise ProjectError(f"{repo.name}: published but not built (build())")

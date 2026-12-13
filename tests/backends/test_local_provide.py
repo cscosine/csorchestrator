@@ -19,6 +19,7 @@ from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import ProviderRequest, ProvidingCode
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.system import SYSTEM_FILE
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
 from csorchestrator.toolbox import cscmake
@@ -96,7 +97,7 @@ def test_the_packages_named_and_theirs_unpacked_into_libs(release: Path, tmp_pat
     status, codes, lines = _outcome(workspace, _provide(release, "fmt-eigen"))
     assert (status, codes) == (Status.SUCCESS, [ProvideCode.LOCAL_RELEASE])  # every run says it is a local release
     libs = workspace / "libs" / LINUX.name
-    assert sorted(p.name for p in libs.iterdir()) == ["eigen3", "fmt", "fmt-eigen"]  # its dependencies too
+    assert sorted(p.name for p in libs.iterdir()) == [SYSTEM_FILE, "eigen3", "fmt", "fmt-eigen"]  # its dependencies too
     assert (libs / "fmt/lib/cmake/fmt/fmt-targets-debug.cmake").is_file() and (libs / "fmt" / PROVIDED).is_file()
     assert lines[0] == f"libs 1.2.0: {LINUX.name} (this variant), from the recipe"  # what, why, the trail
     assert lines[1] == f"  fmt-eigen 1.0.1 (release): libs/{LINUX.name}/fmt-eigen, unpacked"

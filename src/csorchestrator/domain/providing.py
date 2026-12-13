@@ -32,6 +32,7 @@ from csorchestrator.domain.platform import Difference, most_compatible
 from csorchestrator.domain.release import Manifest, PackageBuilt, platform_data, platform_from_data, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
+from csorchestrator.domain.system import SystemPackage, each_once, needed_by
 from csorchestrator.domain.workspace import Area
 
 THE_RECIPE = "the recipe"
@@ -218,10 +219,12 @@ class Unpack:
 
 @dataclass(frozen=True)
 class Resolution:
-    """The chain of a consumer's variant: its providers in the order reached, the packages to unpack."""
+    """The chain of a consumer's variant: its providers in the order reached, the packages to unpack, what they need
+    of the system."""
 
     providers: tuple[Picked, ...]
     packages: tuple[Unpack, ...]
+    system: tuple[SystemPackage, ...] = ()
 
 
 ReadManifest = Callable[[str, str], Result[Manifest]]
@@ -257,6 +260,7 @@ class _Chain:
         self._manifests: dict[str, Manifest] = {}  # those read with a variant fitting
         self._owner: dict[str, str] = {}  # package: its provider
         self._packages: list[Unpack] = []
+        self._system: list[SystemPackage] = []
         self._notes: list[Diagnostic] = []  # the variants not the consumer's own
 
     def resolve(self) -> Result[Resolution]:
@@ -279,7 +283,7 @@ class _Chain:
         ]
         if self._problems:
             return Result.failure(self._problems)
-        resolution = Resolution(tuple(self._picked.values()), tuple(self._packages))
+        resolution = Resolution(tuple(self._picked.values()), tuple(self._packages), each_once(self._system))
         return Result.success(resolution, [*self._notes, *warnings])
 
     def _error(self, code: ProvidingCode, message: str, hint: str | None = None) -> None:
@@ -378,6 +382,7 @@ class _Chain:
             )
             return []
         self._owner[package] = provider
+        self._system += needed_by(spec.system, self._variant.platform, f"{package} of {provider} {version}")
         built = self._built(provider, manifest, package, spec.kind)
         if built is not None:
             unpack = Unpack(provider, package, built)

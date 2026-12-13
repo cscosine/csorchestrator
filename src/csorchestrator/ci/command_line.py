@@ -2,6 +2,7 @@
 generated workflow holds the whole command: the recipe is not read on the runner.
 
     csorchestrator-ci provide --variant <id> --workspace _csw --providers <JSON>
+    csorchestrator-ci system --variant <id> --workspace _csw --apt libomp-dev ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
@@ -28,6 +29,7 @@ from csorchestrator.ci.release_work import (
     make_record,
     make_release,
 )
+from csorchestrator.ci.system_work import SystemWork, make_system
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import wanted_data, wanted_from_data
@@ -36,11 +38,11 @@ from csorchestrator.domain.result import Result
 from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
-PROVIDE, PACKAGE, RECORD, RELEASE = "provide", "package", "record", "release"
+PROVIDE, SYSTEM, PACKAGE, RECORD, RELEASE = "provide", "system", "package", "record", "release"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
-Work = ProvideWork | PackageWork | RecordWork | ReleaseWork
+Work = ProvideWork | SystemWork | PackageWork | RecordWork | ReleaseWork
 
 
 def words(work: Work) -> list[str]:
@@ -49,6 +51,10 @@ def words(work: Work) -> list[str]:
         case ProvideWork():
             found = [PROVIDE, "--variant", work.wanted.variant.name, "--workspace", str(work.workspace)]
             found += ["--providers", json.dumps(wanted_data([work.wanted]))]
+        case SystemWork():
+            found = [SYSTEM, "--variant", work.variant, "--workspace", str(work.workspace)]
+            if work.apt:
+                found += ["--apt", *work.apt]
         case PackageWork():
             found = [PACKAGE, "--project", work.project, "--version", work.version, "--repo", work.repo]
             found += ["--part", work.part, "--configurations", *(c.name for c in work.configurations)]
@@ -85,6 +91,10 @@ def _parser() -> argparse.ArgumentParser:
     provide.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
     said = f"what each variant takes (default: {PROVIDERS} of the environment)"
     provide.add_argument("--providers", default=os.environ.get(PROVIDERS), metavar="JSON", help=said)
+    system = commands.add_parser(SYSTEM, help="install the system packages of a variant, its providers' too (sudo)")
+    system.add_argument("--variant", required=True)
+    system.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
+    system.add_argument("--apt", nargs="*", default=[], metavar="PACKAGE", help="the project's own")
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
@@ -124,6 +134,8 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
         if wanted.value is None:
             return Result.failure(wanted.diagnostics)
         return Result.success(ProvideWork(wanted=wanted.value, workspace=args.workspace))
+    if args.command == SYSTEM:
+        return Result.success(SystemWork(variant=args.variant, workspace=args.workspace, apt=tuple(args.apt)))
     if args.command == PACKAGE:
         return Result.success(
             PackageWork(
@@ -164,6 +176,9 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
         case ProvideWork():
             done = make_provide(work, token, say)
             return Result.success((), done.diagnostics) if done.ok else Result.failure(done.diagnostics)
+        case SystemWork():
+            installed = make_system(work, token, say)
+            return Result.success((), installed.diagnostics) if installed.ok else Result.failure(installed.diagnostics)
         case PackageWork():
             return make_package(work)
         case RecordWork():

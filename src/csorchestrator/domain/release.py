@@ -38,6 +38,7 @@ from csorchestrator.domain.platform import (
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
+from csorchestrator.domain.system import On, OnField, SystemNeed, is_apt_name
 
 RELEASE_SCHEMA = "csorchestrator-release/1"
 RECORD_SCHEMA = "csorchestrator-record/1"
@@ -77,12 +78,14 @@ class Where(Enum):
 @dataclass(frozen=True)
 class PackageSpec:
     """A package as the recipe says it: its kind, the packages of the release it is built against and those of its
-    providers, ``(provider, package)`` (its consumers need them too, and theirs: transitively). Those for its tests
-    only are not here: no consumer needs them."""
+    providers, ``(provider, package)`` (its consumers need them too, and theirs: transitively), what it needs of the
+    system (``Repo.system``; theirs too). Those for its own build or tests only are not here: no consumer needs
+    them."""
 
     kind: Package
     depends: tuple[str, ...] = ()
     uses: tuple[tuple[str, str], ...] = ()
+    system: tuple[SystemNeed, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,7 +245,7 @@ def expected_release(
     ]
     if errors:
         return Result.failure(errors)
-    packages = {p.repo: PackageSpec(p.package, p.depends, p.uses) for p in published}
+    packages = {p.repo: PackageSpec(p.package, p.depends, p.uses, p.system) for p in published}
     headers_from: dict[str, str] = {}
     for variant in variants:
         headers_from.setdefault(system_of(variant), variant.name)
@@ -445,6 +448,7 @@ def expected_data(expected: Expected) -> dict[str, Any]:
                 "kind": spec.kind.value,
                 "depends": list(spec.depends),
                 "uses": [{"provider": provider, "package": package} for provider, package in spec.uses],
+                **({"system": [_need_data(n) for n in spec.system]} if spec.system else {}),
             }
             for name, spec in expected.packages.items()
         },
@@ -452,6 +456,11 @@ def expected_data(expected: Expected) -> dict[str, Any]:
         "platforms": {variant: platform_data(platform) for variant, platform in expected.platforms.items()},
         "headers_from": dict(expected.headers_from),
     }
+
+
+def _need_data(need: SystemNeed) -> dict[str, Any]:
+    when = {field.value: [v.value for v in values] for field, values in need.when.values().items()}
+    return {"apt": list(need.apt), **({"when": when} if when else {})}
 
 
 def manifest_data(manifest: Manifest) -> dict[str, Any]:
@@ -564,7 +573,7 @@ def manifest_from_data(data: object) -> Result[Manifest]:
 
 def _expected_part(data: Mapping[str, Any]) -> Expected:
     packages = {
-        name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec))
+        name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec), _system(spec))
         for name, spec in _mappings(data, "packages").items()
     }
     return Expected(
@@ -657,6 +666,38 @@ def _uses(data: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
         raise _FormatError("uses is missing or not a list")
     found = [_mapping(u, "a use") for u in value]
     return tuple((_text(u, "provider"), _text(u, "package")) for u in found)
+
+
+def _system(data: Mapping[str, Any]) -> tuple[SystemNeed, ...]:
+    """What a package needs of the system; none: not said."""
+    value = data.get("system", [])
+    if not isinstance(value, list):
+        raise _FormatError("system is not a list")
+    needs = []
+    for need in (_mapping(n, "a system need") for n in value):
+        apt = _texts(need, "apt")
+        wrong = next((name for name in apt if not is_apt_name(name)), None)
+        if wrong is not None:
+            raise _FormatError(f"system: {wrong!r} is not a name of an apt package")
+        needs.append(SystemNeed(apt, _on(_mapping(need.get("when", {}), "when"))))
+    return tuple(needs)
+
+
+def _on(when: Mapping[str, Any]) -> On:
+    """A condition; a field this csorchestrator does not know is refused, not ignored: the need would be everyone's."""
+    unknown = [field for field in when if field not in set(OnField)]
+    if unknown:
+        raise _FormatError(f"system: when: {unknown[0]!r} is not known (a newer csorchestrator made this release)")
+
+    def values(field: OnField, kind: type[E]) -> tuple[E, ...]:
+        return tuple(_enum(kind, v) for v in _texts(when, field)) if field in when else ()
+
+    return On(
+        values(OnField.OS_VERSION, OsVersion),
+        values(OnField.ARCHITECTURE, Architecture),
+        values(OnField.ARCHITECTURE_VARIANT, ArchitectureVariant),
+        values(OnField.COMPILER, Compiler),
+    )
 
 
 def _flag(data: Mapping[str, Any], key: str) -> bool:

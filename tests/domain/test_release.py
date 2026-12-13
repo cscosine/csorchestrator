@@ -16,6 +16,8 @@ from csorchestrator.domain.release import (
     ReleaseCode,
     Source,
     Where,
+    expected_data,
+    expected_from_data,
     expected_release,
     manifest_data,
     manifest_from_data,
@@ -26,6 +28,7 @@ from csorchestrator.domain.release import (
     record_data,
     record_from_data,
 )
+from csorchestrator.domain.system import On, SystemNeed
 from csorchestrator.toolbox import cscmake
 
 LINUX_VARIANT = cscmake.variant(
@@ -179,6 +182,45 @@ def test_the_json_data_round_trip() -> None:
     assert data["packages"]["fmt-eigen"]["uses"] == [{"provider": "csqt6", "package": "qt6"}]
     back = manifest_from_data(data).value
     assert isinstance(back, Manifest) and back == manifest
+
+
+def test_what_a_package_needs_of_the_system_is_in_the_manifest() -> None:
+    """Said only where there is something; a name apt-get would read as another command is refused."""
+    needs = (SystemNeed(("libomp-dev",), On(compiler=Compiler.CLANG)), SystemNeed(("libgl1-mesa-dev", "g++")))
+    core = Published("core", Package.BINARIES, system=needs)
+    expected = expected_release("fw", "1.0.0", (core, Published("lie", Package.BINARIES)), (LINUX_VARIANT,), {}).value
+    assert expected is not None
+    data = json.loads(json.dumps(expected_data(expected)))
+    assert data["packages"]["core"]["system"] == [
+        {"apt": ["libomp-dev"], "when": {"compiler": ["clang"]}},
+        {"apt": ["libgl1-mesa-dev", "g++"]},
+    ]
+    assert "system" not in data["packages"]["lie"]
+    assert expected_from_data(data).value == expected
+    for wrong in ("vim-", "-y", "a b", "a;b", ""):
+        data["packages"]["core"]["system"] = [{"apt": [wrong]}]
+        assert _codes(expected_from_data(data)) == [ReleaseCode.DATA]
+    for when in ({"gpu": ["cuda"]}, {"compiler": ["icc"]}, {"compiler": "clang"}):  # not known: not for everyone
+        data["packages"]["core"]["system"] = [{"apt": ["zlib1g"], "when": when}]
+        assert _codes(expected_from_data(data)) == [ReleaseCode.DATA]
+
+
+def test_the_builds_something_is_for() -> None:
+    """Every field said, each by one of its values."""
+    old_or_new = (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_26_04)
+    both = On(compiler=Compiler.CLANG, os_version=old_or_new)
+    found = {
+        (compiler, version)
+        for compiler in (Compiler.GCC, Compiler.CLANG)
+        for version in (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_24_04, OsVersion.UBUNTU_26_04)
+        if SystemNeed(("x",), both).applies(
+            cscmake.variant(Host.LINUX, version, Architecture.X64, compiler, Generator.NINJA).platform
+        )
+    }
+    assert found == {(Compiler.CLANG, v) for v in old_or_new}
+    assert On(compiler=Compiler.CLANG) == On(compiler=(Compiler.CLANG,))
+    mac = cscmake.variant(Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.XCODE)
+    assert not SystemNeed(("x",)).applies(mac.platform)  # apt is Ubuntu's
 
 
 def test_a_packages_file_beside_its_archive() -> None:

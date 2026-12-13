@@ -21,6 +21,7 @@ from csorchestrator.domain.providing import (
 from csorchestrator.domain.release import Built, Manifest, PackageBuilt, Record, Where, expected_release
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
+from csorchestrator.domain.system import On, SystemNeed, SystemPackage
 from csorchestrator.toolbox import cscmake
 
 GCC = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
@@ -161,6 +162,30 @@ def test_a_package_reached_by_several_paths_once() -> None:
     names = [u.name for u in chain.packages]
     assert sorted(names) == ["core", "qt6", "qtbase", "vis"] and len(names) == 4
     assert chain.providers[1].trail == ("the recipe",)  # breadth first: the shortest trail
+
+
+def test_what_the_packages_taken_need_of_the_system() -> None:
+    """Through the chain, each once, of the packages taken only, by the compiler of the consumer, not the package's."""
+    qt = _manifest(
+        "qt",
+        "6.11.1",
+        (
+            Published("qt6", Package.BINARIES, system=(SystemNeed(("libxcb-cursor0", "libomp-dev")),)),
+            Published("tools", Package.BINARIES, system=(SystemNeed(("gperf",)),)),
+        ),
+        (GCC,),
+    )
+    core = Published("core", Package.BINARIES, system=(SystemNeed(("libomp-dev",), On(compiler=Compiler.CLANG)),))
+    vis = Published("vis", Package.BINARIES, ("core",), (("qt", "qt6"),))
+    fw = _manifest("fw", "0.1.0", (core, vis), (GCC,), {"qt": "6.11.1"})
+    request = ProviderRequest("fw", "0.1.0", ("vis",))
+    clang = _resolved(_step(request), fw, qt).system  # built with gcc, used with clang
+    assert clang == (
+        SystemPackage("libomp-dev", "core of fw 0.1.0"),
+        SystemPackage("libxcb-cursor0", "qt6 of qt 6.11.1"),
+    )
+    gcc = _resolved(_step(request, variant=GCC), fw, qt).system
+    assert [p.describe() for p in gcc] == ["libxcb-cursor0 (qt6 of qt 6.11.1)", "libomp-dev (qt6 of qt 6.11.1)"]
 
 
 def test_one_package_name_in_two_providers() -> None:

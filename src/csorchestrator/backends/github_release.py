@@ -29,6 +29,7 @@ from csorchestrator.backends.github import (
 from csorchestrator.backends.release_steps import Places, package_work, record_work, release_work
 from csorchestrator.ci.command_line import PROVIDERS, Work, words
 from csorchestrator.ci.provide_work import ProvideWork
+from csorchestrator.ci.system_work import SystemWork
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, release_folder
@@ -38,6 +39,7 @@ from csorchestrator.domain.providing import shared, wanted_data
 from csorchestrator.domain.release import Where, is_prerelease, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.system_step import SystemStep
 from csorchestrator.domain.workspace import Area
 
 UPLOAD = "actions/upload-artifact@v7"
@@ -50,6 +52,8 @@ THERE = Places(WORKSPACE.joinpath, PurePosixPath("."), Where.GITHUB)
 EXPECTED = "EXPECTED"
 HEADERS = "headers"
 """The matrix field of a variant that makes the headers packages: the system they are for."""
+SYSTEM, APT = "system_packages", "apt"
+"""The matrix fields of a variant with a system step, and of the packages its own repositories need."""
 
 
 class GitHubReleaseCode(StrEnum):
@@ -165,4 +169,27 @@ def provide_fragment(step: ProvideStep, context: GitHubContext) -> Result[None]:
         "run": shlex.join(command),
     }
     context.add(run, needs=NEEDS)
+    system = next((s for s in selected if isinstance(s, SystemStep) and s.scope == step.scope), None)
+    if system is not None:
+        _install_system(system, context)
     return Result.success(None)
+
+
+def system_fragment(step: SystemStep, context: GitHubContext) -> Result[None]:
+    """In a variant with providers: after their packages are downloaded (``provide_fragment``), what those need known
+    there."""
+    selected = [e.step for e in context.info.plan.entries if isinstance(e.decision, Selected)]
+    if not any(isinstance(s, ProvideStep) and s.scope == step.scope for s in selected):
+        _install_system(step, context)
+    return Result.success(None)
+
+
+def _install_system(step: SystemStep, context: GitHubContext) -> None:
+    """One step for every Linux variant: the packages of its own repositories in its matrix entry."""
+    assert step.variant is not None
+    command = shlex.join(words(SystemWork(variant=step.variant.name, workspace=WORKSPACE)))
+    if any(isinstance(e.step, SystemStep) and e.step.own for e in context.info.plan.entries):
+        command += f" --apt {matrix_field(APT)}"  # not quoted: several names, or none
+    own = " ".join(dict.fromkeys(p.name for p in step.own))
+    run = {"name": "Install system packages", "shell": "bash", "run": command}
+    context.add(run, needs=NEEDS, matrix={SYSTEM: "true", **({APT: own} if own else {})})

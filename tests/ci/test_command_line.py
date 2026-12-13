@@ -10,6 +10,7 @@ import pytest
 from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words, work_of
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
+from csorchestrator.ci.system_work import SystemWork
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.package import Package, Published
 from csorchestrator.domain.platform import Difference
@@ -60,12 +61,13 @@ PROVIDE = ProvideWork(
     wanted=Wanted(LINUX, REQUESTS, "linux", (Difference.COMPILER,), "https://github.com/me"),
     workspace=PurePosixPath("_csw"),
 )
+SYSTEM = SystemWork(variant=LINUX.name, workspace=PurePosixPath("_csw"), apt=("libomp-dev", "g++"))
 RELEASE = ReleaseWork(
     expected=EXPECTED, parts=PurePosixPath("_csw/release"), out=PurePosixPath("_csw/release/l"), where=Where.GITHUB
 )
 
 
-@pytest.mark.parametrize("work", [PROVIDE, PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(6))
+@pytest.mark.parametrize("work", [PROVIDE, SYSTEM, PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(7))
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)
     assert program == PROGRAM and work_of(argv).value == work

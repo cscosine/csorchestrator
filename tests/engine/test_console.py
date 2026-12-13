@@ -56,6 +56,9 @@ def test_console_lines() -> None:
         "- b skipped: an earlier step failed",
         "= c [mac]: done by c [linux]",
         "run r: failed (2.0s)",
+        "a",  # what failed, again at the end
+        "  error: it broke [fake.fail]",
+        "    hint: try again",
     ]
     assert err.getvalue() == "  | oops\n! error: the output 'gui' failed [internal.error]\n"
 

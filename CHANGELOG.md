@@ -533,6 +533,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   and the archives (`gh release create`; a pre-release for a version with `-rc1`). In any other run the job is skipped;
   it is the only one that can write in the repository. Another tag runs nothing, and a release already there is never
   changed. `Triggers(release_tag=False)` in the recipe: no such job, the release stays an artifact of the run.
+- S5, system packages: a repository says the packages of Ubuntu it needs, `repo.system(apt=["libomp-dev"],
+  when=On(compiler=Compiler.CLANG))`, and its consumers get them too: they are in the release manifest, followed through
+  the chain of providers for the packages taken. `when`: the builds they are for, by compiler, Ubuntu version,
+  architecture and its variant (every field said, each one value or several), matched against the consumer's variant. Not passed on: `use=Use.BUILD_ONLY`
+  (to build it) and `use=Use.TEST`. On a developer's machine the step `system` of each Linux variant only looks, before
+  anything else runs (no checkout, no package downloaded: the providers' manifests are enough), and stops the run with
+  one `sudo apt-get install -y ...` to copy, of all that is missing for every variant of the run; in a generated
+  workflow `Install system packages` installs them before the builds (`csorchestrator-ci system`).
+- A failed run ends, on the command line, with the errors of the steps that failed, after the skipped ones.
+- `Use.BUILD_ONLY` for `depends_on` too: a repository or a provider's package needed to build another, which its
+  consumers do not need.
 - Projects on csCMake's `-short` layouts are built: `CsCMake(DEBUG, RELEASE, folders=BuildFolders.SHORT)` for a
   repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
   (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe

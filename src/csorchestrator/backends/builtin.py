@@ -10,16 +10,19 @@ from csorchestrator.backends.github_release import (
     provide_fragment,
     record_fragment,
     release_fragment,
+    system_fragment,
 )
 from csorchestrator.backends.local import LocalContext
 from csorchestrator.backends.local_checkout import run_checkout
 from csorchestrator.backends.local_cscmake import check_cscmake, run_cscmake
 from csorchestrator.backends.local_provide import run_provide
 from csorchestrator.backends.local_release import run_package, run_record, run_release
+from csorchestrator.backends.local_system import run_system
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.system_step import SystemStep
 
 LOCAL: Handlers[LocalContext] = Handlers()
 LOCAL.handles(Checkout)(run_checkout)
@@ -29,6 +32,7 @@ LOCAL.handles(PackageStep)(run_package)
 LOCAL.handles(RecordStep)(run_record)
 LOCAL.handles(ReleaseStep)(run_release)
 LOCAL.handles(ProvideStep)(run_provide)
+LOCAL.handles(SystemStep)(run_system)
 
 GITHUB: Handlers[GitHubContext] = Handlers()
 GITHUB.handles(Checkout)(checkout_fragment)
@@ -37,3 +41,4 @@ GITHUB.handles(PackageStep)(package_fragment)
 GITHUB.handles(RecordStep)(record_fragment)
 GITHUB.handles(ReleaseStep)(release_fragment)
 GITHUB.handles(ProvideStep)(provide_fragment)
+GITHUB.handles(SystemStep)(system_fragment)
