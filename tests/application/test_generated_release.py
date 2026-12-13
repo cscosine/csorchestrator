@@ -4,9 +4,11 @@ artifacts do. No recipe there."""
 
 import io
 import json
+import os
 import re
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -130,3 +132,33 @@ def test_what_a_workflow_with_a_release_needs(tmp_path: Path) -> None:
     partial = project.recipe(profiles=(Profile(name="partial", selections=(only,)),))
     refused = _generate(tmp_path, partial, profile="partial")
     assert refused.value is None and [d.code for d in refused.errors] == [GitHubReleaseCode.VARIANTS]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the job runs on Linux; the stand-in of gh is a shell script")
+@pytest.mark.parametrize(("version", "pre"), [("1.2.0", []), ("1.2.0-rc1", ["--prerelease"])])
+def test_the_release_is_published_by_its_tag(tmp_path: Path, version: str, pre: list[str]) -> None:
+    """The publish job: the artifact's files given to ``gh`` (a stand-in that writes what it is told)."""
+    project = _project(variants=(LINUX, CLANG))
+    project.version = version
+    text = _generate(tmp_path, project.recipe()).value
+    assert text is not None
+    assert f"tags:\n      - v{version}\n" in text
+    job = text.split("\n  publish:\n")[1]
+    assert f"github.ref == 'refs/tags/v{version}'" in job
+    folder = f"_csw/release/libs-{version}"
+    assert f"name: libs-{version}\n" in job and f"path: {folder}\n" in job  # what the release job uploads
+    run = re.search(r"run: (.*)$", job, re.MULTILINE)
+    assert run is not None
+    command = json.loads(run[1]) if run[1].startswith('"') else run[1]
+    (tmp_path / folder).mkdir(parents=True)
+    for name in ("a.tar.gz", "b.csOrchestratorManifest"):
+        (tmp_path / folder / name).touch()
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}
+    said = subprocess.run(["bash", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    files = [f"{folder}/a.tar.gz", f"{folder}/b.csOrchestratorManifest"]
+    create = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes", ""]
+    assert said.stdout.split("\n")[:-1] == [*create, *pre, *files]

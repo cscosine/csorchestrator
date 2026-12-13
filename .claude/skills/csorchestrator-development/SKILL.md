@@ -102,11 +102,16 @@ foundation    file system, git, hashing, processes
   is published): `PackageStep` (its build's `Step.installed()` as a deterministic tar.gz, `ci.release_work`;
   group `package`), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
   (`release`, common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub
-  release). The providers' packages: `domain.providing.ProvideStep` (`provide`, one per variant, every provider of the
-  recipe as a `ProviderRequest`); `providing.resolve` walks the chain (manifests through a reader: the store's), picks
-  each provider's variant (`platform.most_compatible`, or the recipe's `variant=` function) and says why with its trail
-  (`Picked.describe`); `backends.local_provide` reads the manifests from the `[providers.<name>]` folders, else downloads the GitHub release into `downloads/` (`foundation.download`)
-  (`choose_providers` in `Session.steps`), checks every archive, then unpacks into `libs/<variant>/<package>`. The GitHub handler of `ProvideStep` writes nothing until the second part of S3g.
+  release; in a generated workflow the job `publish` makes that release, in a run of the tag `v<version>` only). The
+  providers' packages: `domain.provide_step.ProvideStep` (`provide`, one per variant, every
+  provider of the recipe as a `ProviderRequest`; `choose_providers` in `Session.steps`). `domain.providing` is the chain
+  on plain values (`Wanted`): `resolve` walks it (manifests through a reader), picks each provider's variant
+  (`platform.most_compatible`, or the recipe's `variant=` function) and says why with its trail (`Picked.describe`).
+  `ci.provide_work.make_provide` is the work, the same locally (`backends.local_provide`) and on a runner
+  (`csorchestrator-ci provide`): the manifests from the `[providers.<name>]` folders, else the GitHub release downloaded
+  into `downloads/` (`foundation.download`), every archive checked, then unpacked into `libs/<variant>/<package>`. The
+  workflow step (`backends.github_release.provide_fragment`) is one for every variant, what each takes in its
+  `CSORCHESTRATOR_PROVIDERS`.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

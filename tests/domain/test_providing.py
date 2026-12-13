@@ -12,15 +12,15 @@ from csorchestrator.domain.providing import (
     Picked,
     PickedNote,
     ProviderRequest,
-    ProvideStep,
     ProvidingCode,
     Resolution,
+    Wanted,
     read_picked,
     resolve,
 )
 from csorchestrator.domain.release import Built, Manifest, PackageBuilt, Record, Where, expected_release
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.scope import Variant
 from csorchestrator.toolbox import cscmake
 
 GCC = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
@@ -87,11 +87,11 @@ def _read(*manifests: Manifest) -> Callable[[str, str], Result[Manifest]]:
     return read
 
 
-def _step(*requests: ProviderRequest, variant: Variant = CLANG) -> ProvideStep:
-    return ProvideStep(id="provide", scope=PerVariant(variant), requests=requests, system="linux")
+def _step(*requests: ProviderRequest, variant: Variant = CLANG) -> Wanted:
+    return Wanted(variant, requests, "linux")
 
 
-def _resolved(step: ProvideStep, *manifests: Manifest) -> Resolution:
+def _resolved(step: Wanted, *manifests: Manifest) -> Resolution:
     result = resolve(step, _read(*manifests))
     assert result.value is not None, result.errors
     return result.value

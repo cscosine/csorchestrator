@@ -18,7 +18,8 @@ from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Difference, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
-from csorchestrator.domain.providing import ProviderRequest, ProvideStep
+from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.toolbox import cscmake

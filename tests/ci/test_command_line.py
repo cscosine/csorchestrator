@@ -1,15 +1,19 @@
 """The command of a piece of work and back: the same work; a problem said, the exit code."""
 
 import io
+import json
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
 
-from csorchestrator.ci.command_line import PROGRAM, Work, main, words, work_of
+from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words, work_of
+from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.platform import Difference
+from csorchestrator.domain.providing import ProviderRequest, ProvidingCode, Wanted, wanted_data
 from csorchestrator.domain.release import Where, expected_release
 from tests.backends.test_local_release import CLANG, LINUX
 
@@ -48,15 +52,45 @@ NOTHING = RecordWork(
     where=Where.LOCAL,
 )
 EVERY_ONE_THERE = replace(RECORD, packages=None)
+REQUESTS = (
+    ProviderRequest("tpbl", "1.0.0-rc1", ("fmt", "zstd")),
+    ProviderRequest("qt", "6.11.1", variants=("qt-linux",)),
+)
+PROVIDE = ProvideWork(
+    wanted=Wanted(LINUX, REQUESTS, "linux", (Difference.COMPILER,), "https://github.com/me"),
+    workspace=PurePosixPath("_csw"),
+)
 RELEASE = ReleaseWork(
     expected=EXPECTED, parts=PurePosixPath("_csw/release"), out=PurePosixPath("_csw/release/l"), where=Where.GITHUB
 )
 
 
-@pytest.mark.parametrize("work", [PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(5))
+@pytest.mark.parametrize("work", [PROVIDE, PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(6))
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)
     assert program == PROGRAM and work_of(argv).value == work
+
+
+def test_what_each_variant_takes_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workflow's step: the data of every variant, the same step in all; a variant takes its own."""
+    other = Wanted(CLANG, (REQUESTS[0], replace(REQUESTS[1], variants=("qt-any",))), "linux", *_common())
+    monkeypatch.setenv(PROVIDERS, json.dumps(wanted_data([PROVIDE.wanted, other])))
+    for wanted in (PROVIDE.wanted, other):
+        work = work_of(["provide", "--variant", wanted.variant.name, "--workspace", "_csw"]).value
+        assert work == ProvideWork(wanted=wanted, workspace=PurePosixPath("_csw"))
+    unknown = work_of(["provide", "--variant", "x", "--workspace", "_csw"])
+    assert [d.code for d in unknown.diagnostics] == [ProvidingCode.DATA]
+    monkeypatch.setenv(PROVIDERS, "{}")
+    assert [d.code for d in work_of(["provide", "--variant", "x", "--workspace", "_csw"]).errors] == [
+        ProvidingCode.DATA
+    ]
+    monkeypatch.delenv(PROVIDERS)
+    with pytest.raises(SystemExit):
+        work_of(["provide", "--variant", "x", "--workspace", "_csw"])
+
+
+def _common() -> tuple[tuple[Difference, ...], str | None]:
+    return PROVIDE.wanted.avoid, PROVIDE.wanted.host
 
 
 def test_a_problem_is_said(tmp_path: Path) -> None:

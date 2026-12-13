@@ -78,7 +78,8 @@ from csorchestrator.domain.profile import (
     Profile,
     Selection,
 )
-from csorchestrator.domain.providing import PROVIDE_ID, PickedNote, ProvidingCode, read_picked
+from csorchestrator.domain.provide_step import PROVIDE_ID
+from csorchestrator.domain.providing import PickedNote, ProvidingCode, read_picked
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Action, Step

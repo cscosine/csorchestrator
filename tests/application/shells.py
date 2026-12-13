@@ -17,7 +17,8 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.host import HostPlatform
 from csorchestrator.domain.key import StepKey
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
-from csorchestrator.domain.providing import ProviderRequest, ProvideStep, ProvidingCode
+from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.providing import ProviderRequest, ProvidingCode
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Action, Step

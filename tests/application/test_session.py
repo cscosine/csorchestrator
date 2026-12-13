@@ -8,7 +8,8 @@ from csorchestrator.domain.host import HostPlatform, OffByDefault, Unrunnable
 from csorchestrator.domain.plan import Skipped, SkipReason
 from csorchestrator.domain.platform import Architecture, ArchitectureVariant, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import AllSteps, Profile, Selection
-from csorchestrator.domain.providing import ProviderRequest, ProvideStep
+from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.scope import PerVariant
 from csorchestrator.domain.step import Step
 from csorchestrator.engine.profiles import LOCAL_FILE, ProfilesCode

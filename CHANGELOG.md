@@ -497,7 +497,7 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   are), `release`; `p.recipe(profiles=standard_profiles())`. The tpbl preview uses them.
 - S3f: releases on GitHub, up to the files of one. The workflow of `generate github` makes each variant's packages and
   record and uploads them (an artifact named as the variant, kept 7 days); a `release` job, after every variant's,
-  merges them and uploads `<project>-<version>`, the manifest and the archives (what a tag will publish, S7). Strict
+  merges them and uploads `<project>-<version>`, the manifest and the archives. Strict
   there: every variant, no local changes; a profile that makes the part of some variants only is refused when it is
   generated.
   - `csorchestrator-ci package | record | release`: csorchestrator's own work in a release as a command, every value on
@@ -522,7 +522,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   (`<git>/<name>`, public): its manifest, then the archives needed, into `<workspace>/downloads/<project>-<version>`, the
   files as in the release. Each archive is checked against the manifest's sha256; what is there and right is not
   downloaded again (no network). Tried again when the network or the server fails for a moment; a file is there whole or
-  not at all; a stop stops it. `clean downloads` empties them. A generated workflow does not download them yet.
+  not at all; a stop stops it. `clean downloads` empties them.
+- S3g, second part: a generated workflow downloads the providers' packages too. One step for every variant, `Download
+  packages of csqt6 6.11.1, ...`, before the builds: `csorchestrator-ci provide`, what each variant takes written in
+  the step (`CSORCHESTRATOR_PROVIDERS`); the same chain, choice of variant, checks and lines as on a developer's
+  machine. It needs csorchestrator, so in a project with providers Python and csorchestrator are set up before the
+  builds. A provider without a release the runner can download fails the job before anything is built.
+- A generated workflow publishes its release: pushing the tag of the recipe's version (`v1.2.0`, `v1.2.0-rc1`) runs it,
+  and after `Assemble release` the job `Publish GitHub release` makes the GitHub release of that tag, with the manifest
+  and the archives (`gh release create`; a pre-release for a version with `-rc1`). In any other run the job is skipped;
+  it is the only one that can write in the repository. Another tag runs nothing, and a release already there is never
+  changed. `Triggers(release_tag=False)` in the recipe: no such job, the release stays an artifact of the run.
 - Projects on csCMake's `-short` layouts are built: `CsCMake(DEBUG, RELEASE, folders=BuildFolders.SHORT)` for a
   repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
   (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe

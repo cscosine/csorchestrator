@@ -51,6 +51,8 @@ class JobKind(Enum):
     """A variant's (a common step: every variant's)."""
     RELEASE = "release"
     """The one after every variant's."""
+    PUBLISH = "publish"
+    """The one after the release's, only in a run of the release's tag (``Fragment.tag``); it alone can write."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,6 +67,8 @@ class Fragment:
     matrix: Mapping[str, str] = field(default_factory=dict)
     """Fields of the variant's matrix entry its steps read (``matrix_field``), not empty: the same steps in variants
     with other values are one step, and a step of only the variants with the field runs where it is set."""
+    tag: str | None = None
+    """Of a ``JobKind.PUBLISH`` fragment: the tag it publishes; pushing it runs the workflow."""
 
 
 class GitHubRun(BackendRun["GitHubContext"]):
@@ -111,9 +115,10 @@ class GitHubContext(StepContext):
         needs: frozenset[RunnerNeed] = frozenset(),
         job: JobKind = JobKind.BUILD,
         matrix: Mapping[str, str] | None = None,
+        tag: str | None = None,
     ) -> None:
         """Add workflow steps for this action of this step: what they ``need`` on the runner, the ``job`` they are
-        in, the ``matrix`` fields they read."""
+        in, the ``matrix`` fields they read, the ``tag`` they publish."""
         self.run_state.add(
             Fragment(
                 step=self.step.key,
@@ -122,6 +127,7 @@ class GitHubContext(StepContext):
                 needs=needs,
                 job=job,
                 matrix=matrix or {},
+                tag=tag,
             )
         )
 

@@ -5,7 +5,9 @@ neither the recipe nor the project.
 Each variant's job makes its packages and its record, then uploads ``release/<variant>`` as an artifact named as the
 variant. The ``release`` job, after every variant's, downloads them in the same folders of its workspace, makes the
 release of them (strict: every variant and package there, no local changes) and uploads
-``release/<project>-<version>``, the manifest and the archives, as an artifact of that name.
+``release/<project>-<version>``, the manifest and the archives, as an artifact of that name. The ``publish`` job, in a
+run of the tag ``v<version>``, makes the GitHub release of that tag with those files (``gh``, of the runner's image): a
+pre-release for a version as ``1.2.0-rc1``; one already there is never changed (the job fails).
 """
 
 import json
@@ -25,13 +27,15 @@ from csorchestrator.backends.github import (
     on_runner,
 )
 from csorchestrator.backends.release_steps import Places, package_work, record_work, release_work
-from csorchestrator.ci.command_line import Work, words
+from csorchestrator.ci.command_line import PROVIDERS, Work, words
+from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, release_folder
 from csorchestrator.domain.plan import Selected
-from csorchestrator.domain.providing import ProvideStep
-from csorchestrator.domain.release import Where
+from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.providing import shared, wanted_data
+from csorchestrator.domain.release import Where, is_prerelease, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.workspace import Area
@@ -102,7 +106,23 @@ def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
     }
     released = _upload(step.folder.name, str(work.value.out), {"overwrite": True})
     context.add(_download(step.variants), run, released, needs=NEEDS, job=JobKind.RELEASE)
+    context.add(*_publish(step, str(work.value.out)), job=JobKind.PUBLISH, tag=release_tag(step.version))
     return Result.success(None)
+
+
+def _publish(step: ReleaseStep, folder: str) -> tuple[WorkflowStep, WorkflowStep]:
+    """The release of this run, from its artifact into the GitHub release of its tag (there once every file is)."""
+    name, tag = step.folder.name, release_tag(step.version)
+    fetch = {"name": f"Download artifact {name}", "uses": DOWNLOAD, "with": {"name": name, "path": folder}}
+    create = ["gh", "release", "create", tag, "--verify-tag", "--title", f"{step.project} {step.version}"]
+    create += ["--notes", "", *(["--prerelease"] if is_prerelease(step.version) else [])]
+    publish = {
+        "name": f"Publish release {tag}",
+        "shell": "bash",
+        "env": {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}"},
+        "run": f"{shlex.join(create)} {shlex.quote(folder)}/*",
+    }
+    return fetch, publish
 
 
 def _readable(data: dict[str, Any]) -> str:
@@ -133,5 +153,16 @@ def _download(variants: tuple[Variant, ...]) -> WorkflowStep:
 
 
 def provide_fragment(step: ProvideStep, context: GitHubContext) -> Result[None]:
-    """The download of the provider's GitHub release comes with S3g; a workflow never has a developer's folder."""
+    """One step for every variant: what each takes is in its data, the same in all (a developer's folder never is)."""
+    selected = [e.step for e in context.info.plan.entries if isinstance(e.decision, Selected)]
+    planned = [s.wanted for s in selected if isinstance(s, ProvideStep)]
+    together = [w for w in planned if shared(w) == shared(step.wanted)]
+    *command, _, _ = words(ProvideWork(wanted=step.wanted, workspace=WORKSPACE))  # --providers: from the environment
+    run = {
+        "name": "Download packages of " + ", ".join(f"{r.name} {r.version}" for r in step.requests),
+        "shell": "bash",
+        "env": {PROVIDERS: _readable(wanted_data(together))},
+        "run": shlex.join(command),
+    }
+    context.add(run, needs=NEEDS)
     return Result.success(None)

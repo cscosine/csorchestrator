@@ -19,7 +19,7 @@ from csorchestrator.domain.host import HostPlatform, HostVerdict, OffByDefault, 
 from csorchestrator.domain.plan import Plan, SkipReason, make_plan
 from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import Profile
-from csorchestrator.domain.providing import choose_providers
+from csorchestrator.domain.provide_step import choose_providers
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.step import Step

@@ -9,14 +9,15 @@ import pytest
 
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import Project
-from csorchestrator.backends.local_provide import PROVIDED, ProvideCode, _inside
+from csorchestrator.ci.provide_work import PROVIDED, ProvideCode, _inside
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished, StepOutput
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
-from csorchestrator.domain.providing import ProviderRequest, ProvideStep, ProvidingCode
+from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.providing import ProviderRequest, ProvidingCode
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor

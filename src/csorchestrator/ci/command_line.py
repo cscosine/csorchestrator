@@ -1,6 +1,7 @@
 """``csorchestrator-ci``: a piece of a release's work (``ci.release_work``) as a command, every value on its line. A
 generated workflow holds the whole command: the recipe is not read on the runner.
 
+    csorchestrator-ci provide --variant <id> --workspace _csw --providers <JSON>
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
@@ -10,11 +11,13 @@ generated workflow holds the whole command: the recipe is not read on the runner
 
 import argparse
 import json
+import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import PurePosixPath
 from typing import TextIO, assert_never
 
+from csorchestrator.ci.provide_work import ProvideWork, make_provide
 from csorchestrator.ci.release_work import (
     PackageWork,
     RecordWork,
@@ -27,18 +30,25 @@ from csorchestrator.ci.release_work import (
 )
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.providing import wanted_data, wanted_from_data
 from csorchestrator.domain.release import Where, expected_data, expected_from_data
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
-PACKAGE, RECORD, RELEASE = "package", "record", "release"
-Work = PackageWork | RecordWork | ReleaseWork
+PROVIDE, PACKAGE, RECORD, RELEASE = "provide", "package", "record", "release"
+PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
+"""The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
+of a Windows program does not always arrive as written)."""
+Work = ProvideWork | PackageWork | RecordWork | ReleaseWork
 
 
 def words(work: Work) -> list[str]:
     """The command of ``work``."""
     match work:
+        case ProvideWork():
+            found = [PROVIDE, "--variant", work.wanted.variant.name, "--workspace", str(work.workspace)]
+            found += ["--providers", json.dumps(wanted_data([work.wanted]))]
         case PackageWork():
             found = [PACKAGE, "--project", work.project, "--version", work.version, "--repo", work.repo]
             found += ["--part", work.part, "--configurations", *(c.name for c in work.configurations)]
@@ -70,6 +80,11 @@ def _parser() -> argparse.ArgumentParser:
         prog=PROGRAM, description="The work of a release, as a generated workflow runs it.", allow_abbrev=False
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    provide = commands.add_parser(PROVIDE, help="the providers' packages of a variant, from their GitHub releases")
+    provide.add_argument("--variant", required=True)
+    provide.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
+    said = f"what each variant takes (default: {PROVIDERS} of the environment)"
+    provide.add_argument("--providers", default=os.environ.get(PROVIDERS), metavar="JSON", help=said)
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
@@ -100,7 +115,15 @@ def _parser() -> argparse.ArgumentParser:
 
 def work_of(argv: Sequence[str] | None) -> Result[Work]:
     """The work a command line says (without the program's name)."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == PROVIDE:
+        if args.providers is None:
+            parser.error(f"--providers, or {PROVIDERS} in the environment")
+        wanted = wanted_from_data(json.loads(args.providers), args.variant)
+        if wanted.value is None:
+            return Result.failure(wanted.diagnostics)
+        return Result.success(ProvideWork(wanted=wanted.value, workspace=args.workspace))
     if args.command == PACKAGE:
         return Result.success(
             PackageWork(
@@ -135,8 +158,12 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
     return Result.success(ReleaseWork(expected=expected.value, parts=args.parts, out=args.out, where=args.where))
 
 
-def do(work: Work, token: CancellationToken) -> Result[Said]:
+def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Result[Said]:
+    """``say``: the lines of a long piece of work, as they come; the others' are in the result."""
     match work:
+        case ProvideWork():
+            done = make_provide(work, token, say)
+            return Result.success((), done.diagnostics) if done.ok else Result.failure(done.diagnostics)
         case PackageWork():
             return make_package(work)
         case RecordWork():
@@ -154,8 +181,9 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None, err: T
     if work.value is None:
         _tell(work.diagnostics, err)
         return 1
-    done = do(work.value, CancellationToken())
-    print("\n".join(done.value or ()), file=out, flush=True)
+    done = do(work.value, CancellationToken(), lambda line: print(line, file=out, flush=True))
+    if done.value:
+        print("\n".join(done.value), file=out, flush=True)
     _tell(done.diagnostics, err)
     return 0 if done.value is not None else 1
 

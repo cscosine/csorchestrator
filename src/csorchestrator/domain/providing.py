@@ -1,6 +1,6 @@
 """Providers (plan S3d, S3e): the releases of other projects a recipe builds against, and theirs.
 
-``ProvideStep`` (``provide``, one per variant): every provider of the chain (the recipe's, then theirs, recursively)
+For a variant of a recipe (``Wanted``): every provider of the chain (the recipe's, then theirs, recursively)
 resolved whole (``resolve``), then the packages the recipe's repositories name, and those they are built against,
 unpacked into ``<workspace>/libs/<variant>/<package>``, where csCMake's ``CMAKE_PREFIX_PATH`` finds them.
 
@@ -12,7 +12,7 @@ unpacked into ``<workspace>/libs/<variant>/<package>``, where csCMake's ``CMAKE_
   of each project): not checked here.
 - What was picked is said, with why and the trail that reached it (``Picked.describe``).
 
-Where a release is: a folder of this machine (``folders``, the developer's ``[providers.<name>] folder`` in
+Where a release is (``ci.provide_work``): a folder of this machine (the developer's ``[providers.<name>] folder`` in
 ``cs-workspace.local.toml``: a local release, a warning in every run); none: its GitHub release, the tag
 ``v<version>`` of the provider's repository beside the recipe's own (``host``, ``release_url``), what is needed of it
 downloaded into ``<workspace>/downloads/<project>-<version>`` (``download_folder``).
@@ -20,27 +20,26 @@ downloaded into ``<workspace>/downloads/<project>-<version>`` (``download_folder
 
 import re
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum, StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
+from typing import Any
 
-from csorchestrator.domain.claims import Claim, Folder
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
-from csorchestrator.domain.platform import Difference, avoid_order, most_compatible
-from csorchestrator.domain.release import Manifest, PackageBuilt
+from csorchestrator.domain.platform import Difference, most_compatible
+from csorchestrator.domain.release import Manifest, PackageBuilt, platform_data, platform_from_data, release_tag
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.domain.step import Step
+from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.workspace import Area
 
-PROVIDE_ID = "provide"
 THE_RECIPE = "the recipe"
 
 
 class ProvidingCode(StrEnum):
     VARIANT = "provide.variant"
+    DATA = "provide.data"
     VERSION_CLASH = "provide.version-clash"
     PROVIDER_UNKNOWN = "provide.provider-unknown"
     VARIANT_MISSING = "provide.variant-missing"
@@ -50,14 +49,6 @@ class ProvidingCode(StrEnum):
     NOT_REACHED = "provide.not-reached"
     PICKED = "provide.picked"
     """A provider's variant that is not the consumer's own (an info: what was taken, why, from where)."""
-
-
-class ProvideSetting(StrEnum):
-    """The values of a provide step, by name (its run record)."""
-
-    PROVIDERS = "providers"
-    AVOID = "avoid"
-    FROM = "from"
 
 
 class Choice(Enum):
@@ -71,7 +62,7 @@ class Choice(Enum):
     """The recipe's function for the provider (``Project.provider(..., variant=)``)."""
 
 
-_DIFFERENCE = {
+DIFFERENCE = {
     Difference.GENERIC: "generic code",
     Difference.COMPILER: "another compiler",
     Difference.COMPILER_VERSION: "another compiler version",
@@ -91,7 +82,7 @@ def download_folder(provider: str, version: str) -> PurePosixPath:
 
 def release_url(host: str, provider: str, version: str, file: str) -> str:
     """A file of a provider's GitHub release: ``<host>/<provider>/releases/download/v<version>/<file>``."""
-    return f"{host}/{provider}/releases/download/v{version}/{file}"
+    return f"{host}/{provider}/releases/download/{release_tag(version)}/{file}"
 
 
 @dataclass(frozen=True)
@@ -109,57 +100,67 @@ class ProviderRequest:
         return f"{self.name} {self.version}" + (f" ({', '.join(self.packages)})" if self.packages else "")
 
 
-@dataclass(frozen=True, kw_only=True)
-class ProvideStep(Step):
-    """The providers' packages of this variant: the recipe's ``requests``, and through them the chain."""
+@dataclass(frozen=True)
+class Wanted:
+    """What a variant of a recipe takes of its providers."""
 
+    variant: Variant
     requests: tuple[ProviderRequest, ...]
     system: str
-    """This variant's system: the one of the headers packages taken."""
+    """The variant's system: the one of the headers packages taken."""
     avoid: tuple[Difference, ...] = tuple(Difference)
     """The differences of a provider's variant from this one, in the order they are avoided (``most_compatible``)."""
     host: str | None = None
     """Where the providers' repositories are (``https://github.com/me``): those of the recipe, unless it says none."""
-    folders: tuple[tuple[str, Path], ...] = ()
-    """The release folders of this machine, by provider (``[providers.<name>] folder``); a provider without one: its
-    GitHub release."""
 
-    @property
-    def variant(self) -> Variant | None:
-        return self.scope.variant if isinstance(self.scope, PerVariant) else None
 
-    def folder(self, provider: str) -> Path | None:
-        return dict(self.folders).get(provider)
+def shared(wanted: Wanted) -> object:
+    """What ``wanted`` says whatever its variant: the variants with the same are in one ``wanted_data``."""
+    return wanted.host, wanted.avoid, tuple((r.name, r.version, r.packages) for r in wanted.requests)
 
-    def validate(self) -> tuple[Diagnostic, ...]:
-        if self.variant is not None:
-            return ()
-        return (Diagnostic.error(ProvidingCode.VARIANT, f"{self.key.describe()!r} is not in a variant", step=self.key),)
 
-    def claims(self) -> tuple[Claim, ...]:
-        variant = self.variant
-        if variant is None:
-            return ()
-        return (Claim(Folder(libs_folder(variant)), "the providers' packages"),)
+def wanted_data(wanted: Sequence[Wanted]) -> dict[str, Any]:
+    """The plain JSON data of what variants take, those that share all but what is a variant's own."""
+    first = wanted[0]
+    assert all(shared(w) == shared(first) for w in wanted)
+    return {
+        "host": first.host,
+        "avoid": [d.value for d in first.avoid],
+        "providers": {r.name: {"version": r.version, "packages": list(r.packages)} for r in first.requests},
+        "variants": {
+            w.variant.name: {
+                "system": w.system,
+                "platform": platform_data(w.variant.platform) if w.variant.platform is not None else None,
+                "chosen": {r.name: list(r.variants) for r in w.requests if r.variants is not None},
+            }
+            for w in wanted
+        },
+    }
 
-    def settings(self) -> tuple[tuple[str, str], ...]:
-        folders = "; ".join(f"{name}: {folder}" for name, folder in self.folders)
-        published = f"GitHub releases of {self.host}" if self.host is not None else ""
-        return (
-            (ProvideSetting.PROVIDERS, ", ".join(r.describe() for r in self.requests)),
-            (ProvideSetting.AVOID, ", ".join(_DIFFERENCE[d] for d in avoid_order(self.avoid))),
-            (
-                ProvideSetting.FROM,
-                "; ".join(part for part in (folders, published) if part),
-            ),
+
+def wanted_from_data(data: Any, variant: str) -> Result[Wanted]:
+    """What ``variant`` takes, from ``wanted_data``."""
+    try:
+        own = data["variants"].get(variant)
+        if own is None:
+            message = f"nothing said of the variant {variant}, only of {', '.join(data['variants'])}"
+            return Result.failure([Diagnostic.error(ProvidingCode.DATA, message)])
+        platform = None
+        if own["platform"] is not None:
+            read = platform_from_data(own["platform"])
+            if read.value is None:
+                return Result.failure(read.diagnostics)
+            platform = read.value
+        chosen = {name: tuple(variants) for name, variants in own["chosen"].items()}
+        requests = tuple(
+            ProviderRequest(name, r["version"], tuple(r["packages"]), chosen.get(name))
+            for name, r in data["providers"].items()
         )
-
-
-def choose_providers(steps: Sequence[Step], folders: Mapping[str, Path]) -> tuple[Step, ...]:
-    """The steps with the developer's release folders (by provider) applied: every one, a provider of the chain's
-    too."""
-    chosen = tuple(sorted(folders.items()))
-    return tuple(replace(s, folders=chosen) if isinstance(s, ProvideStep) else s for s in steps)
+        avoid = tuple(Difference(d) for d in data["avoid"])
+        return Result.success(Wanted(Variant(variant, platform), requests, own["system"], avoid, data["host"]))
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        message = f"not what a variant takes of its providers: {type(e).__name__}: {e}"
+        return Result.failure([Diagnostic.error(ProvidingCode.DATA, message)])
 
 
 # --- the chain ---
@@ -183,7 +184,7 @@ class Picked:
         elif self.choice is Choice.RECIPE:
             why = "the recipe's choice"
         else:
-            why = "the most compatible: " + ", ".join(_DIFFERENCE[d] for d in self.differences)
+            why = "the most compatible: " + ", ".join(DIFFERENCE[d] for d in self.differences)
         return f"{self.provider} {self.version}: {self.variant} ({why}), from {_trail(self.trail)}"
 
 
@@ -229,12 +230,12 @@ CheckArchive = Callable[[Unpack], Sequence[Diagnostic]]
 """A package's archive where it is stored: its problems (not there, another sha256)."""
 
 
-def resolve(step: ProvideStep, read: ReadManifest, check: CheckArchive = lambda _: ()) -> Result[Resolution]:
-    """The chain of ``step``'s variant, breadth first (each provider's trail the shortest), every problem at once:
+def resolve(wanted: Wanted, read: ReadManifest, check: CheckArchive = lambda _: ()) -> Result[Resolution]:
+    """The chain of ``wanted``'s variant, breadth first (each provider's trail the shortest), every problem at once:
     a manifest not read, a version clash, no variant fitting, a package unknown or not built, one name in two
     providers, an archive ``check`` refuses. A provider the recipe declares and nothing
     reaches: a warning."""
-    return _Chain(step, read, check).resolve()
+    return _Chain(wanted, read, check).resolve()
 
 
 def _trail(trail: tuple[str, ...]) -> str:
@@ -244,14 +245,12 @@ def _trail(trail: tuple[str, ...]) -> str:
 class _Chain:
     """One resolution: the providers reached, their manifests, the packages taken."""
 
-    def __init__(self, step: ProvideStep, read: ReadManifest, check: CheckArchive) -> None:
-        variant = step.variant
-        assert variant is not None  # validate says so before any run
-        self._step = step
-        self._variant = variant
+    def __init__(self, wanted: Wanted, read: ReadManifest, check: CheckArchive) -> None:
+        self._wanted = wanted
+        self._variant = wanted.variant
         self._read = read
         self._check = check
-        self._declared = {r.name: r for r in step.requests}
+        self._declared = {r.name: r for r in wanted.requests}
         self._problems: list[Diagnostic] = []
         self._picked: dict[str, Picked] = {}
         self._reached: dict[str, tuple[str, tuple[str, ...]]] = {}  # provider: its version, its first trail
@@ -262,7 +261,7 @@ class _Chain:
 
     def resolve(self) -> Result[Resolution]:
         waiting: deque[tuple[str, str, str, tuple[str, ...]]] = deque(  # provider, version, package, trail
-            (r.name, r.version, p, (THE_RECIPE,)) for r in self._step.requests for p in r.packages
+            (r.name, r.version, p, (THE_RECIPE,)) for r in self._wanted.requests for p in r.packages
         )
         while waiting:
             provider, version, package, trail = waiting.popleft()
@@ -273,10 +272,9 @@ class _Chain:
             Diagnostic.warning(
                 ProvidingCode.NOT_REACHED,
                 f"{r.name} {r.version} is declared and nothing uses it here, neither a repository nor a provider",
-                step=self._step.key,
                 hint=f"remove p.provider({r.name!r}, ...) from the recipe",
             )
-            for r in self._step.requests
+            for r in self._wanted.requests
             if r.name not in self._reached
         ]
         if self._problems:
@@ -285,7 +283,7 @@ class _Chain:
         return Result.success(resolution, [*self._notes, *warnings])
 
     def _error(self, code: ProvidingCode, message: str, hint: str | None = None) -> None:
-        self._problems.append(Diagnostic.error(code, message, step=self._step.key, hint=hint))
+        self._problems.append(Diagnostic.error(code, message, hint=hint))
 
     def _reach(self, provider: str, version: str, trail: tuple[str, ...]) -> Manifest | None:
         """The manifest of ``provider`` ``version``, read once; ``None``: not usable (said once)."""
@@ -309,9 +307,7 @@ class _Chain:
             return None
         read = self._read(provider, version)
         if read.value is None:
-            self._problems += [
-                replace(d, step=self._step.key, message=f"{d.message} (from {_trail(trail)})") for d in read.errors
-            ]
+            self._problems += [replace(d, message=f"{d.message} (from {_trail(trail)})") for d in read.errors]
             return None
         picked = self._pick(provider, version, read.value, trail)
         if picked is None:
@@ -319,7 +315,7 @@ class _Chain:
         self._picked[provider] = picked
         self._manifests[provider] = read.value
         if picked.choice is not Choice.EXACT:
-            self._notes.append(Diagnostic.info(ProvidingCode.PICKED, picked.describe(), step=self._step.key))
+            self._notes.append(Diagnostic.info(ProvidingCode.PICKED, picked.describe()))
         return read.value
 
     def _pick(self, provider: str, version: str, manifest: Manifest, trail: tuple[str, ...]) -> Picked | None:
@@ -344,7 +340,7 @@ class _Chain:
             return Picked(provider, version, here.name, Choice.EXACT, trail)
         platforms = manifest.expected.platforms
         best = (
-            most_compatible([(v, platforms[v]) for v in built if v in platforms], here.platform, self._step.avoid)
+            most_compatible([(v, platforms[v]) for v in built if v in platforms], here.platform, self._wanted.avoid)
             if here.platform is not None
             else None
         )
@@ -386,7 +382,7 @@ class _Chain:
         if built is not None:
             unpack = Unpack(provider, package, built)
             self._packages.append(unpack)
-            self._problems += [replace(d, step=self._step.key) for d in self._check(unpack)]
+            self._problems += self._check(unpack)
         next_ones = [(provider, version, d, trail) for d in spec.depends]
         hop = (*trail, f"{provider} {version} ({package})")
         for other, needed in spec.uses:
@@ -403,7 +399,7 @@ class _Chain:
     def _built(self, provider: str, manifest: Manifest, package: str, kind: Package) -> PackageBuilt | None:
         """What the release holds of ``package`` for this variant: binaries of the variant picked, headers of the
         consumer's system."""
-        system = self._step.system
+        system = self._wanted.system
         variant = self._picked[provider].variant
         part = variant if kind is Package.BINARIES else manifest.expected.headers_from.get(system)
         record = manifest.variants.get(part) if part is not None else None

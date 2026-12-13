@@ -19,7 +19,7 @@ from csorchestrator.backends.local_release import run_package, run_record, run_r
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
-from csorchestrator.domain.providing import ProvideStep
+from csorchestrator.domain.provide_step import ProvideStep
 
 LOCAL: Handlers[LocalContext] = Handlers()
 LOCAL.handles(Checkout)(run_checkout)

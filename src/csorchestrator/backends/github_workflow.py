@@ -6,9 +6,11 @@ a variant, not with the number of variants. Variants whose steps differ (a singl
 configure differently) share the steps they have in common; a step not every variant has runs under an ``if`` (the
 generator's kind, ``matrix.multi_config``; a field its fragment brings, ``Fragment.matrix``; or the variants by
 name). Native steps (B5) but for csorchestrator's own work: only a job with such a step
-(``RunnerNeed.CSORCHESTRATOR``) installs csorchestrator, right before the first one (after the builds: the Python set
-up for it is not theirs), in the version the recipe names (``InstallFrom``). A release is made by a second job,
-after every variant's.
+(``RunnerNeed.CSORCHESTRATOR``) installs csorchestrator, right before the first one, in the version the recipe names
+(``InstallFrom``): after the builds (the Python set up for it is not theirs), but before them when they use the
+packages of providers, which csorchestrator downloads. A release is made by a second job, after every variant's,
+and published by a third, after it: only in a run of the release's tag (skipped in any other), the only one allowed to
+write in the repository. Pushing that tag, the one of the recipe's version, runs the workflow; another tag does not.
 
 The runners: the GitHub-hosted image of each variant's OS, version and architecture (Ubuntu x64 and arm64, macOS
 arm64, Windows x64 with the Visual Studio of the variant); CMake, Ninja and the compilers come with the images. A
@@ -43,6 +45,8 @@ JOB = "build"
 """The matrix job."""
 RELEASE_JOB = "release"
 """The job after every variant's."""
+PUBLISH_JOB = "publish"
+"""The job after the release's, in a run of its tag."""
 SETUP_PYTHON = "actions/setup-python@v6"
 PYTHON = "3.14"
 """For csorchestrator on a runner (an image's own may be older than it needs)."""
@@ -98,18 +102,25 @@ class Runner:
 @dataclass(frozen=True)
 class Triggers:
     """When the workflow runs: always on demand (``workflow_dispatch``); on a push to ``branches`` (only when one of
-    ``paths`` changes, if any); on ``schedule`` (a cron line, UTC)."""
+    ``paths`` changes, if any); on ``schedule`` (a cron line, UTC); on the tag of the release the recipe makes, if any,
+    which it publishes (``release_tag``; ``False``: the release stays an artifact of the run)."""
 
     branches: tuple[str, ...] = ()
     paths: tuple[str, ...] = ()
     schedule: str | None = None
+    release_tag: bool = True
 
-    def on(self) -> dict[str, object]:
+    def on(self, tags: Sequence[str] = ()) -> dict[str, object]:
+        """``tags``: those the workflow publishes (``paths`` say nothing about them: GitHub's rule)."""
         found: dict[str, object] = {}
+        push: dict[str, object] = {}
         if self.branches:
-            push: dict[str, object] = {"branches": list(self.branches)}
+            push["branches"] = list(self.branches)
             if self.paths:
                 push["paths"] = list(self.paths)
+        if tags:
+            push["tags"] = list(tags)
+        if push:
             found["push"] = push
         if self.schedule is not None:
             found["schedule"] = [{"cron": self.schedule}]
@@ -196,6 +207,8 @@ def assemble(
     variants = list(dict.fromkeys(v for f in fragments if (v := _variant(f.step)) is not None))
     building = [f for f in fragments if f.job is JobKind.BUILD]
     releasing = [f for f in fragments if f.job is JobKind.RELEASE]
+    publishing = [f for f in fragments if f.job is JobKind.PUBLISH and triggers.release_tag]
+    tags = list(dict.fromkeys(f.tag for f in publishing if f.tag is not None))
     common = [f for f in building if _variant(f.step) is None]
     problems: list[Diagnostic] = []
     planned: list[_Planned] = []
@@ -221,8 +234,17 @@ def assemble(
             "runs-on": COMMON_RUNNER,
             "steps": _job_steps(releasing, installed),
         }
+    if publishing:
+        jobs[PUBLISH_JOB] = {
+            "name": "Publish GitHub release",
+            "needs": list(jobs),
+            "if": " || ".join(f"github.ref == 'refs/tags/{tag}'" for tag in tags),
+            "runs-on": COMMON_RUNNER,
+            "permissions": {"contents": "write"},
+            "steps": _job_steps(publishing, installed),
+        }
     return Result.success(
-        {"name": name, "on": triggers.on(), "permissions": {"contents": "read"}, "jobs": jobs},
+        {"name": name, "on": triggers.on(tags), "permissions": {"contents": "read"}, "jobs": jobs},
     )
 
 
@@ -348,11 +370,12 @@ def _runner(variant: Variant, problems: list[Diagnostic]) -> Runner | None:
 
 
 def _as_matrix(value: object, variant: str) -> object:
-    """``value`` with the variant's id written as the matrix's (in every string: preset names, folders)."""
+    """``value`` with the variant's id written as the matrix's (in every string: preset names, folders), but in an
+    ``env``: data there names the variants (what each takes of the providers)."""
     if isinstance(value, str):
         return value.replace(variant, MATRIX_VARIANT)
     if isinstance(value, Mapping):
-        return {k: _as_matrix(v, variant) for k, v in value.items()}
+        return {k: v if k == "env" else _as_matrix(v, variant) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [_as_matrix(v, variant) for v in value]
     return value

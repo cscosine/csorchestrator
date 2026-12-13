@@ -184,6 +184,16 @@ class Manifest:
         return tuple(v for v in self.expected.variants if v not in self.variants)
 
 
+def release_tag(version: str) -> str:
+    """The tag of the release ``version``, in the project's repository: what its GitHub release is of."""
+    return f"v{version}"
+
+
+def is_prerelease(version: str) -> bool:
+    """Whether ``version`` comes before a final one (``1.2.0-rc1``)."""
+    return "-" in version
+
+
 def manifest_file_name(project: str, version: str) -> str:
     return f"{project}-{version}{MANIFEST_SUFFIX}"
 
@@ -439,7 +449,7 @@ def expected_data(expected: Expected) -> dict[str, Any]:
             for name, spec in expected.packages.items()
         },
         "expected_variants": list(expected.variants),
-        "platforms": {variant: _platform_part(platform) for variant, platform in expected.platforms.items()},
+        "platforms": {variant: platform_data(platform) for variant, platform in expected.platforms.items()},
         "headers_from": dict(expected.headers_from),
     }
 
@@ -453,7 +463,7 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
     }
 
 
-def _platform_part(platform: Platform) -> dict[str, str]:
+def platform_data(platform: Platform) -> dict[str, str]:
     return {
         "host": platform.host.value,
         "os_version": platform.os_version.value,
@@ -463,6 +473,14 @@ def _platform_part(platform: Platform) -> dict[str, str]:
         "compiler_version": platform.compiler_version.value,
         "generator": platform.generator.value,
     }
+
+
+def platform_from_data(data: object) -> Result[Platform]:
+    """A platform from its plain JSON data; a missing or wrong field: a diagnostic."""
+    try:
+        return Result.success(_platform_from(_mapping(data, "the platform")))
+    except _FormatError as bad:
+        return _refused(bad)
 
 
 def _platform_from(data: Mapping[str, Any]) -> Platform:

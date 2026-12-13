@@ -7,6 +7,7 @@ from csorchestrator.backends.github_workflow import (
     COMMON_JOB,
     JOB,
     MATRIX_VARIANT,
+    PUBLISH_JOB,
     RELEASE_JOB,
     SETUP_MSVC,
     THE_PROJECT,
@@ -206,3 +207,23 @@ def test_csorchestrator_installed_before_its_first_step_and_the_release_job_last
     setup[1] = "Install csorchestrator (v1)"
     assert what(JOB) == ["checkout", "build", *setup, "package", "record"]  # a released one: no need of the project
     assert what(RELEASE_JOB) == [*setup, "release"]
+
+
+def test_a_release_published_by_its_tag_only() -> None:
+    publish = Fragment(
+        step=StepKey("release"), action="run", workflow_steps=({"run": "x"},), job=JobKind.PUBLISH, tag="v1.2.0-rc1"
+    )
+    workflow = assemble("demo", [_fragment("build", LINUX), publish], Triggers(("main",), ("x.yml",))).value
+    assert workflow is not None
+    assert workflow["on"] == {
+        "push": {"branches": ["main"], "paths": ["x.yml"], "tags": ["v1.2.0-rc1"]},
+        "workflow_dispatch": {},
+    }
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = _jobs(workflow)
+    assert [job for job, what in jobs.items() if "permissions" in what] == [PUBLISH_JOB]
+    job = jobs[PUBLISH_JOB]
+    assert job["permissions"] == {"contents": "write"} and job["needs"] == [JOB]
+    assert job["if"] == "github.ref == 'refs/tags/v1.2.0-rc1'"
+    kept = assemble("demo", [_fragment("build", LINUX), publish], Triggers(release_tag=False)).value
+    assert kept is not None and kept["on"] == {"workflow_dispatch": {}} and PUBLISH_JOB not in _jobs(kept)

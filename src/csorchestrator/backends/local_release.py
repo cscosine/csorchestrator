@@ -34,7 +34,7 @@ def run_release(step: ReleaseStep, context: LocalContext) -> Result[None]:
 def _run(work: Result[W], context: LocalContext) -> Result[None]:
     if work.value is None:
         return Result.failure(work.diagnostics)
-    done = do(work.value, context.info.token)
+    done = do(work.value, context.info.token, context.output)
     diagnostics = tuple(replace(d, step=context.step.key) for d in done.diagnostics)
     if done.value is None:
         return Result.failure(diagnostics)

@@ -56,7 +56,8 @@ from csorchestrator.domain.packaging import (
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.platform import Difference, avoid_order
 from csorchestrator.domain.profile import Profile, Selection, TagTarget
-from csorchestrator.domain.providing import PROVIDE_ID, ProviderRequest, ProvideStep
+from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
+from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
