@@ -158,8 +158,10 @@ def test_a_providers_release_folder_from_the_developers_file(tmp_path: Path) -> 
     too."""
     project = tmp_path / "project"
     project.mkdir()
+    elsewhere = tmp_path / "r/csqt6"  # absolute on every platform (Windows: with its drive)
     (project / LOCAL_FILE).write_text(
-        '[providers.tpbl]\nfolder = "../tpbl/release/tpbl-1.0.0"\n[providers.csqt6]\nfolder = "/r/csqt6"\n',
+        '[providers.tpbl]\nfolder = "../tpbl/release/tpbl-1.0.0"\n'
+        f'[providers.csqt6]\nfolder = "{elsewhere.as_posix()}"\n',
         encoding="utf-8",
     )
     variant = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
@@ -173,7 +175,7 @@ def test_a_providers_release_folder_from_the_developers_file(tmp_path: Path) -> 
     assert session is not None
     (chosen,) = session.steps().value or ()
     assert isinstance(chosen, ProvideStep) and chosen.folder("tpbl") == tmp_path / "tpbl/release/tpbl-1.0.0"
-    assert chosen.folder("csqt6") == Path("/r/csqt6")  # reached through tpbl
+    assert chosen.folder("csqt6") == elsewhere  # reached through tpbl
     (generated,) = session.steps(developer=False).value or ()
     assert isinstance(generated, ProvideStep) and generated.folders == ()
 

@@ -4,6 +4,7 @@ here (no build) and of git repositories made here."""
 import json
 import os
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -212,7 +213,8 @@ def test_an_archive_is_the_same_bytes_for_the_same_files(tmp_path: Path) -> None
     with tarfile.open(tmp_path / "first.tar.gz") as archive:
         members = {m.name: m for m in archive.getmembers()}
     assert list(members) == ["bin", "bin/tool", "include", "include/a.h"]
-    assert (members["bin/tool"].mode, members["include/a.h"].mode, members["bin/tool"].mtime) == (0o755, 0o644, 0)
+    executable = 0o644 if sys.platform == "win32" else 0o755  # no executable bit on Windows
+    assert (members["bin/tool"].mode, members["include/a.h"].mode, members["bin/tool"].mtime) == (executable, 0o644, 0)
 
 
 def test_a_packages_version_is_the_one_named_as_its_repository(tmp_path: Path) -> None:
