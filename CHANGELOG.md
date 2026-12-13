@@ -513,6 +513,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     wrote in the source.
   - A headers package is one step, run in the variants that make it (`if: matrix.headers`, the system they make it
     for).
+- Projects on csCMake's `-short` layouts are built: `CsCMake(DEBUG, RELEASE, folders=BuildFolders.SHORT)` for a
+  repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
+  (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe
+  and the project's layout must agree, else the build does not start.
 
 ## v0.1.5 (2026-12-02)
 

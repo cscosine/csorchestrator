@@ -11,8 +11,9 @@ Its folders are csCMake's (its layouts, plan B14), relative to the workspace::
     install/<variant>/<name>                 shared by every configuration
     deploy/<variant>/<name>                  shared by every configuration
 
-``<name>`` is the source folder's name (CMake's ``${sourceDirName}``). The source is one of two kinds, each with the
-csCMake layout that finds the workspace from it:
+``<name>`` is the source folder's name (CMake's ``${sourceDirName}``). With csCMake's ``-short`` layouts ``<variant>``
+is its short name under ``build/`` only (``short_variant``: clear of the path length limit of Windows). The source is
+one of two kinds, each with the csCMake layout that finds the workspace from it:
 
 - a checkout (``FromCheckout``), in ``<workspace>/src/<name>``: layout ``src`` (the libraries, the forks);
 - the project itself (``THE_PROJECT``), the folder of the project script: layout ``standalone``, the workspace
@@ -45,11 +46,17 @@ PROJECT_SETUP = "csCMakeProjectSetup.json"
 
 
 class Layout(Enum):
-    """The csCMake layouts a build supports, one per kind of source: where a project finds its workspace and csCMake.
-    csCMake has others (the ``-short`` ones, ``env``): a project including one of them is not built."""
+    """The csCMake layouts a build supports, one per kind of source (where a project finds its workspace and csCMake)
+    and names of the build folders. csCMake has others (``env``): a project including one of them is not built."""
 
     SRC = "src"
+    SRC_SHORT = "src-short"
     STANDALONE = "standalone"
+    STANDALONE_SHORT = "standalone-short"
+
+
+SHORT_LAYOUTS = {Layout.SRC: Layout.SRC_SHORT, Layout.STANDALONE: Layout.STANDALONE_SHORT}
+"""A layout: the same with the short names of the build folders."""
 
 
 @dataclass(frozen=True)
@@ -211,13 +218,15 @@ DELETE_INSTALL = Action(
 class CsCMakeBuild(Step):
     """``source``: what is built. ``presets``: per configuration, in the order they run. ``order``: the order of the
     ``run`` commands on several configurations. ``source_name``: the source folder's name (``${sourceDirName}``),
-    named before the plan by ``name_sources``. The scope is the variant (``PerVariant``, a build variant: its
+    named before the plan by ``name_sources``. ``short_variant``: the variant's name in the build folder, for a
+    project on a ``-short`` layout; ``None``: its id. The scope is the variant (``PerVariant``, a build variant: its
     ``platform``)."""
 
     source: BuildSource
     presets: tuple[ConfigurationPresets, ...]
     order: BuildOrder = BuildOrder.BY_PHASE
     source_name: str | None = None
+    short_variant: str | None = None
     group: str | None = Area.BUILD.value
     default: Action = RUN
     extras: tuple[Action, ...] = (CONFIGURE, FRESH, CLEAN, BUILD, INSTALL, TEST, DELETE_BUILD, DELETE_INSTALL, DELETE)
@@ -240,6 +249,11 @@ class CsCMakeBuild(Step):
     def multi_config(self) -> bool:
         return self.platform is not None and self.platform.generator.multi_config
 
+    @property
+    def layout(self) -> Layout:
+        """The csCMake layout the source includes: its folders are this step's."""
+        return self.source.layout if self.short_variant is None else SHORT_LAYOUTS[self.source.layout]
+
     def configurations(self) -> tuple[Configuration, ...]:
         return tuple(p.configuration for p in self.presets)
 
@@ -248,13 +262,13 @@ class CsCMakeBuild(Step):
 
     # --- folders (csCMake's), relative to the workspace; ``None`` while the source is not named ---
 
-    def _folder(self, area: Area) -> PurePosixPath | None:
+    def _folder(self, area: Area, variant: str | None = None) -> PurePosixPath | None:
         if self.variant is None or self.source_name is None:
             return None
-        return area.folder / self.variant.name / self.source_name
+        return area.folder / (variant or self.variant.name) / self.source_name
 
     def build_folder(self, configuration: Configuration) -> PurePosixPath | None:
-        folder = self._folder(Area.BUILD)
+        folder = self._folder(Area.BUILD, self.short_variant)
         if folder is None or self.multi_config:
             return folder
         return folder / configuration.name

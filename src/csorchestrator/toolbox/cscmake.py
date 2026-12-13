@@ -9,8 +9,9 @@
                   configurations=(DEBUG, RELEASE))
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import PurePosixPath
 
 from csorchestrator.domain.configuration import Configuration
@@ -66,6 +67,43 @@ def variant(
     )
     parts = (host, os_version, architecture, architecture_variant, compiler, compiler_version, generator)
     return Variant("-".join((SCHEMA, *(p.value for p in parts))), platform)
+
+
+class BuildFolders(Enum):
+    """The variant's name in a project's build folders, as the csCMake layout it includes gives it."""
+
+    LONG = "long"
+    """Its id (the layouts ``src``, ``standalone``)."""
+    SHORT = "short"
+    """Its short name (``src-short``, ``standalone-short``): deep sources clear of the path length limit of Windows."""
+
+
+_SHORT_PARTS: Mapping[Enum, str] = {
+    Architecture.X64: "x64",
+    Architecture.ARM64: "a64",
+    ArchitectureVariant.GENERIC: "g",
+    ArchitectureVariant.ORIN: "o",
+    Compiler.GCC: "g",
+    Compiler.CLANG: "c",
+    Compiler.APPLE_CLANG: "ac",
+    Compiler.MSVC: "m",
+    Compiler.MSVC_CLANG: "mc",
+    CompilerVersion.DEFAULT: "d",
+    CompilerVersion.MSVC_2022: "22",
+    CompilerVersion.MSVC_2026: "26",
+    Generator.NINJA: "n",
+    Generator.NINJA_MULTI_CONFIG: "nm",
+    Generator.VISUAL_STUDIO_2022: "ms22",
+    Generator.VISUAL_STUDIO_2026: "ms26",
+    Generator.XCODE: "xc",
+}
+
+
+def short_name(of: Platform) -> str:
+    """csCMake's short name of a variant (``CSCMAKE_CSV1_SUB_DIR_SHORT`` of its presets): ``v1lu24.04x64ggdn``."""
+    version = of.os_version.value.replace("ubuntu", "u").replace("macos", "m")
+    parts = (of.architecture, of.architecture_variant, of.compiler, of.compiler_version, of.generator)
+    return "".join((SCHEMA.removeprefix("cs"), of.host.value[0], version, *(_SHORT_PARTS[p] for p in parts)))
 
 
 def default_variants(host: Host | None = None) -> tuple[Variant, ...]:
@@ -140,10 +178,13 @@ def build(
     title: str = "",
     tags: frozenset[str] = frozenset(),
     order: BuildOrder = BuildOrder.BY_PHASE,
+    folders: BuildFolders = BuildFolders.LONG,
 ) -> CsCMakeBuild:
     """A build of ``source`` in ``variant`` with csCMake's presets. ``cscmake``: the step that puts csCMake in
     ``<workspace>/src/csCMake`` (a need); ``needs``: the builds it needs, in the same variant; ``order``: its
-    configurations phase by phase (every one built before any is tested) or one after the other."""
+    configurations phase by phase (every one built before any is tested) or one after the other; ``folders``: the
+    names of its build folders, those of the layout the source includes."""
+    short = short_name(variant.platform) if folders is BuildFolders.SHORT and variant.platform is not None else None
     return CsCMakeBuild(
         id=id,
         title=title,
@@ -151,6 +192,7 @@ def build(
         source=source,
         presets=tuple(presets(variant, c) for c in configurations),
         order=order,
+        short_variant=short,
         scope=PerVariant(variant),
         needs=(*((cscmake,) if cscmake is not None else ()), *needs),
     )
@@ -163,16 +205,26 @@ class CsCMake:
     configuration after the other); its builds need csCMake in ``<workspace>/src/csCMake`` (``requires``)::
 
         p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE))
+
+    ``folders``: the names of its build folders, ``BuildFolders.SHORT`` for a repository on csCMake's ``src-short``
+    layout (checked when it is built).
     """
 
     configurations: tuple[Configuration, ...]
     order: BuildOrder
+    folders: BuildFolders
 
-    def __init__(self, *configurations: Configuration, order: BuildOrder = BuildOrder.BY_PHASE) -> None:
+    def __init__(
+        self,
+        *configurations: Configuration,
+        order: BuildOrder = BuildOrder.BY_PHASE,
+        folders: BuildFolders = BuildFolders.LONG,
+    ) -> None:
         if not configurations:
             raise ValueError("CsCMake() names no configuration")
         object.__setattr__(self, "configurations", tuple(dict.fromkeys(configurations)))
         object.__setattr__(self, "order", order)
+        object.__setattr__(self, "folders", folders)
 
     @property
     def name(self) -> str:
@@ -193,4 +245,5 @@ class CsCMake:
             needs=needs,
             tags=tags,
             order=self.order,
+            folders=self.folders,
         )

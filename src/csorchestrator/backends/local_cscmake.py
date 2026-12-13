@@ -20,6 +20,7 @@ from csorchestrator.domain.cscmake_build import (
     CACHE,
     LAYOUT_FOLDER,
     PROJECT_SETUP,
+    SHORT_LAYOUTS,
     CsCMakeBuild,
     FromCheckout,
     Layout,
@@ -53,7 +54,7 @@ def launcher(tool: Tool) -> tuple[str, ...] | None:
 @dataclass(frozen=True)
 class Included:
     """The csCMake layout a project includes, by its name: one a build supports (``Layout``) or another of csCMake's
-    (a ``-short`` one, ``env``)."""
+    (``env``)."""
 
     name: str
 
@@ -112,17 +113,20 @@ def _own_layout(setup: object) -> Included | None:
 
 def _layout_problem(step: CsCMakeBuild, source: Path) -> Diagnostic | None:
     found = read_layout(source)
-    expected = step.source.layout
+    expected = step.layout
     if isinstance(found, str):
         return Diagnostic.error(CsCMakeRunCode.NOT_CSCMAKE, found, step=step.key)
     if found.is_(expected):
         return None
+    hint = f"its {PROJECT_SETUP} includes the {expected.value!r} layout of csCMake"
+    if any({found.name, expected.value} == {long.value, short.value} for long, short in SHORT_LAYOUTS.items()):
+        hint += ", or the recipe says the names of its build folders (CsCMake(folders=BuildFolders.LONG or SHORT))"
     return Diagnostic.error(
         CsCMakeRunCode.LAYOUT,
         f"{step.source.describe()} uses csCMake's {found.name!r} layout: built from {source} it needs"
         f" {expected.value!r}",
         step=step.key,
-        hint=f"its {PROJECT_SETUP} includes the {expected.value!r} layout of csCMake",
+        hint=hint,
     )
 
 

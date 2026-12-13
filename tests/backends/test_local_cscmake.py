@@ -31,7 +31,7 @@ from csorchestrator.domain.workspace import CSCMAKE, STANDALONE_WORKSPACE
 from csorchestrator.engine.bus import EventBus
 from csorchestrator.engine.executor import Executor
 from csorchestrator.toolbox import cscmake
-from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, BuildFolders, CsCMake
 
 LINUX = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
 FMT = Checkout(id="fmt", url="file:///fmt", ref="main", folder=PurePosixPath("src/fmt"))
@@ -202,6 +202,31 @@ def test_build_configures_only_a_folder_without_a_cache(fake_tools: Path, tmp_pa
         f"cmake --build --preset build-{v}-debug",
         f"cmake --build --preset build-{v}-release",
     ]
+
+
+def test_a_source_on_a_short_layout(fake_tools: Path, tmp_path: Path) -> None:
+    """Its build folder has the variant's short name (found there: no configure), its install folder the id; the
+    recipe and the source say the same names, or nothing runs."""
+    workspace = tmp_path / "ws"
+    source = _setup(workspace / "src" / "fmt", "${sourceParentDir}/csCMake/presets/layout/src-short.json")
+    (workspace / CSCMAKE).mkdir()
+    short = CsCMake(DEBUG, folders=BuildFolders.SHORT).step(
+        id="build/fmt", source=FromCheckout("fmt"), variant=LINUX, needs=(), tags=frozenset()
+    )
+    cache = workspace / "build/v1lu24.04x64ggdn/fmt/debug"
+    cache.mkdir(parents=True)
+    (cache / "CMakeCache.txt").write_text("", encoding="utf-8")
+    assert _status(_run(workspace, (FMT, short), _build_fmt("build"))) == (Status.SUCCESS, [])
+    assert fake_tools.read_text(encoding="utf-8").splitlines() == [f"cmake --build --preset build-{LINUX.name}-debug"]
+    (named,) = [s for s in name_sources((FMT, short), "p") if isinstance(s, CsCMakeBuild)]
+    assert str(named.install_folder) == f"install/{LINUX.name}/fmt"
+
+    events = _run(workspace, (FMT, BUILD_FMT), _build_fmt())
+    assert _status(events) == (Status.FAILED, [CsCMakeRunCode.LAYOUT])
+    (problem,) = [d for e in events if isinstance(e, StepFinished) for d in e.diagnostics]
+    assert problem.hint is not None and "BuildFolders" in problem.hint
+    _setup(source, SRC_INCLUDE)
+    assert _status(_run(workspace, (FMT, short), _build_fmt("build"))) == (Status.FAILED, [CsCMakeRunCode.LAYOUT])
 
 
 def test_what_is_checked_when_the_build_runs(fake_tools: Path, tmp_path: Path) -> None:
