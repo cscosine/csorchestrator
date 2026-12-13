@@ -16,8 +16,8 @@ htmlcov/
 .coverage.*
 coverage*.xml
 
-# csorchestrator workspace (checkouts, builds, installs, deploy archives)
-_csw/
+# csorchestrator workspace (checkouts, builds, installs, deploy archives): a folder, or a link to one (B14)
+/_csw
 
 # local C++ builds, the developer's own CMake presets
 build/
@@ -33,5 +33,7 @@ CMakeUserPresets.json
 Thumbs.db
 
 # --- project ---
+# the workspaces of the smoke recipes (tests/*/_csw: a folder, or a link to one)
+/tests/*/_csw
 # the developer's own settings and profiles (csorchestrator; the workspace _csw is ignored above)
 cs-workspace.local.toml

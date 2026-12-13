@@ -3,7 +3,8 @@
 # Opens VS Code on this repository attached to one of its existing builds (made by csorchestrator, or by hand with a
 # preset), in either csCMake layout:
 #   standalone: <repository>/_csw/build/<variant>/<repository>[/<config>]        (a project with its own sources)
-#   sibling:    <workspace>/build/<variant>/<repository>[/<config>]              (a library checked out by its project)
+#   src:        <workspace>/build/<variant>/<repository>[/<config>]              (a library checked out by its project,
+#                                                                                  in <workspace>/src/<repository>)
 # Writes <build>/<repository>.code-workspace with the settings of that build (build folder, generator, configurations,
 # IntelliSense engine, debugger), opens it with the README at "Working in VS Code", and prints the first-time steps.
 # The settings shared by every build and OS are in .vscode/settings.json. Same logic on Windows: open-code.ps1.
@@ -73,27 +74,30 @@ cache_value() { # <cache> <variable>: its value in CMakeCache.txt
   sed -n "s/^$2:[A-Z]*=//p" "$1" | head -n 1
 }
 
-# where the builds are: the include of csCMakeProjectSetup.json, <csCMake>/presets/layout/<layout>.json, names csCMake;
-# in the sibling and standalone layouts csCMake is <workspace root>/csCMake (${sourceParentDir} / ${sourceDir}
-# expanded), in the env layouts (env*.json) the workspace root is CSCMAKE_WORKSPACE_ROOT; csCMake's presets build in
+# where the builds are: csCMakeProjectSetup.json includes a file of <csCMake>/presets/ (a layout, or the common setup of
+# a project defining its own), which names csCMake: ${sourceDir} / ${sourceParentDir} expanded, csCMake is
+# <workspace root>/src/csCMake in every layout but env (src: beside the project; standalone: in its _csw/src); in the
+# env layouts ($penv{CSCMAKE_ROOT}) the workspace root is CSCMAKE_WORKSPACE_ROOT. csCMake's presets build in
 # <workspace root>/build. No folder name here: the project's file says it.
-include="$(grep -o '"[^"]*/presets/layout/[A-Za-z0-9_-]*\.json"' "$src/csCMakeProjectSetup.json" 2>/dev/null | head -n 1 || true)"
+include="$(grep -o '"[^"]*/presets/[A-Za-z0-9_/-]*\.json"' "$src/csCMakeProjectSetup.json" 2>/dev/null | head -n 1 || true)"
 include="${include//\"/}"
-cscmake_dir="${include%/presets/layout/*}"
-layout="${include##*/}"
+cscmake_dir="${include%%/presets/*}"
 workspace_root=""
-case "$layout:$cscmake_dir" in
-  env*) workspace_root="${CSCMAKE_WORKSPACE_ROOT:-}" ;;
-  *:'${sourceDir}/'*/csCMake) workspace_root="$src/${cscmake_dir#'${sourceDir}/'}" ;;
-  *:'${sourceParentDir}/'*/csCMake | *:'${sourceParentDir}/csCMake')
+case "$cscmake_dir" in
+  '$penv{'*) workspace_root="${CSCMAKE_WORKSPACE_ROOT:-}" ;;
+  '${sourceDir}/'*/src/csCMake) workspace_root="$src/${cscmake_dir#'${sourceDir}/'}" ;;
+  '${sourceParentDir}/'*/src/csCMake | '${sourceParentDir}/csCMake')
     workspace_root="$(dirname "$src")/${cscmake_dir#'${sourceParentDir}/'}"
     ;;
 esac
-workspace_root="${workspace_root%/csCMake}"
+case "$workspace_root" in
+  */src/csCMake) workspace_root="${workspace_root%/src/csCMake}" ;;
+  */csCMake) workspace_root="$(dirname "${workspace_root%/csCMake}")" ;; # beside the project: <workspace>/src/csCMake
+esac
 if [[ -z "$workspace_root" ]]; then
   echo "No workspace root for $name from the include of csCMakeProjectSetup.json ('${include:-none}'):" >&2
-  echo "<root>/csCMake/presets/layout/<layout>.json under \${sourceDir} or \${sourceParentDir}, or an env layout with" >&2
-  echo "CSCMAKE_WORKSPACE_ROOT set." >&2
+  echo "<workspace>/src/csCMake/presets/... under \${sourceDir}, \${sourceParentDir}/csCMake/presets/... (the project in" >&2
+  echo "<workspace>/src), or an env layout with CSCMAKE_WORKSPACE_ROOT set." >&2
   exit 1
 fi
 build_root="$workspace_root/build"

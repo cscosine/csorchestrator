@@ -2,7 +2,8 @@
 # Opens VS Code on this repository attached to one of its existing builds (made by csorchestrator, or by hand with a
 # preset), in either csCMake layout:
 #   standalone: <repository>\_csw\build\<variant>\<repository>[\<config>]        (a project with its own sources)
-#   sibling:    <workspace>\build\<variant>\<repository>[\<config>]              (a library checked out by its project)
+#   src:        <workspace>\build\<variant>\<repository>[\<config>]              (a library checked out by its project,
+#                                                                                  in <workspace>\src\<repository>)
 # Writes <build>\<repository>.code-workspace with the settings of that build (build folder, generator, configurations,
 # IntelliSense engine, debugger), opens it with the README at "Working in VS Code", and prints the first-time steps.
 # The settings shared by every build and OS are in .vscode\settings.json. Same logic on Linux / macOS: open-code.sh.
@@ -78,31 +79,32 @@ function OpenPythonOnlyWorkspace([string]$Reason) {
     exit 0
 }
 
-# where the builds are: the include of csCMakeProjectSetup.json, <csCMake>/presets/layout/<layout>.json, names csCMake;
-# in the sibling and standalone layouts csCMake is <workspace root>/csCMake (${sourceParentDir} / ${sourceDir}
-# expanded), in the env layouts (env*.json) the workspace root is CSCMAKE_WORKSPACE_ROOT; csCMake's presets build in
+# where the builds are: csCMakeProjectSetup.json includes a file of <csCMake>/presets/ (a layout, or the common setup of
+# a project defining its own), which names csCMake: ${sourceDir} / ${sourceParentDir} expanded, csCMake is
+# <workspace root>/src/csCMake in every layout but env (src: beside the project; standalone: in its _csw/src); in the
+# env layouts ($penv{CSCMAKE_ROOT}) the workspace root is CSCMAKE_WORKSPACE_ROOT. csCMake's presets build in
 # <workspace root>\build. No folder name here: the project's file says it.
 $include = ""
-$layout = ""
 $setupFile = Join-Path $src "csCMakeProjectSetup.json"
 if (Test-Path $setupFile) {
-    $m = Select-String -Path $setupFile -Pattern '"([^"]*)/presets/layout/([A-Za-z0-9_-]+)\.json"' | Select-Object -First 1
-    if ($null -ne $m) { $include = $m.Matches[0].Groups[1].Value; $layout = $m.Matches[0].Groups[2].Value }
+    $m = Select-String -Path $setupFile -Pattern '"([^"]*?)/presets/[A-Za-z0-9_/-]+\.json"' | Select-Object -First 1
+    if ($null -ne $m) { $include = $m.Matches[0].Groups[1].Value }
 }
 $workspaceRoot = ""
-if ($layout.StartsWith("env")) {
+if ($include.StartsWith('$penv{')) {
     if ($env:CSCMAKE_WORKSPACE_ROOT) { $workspaceRoot = $env:CSCMAKE_WORKSPACE_ROOT }
 } elseif ($include -match '/csCMake$') {
     $csCMakeDir = ""
-    if ($include.StartsWith('${sourceDir}/')) {
+    if ($include.StartsWith('${sourceDir}/') -and $include -match '/src/csCMake$') {
         $csCMakeDir = Join-Path $src $include.Substring('${sourceDir}/'.Length)
     } elseif ($include.StartsWith('${sourceParentDir}/')) {
         $csCMakeDir = Join-Path (Split-Path $src -Parent) $include.Substring('${sourceParentDir}/'.Length)
     }
-    if ($csCMakeDir) { $workspaceRoot = Split-Path $csCMakeDir -Parent }
+    # csCMake is <workspace>/src/csCMake: the workspace is the parent of its folder
+    if ($csCMakeDir) { $workspaceRoot = Split-Path (Split-Path $csCMakeDir -Parent) -Parent }
 }
 if (-not $workspaceRoot) {
-    Write-Error "No workspace root for ${name} from the include of csCMakeProjectSetup.json ('$include'): <root>/csCMake/presets/layout/<layout>.json under `${sourceDir} or `${sourceParentDir}, or an env layout with CSCMAKE_WORKSPACE_ROOT set."
+    Write-Error "No workspace root for ${name} from the include of csCMakeProjectSetup.json ('$include'): <workspace>/src/csCMake/presets/... under `${sourceDir}, `${sourceParentDir}/csCMake/presets/... (the project in <workspace>/src), or an env layout with CSCMAKE_WORKSPACE_ROOT set."
 }
 $buildRoot = Join-Path $workspaceRoot "build"
 
