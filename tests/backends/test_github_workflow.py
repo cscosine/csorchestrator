@@ -192,9 +192,17 @@ def test_csorchestrator_installed_before_its_first_step_and_the_release_job_last
         assert isinstance(steps, list)
         return [s.get("name", s.get("run")) for s in steps]
 
-    setup = ["Python for csorchestrator", "csorchestrator"]
-    assert what(JOB) == ["the project", "checkout", "build", *setup, "package", "record"]  # ".": the project's own
-    assert what(RELEASE_JOB) == ["the project", *setup, "release"] and jobs[RELEASE_JOB]["needs"] == [JOB]
+    setup = ["Set up Python", "Install csorchestrator (the project's)"]
+    assert what(JOB) == [
+        "Checkout the project",
+        "checkout",
+        "build",
+        *setup,
+        "package",
+        "record",
+    ]  # ".": the project's own
+    assert what(RELEASE_JOB) == ["Checkout the project", *setup, "release"] and jobs[RELEASE_JOB]["needs"] == [JOB]
     jobs = _jobs(assemble("demo", fragments, installed="csorchestrator @ git+https://x@v1").value)
+    setup[1] = "Install csorchestrator (v1)"
     assert what(JOB) == ["checkout", "build", *setup, "package", "record"]  # a released one: no need of the project
     assert what(RELEASE_JOB) == [*setup, "release"]

@@ -55,10 +55,10 @@ def test_a_build_is_a_workflow_step_per_command_in_its_checkout() -> None:
     v = LINUX.name
     common = {"shell": "bash", "working-directory": "_csw/src/fmt"}
     assert result.ok and steps == [
-        {"name": "build/fmt: configure debug", **common, "run": f"cmake --preset {v}-debug"},
-        {"name": "build/fmt: build debug", **common, "run": f"cmake --build --preset build-{v}-debug"},
-        {"name": "build/fmt: install debug", **common, "run": f"cmake --build --preset install-{v}-debug"},
-        {"name": "build/fmt: test debug", **common, "run": f"ctest --preset test-{v}-debug"},
+        {"name": "fmt: configure debug (single-config)", **common, "run": f"cmake --preset {v}-debug"},
+        {"name": "fmt: build debug", **common, "run": f"cmake --build --preset build-{v}-debug"},
+        {"name": "fmt: install debug", **common, "run": f"cmake --build --preset install-{v}-debug"},
+        {"name": "fmt: test debug", **common, "run": f"ctest --preset test-{v}-debug"},
     ]
 
 
@@ -66,13 +66,13 @@ def test_a_multi_config_build_configures_once_then_goes_phase_by_phase() -> None
     build = cscmake.build(id="build/fmt", source=FromCheckout("fmt"), variant=XCODE, configurations=(DEBUG, RELEASE))
     result, steps = _fragment(build, RUN, (DEBUG, RELEASE))
     assert result.ok and [s["name"] for s in steps] == [  # type: ignore[index]
-        "build/fmt: configure",
-        "build/fmt: build debug",
-        "build/fmt: build release",
-        "build/fmt: install debug",
-        "build/fmt: install release",
-        "build/fmt: test debug",
-        "build/fmt: test release",
+        "fmt: configure (multi-config)",
+        "fmt: build debug",
+        "fmt: build release",
+        "fmt: install debug",
+        "fmt: install release",
+        "fmt: test debug",
+        "fmt: test release",
     ]
 
 
@@ -86,12 +86,12 @@ def test_a_build_by_configuration_is_in_its_order_in_the_workflow() -> None:
     )
     result, steps = _fragment(build, RUN, (DEBUG, RELEASE))
     assert result.ok and [s["name"] for s in steps][2:] == [  # type: ignore[index]
-        "build/fmt: build debug",
-        "build/fmt: install debug",
-        "build/fmt: test debug",
-        "build/fmt: build release",
-        "build/fmt: install release",
-        "build/fmt: test release",
+        "fmt: build debug",
+        "fmt: install debug",
+        "fmt: test debug",
+        "fmt: build release",
+        "fmt: install release",
+        "fmt: test release",
     ]
 
 

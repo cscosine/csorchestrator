@@ -45,151 +45,146 @@ jobs:
             multi_config: false
             msvc: true
     steps:
-      - name: Visual Studio developer environment
+      - name: Set up Visual Studio environment
         if: "${{ matrix.msvc }}"
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
-      - name: the project
+      - name: Checkout the project
         uses: actions/checkout@v6
-      - name: csCMake v1.4.0-rc3
+      - name: Checkout csCMake (v1.4.0-rc3)
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
           ref: v1.4.0-rc3
           path: _csw/src/csCMake
           fetch-depth: "1"
-      - name: eigen3 feature/csorchestrator-1.0
+      - name: Checkout eigen3 (feature/csorchestrator-1.0)
         uses: actions/checkout@v6
         with:
           repository: cscosine/eigen3
           ref: feature/csorchestrator-1.0
           path: _csw/src/eigen3
           fetch-depth: "1"
-      - name: fmt feature/csorchestrator-1.0
+      - name: Checkout fmt (feature/csorchestrator-1.0)
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt
           ref: feature/csorchestrator-1.0
           path: _csw/src/fmt
           fetch-depth: "1"
-      - name: fmt-eigen feature/csorchestrator-1.0
+      - name: Checkout fmt-eigen (feature/csorchestrator-1.0)
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt-eigen
           ref: feature/csorchestrator-1.0
           path: _csw/src/fmt-eigen
           fetch-depth: "1"
-      - name: "build/eigen3: configure release"
+      - name: "eigen3: configure release (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/eigen3
         run: "cmake --preset ${{ matrix.variant }}-release"
-      - name: "build/eigen3: configure"
+      - name: "eigen3: configure (multi-config)"
         if: "${{ matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/eigen3
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/eigen3: build release"
+      - name: "eigen3: build release"
         shell: bash
         working-directory: _csw/src/eigen3
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
-      - name: "build/eigen3: install release"
+      - name: "eigen3: install release"
         shell: bash
         working-directory: _csw/src/eigen3
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
-      - name: "build/eigen3: test release"
+      - name: "eigen3: test release"
         shell: bash
         working-directory: _csw/src/eigen3
         run: "ctest --preset test-${{ matrix.variant }}-release"
-      - name: "build/fmt: configure debug"
+      - name: "fmt: configure debug (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-debug"
-      - name: "build/fmt: configure release"
+      - name: "fmt: configure release (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-release"
-      - name: "build/fmt: configure"
+      - name: "fmt: configure (multi-config)"
         if: "${{ matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt: build debug"
+      - name: "fmt: build debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-debug"
-      - name: "build/fmt: build release"
+      - name: "fmt: build release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
-      - name: "build/fmt: install debug"
+      - name: "fmt: install debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-debug"
-      - name: "build/fmt: install release"
+      - name: "fmt: install release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
-      - name: "build/fmt: test debug"
+      - name: "fmt: test debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-debug"
-      - name: "build/fmt: test release"
+      - name: "fmt: test release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-release"
-      - name: "build/fmt-eigen: configure release"
+      - name: "fmt-eigen: configure release (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt-eigen
         run: "cmake --preset ${{ matrix.variant }}-release"
-      - name: "build/fmt-eigen: configure"
+      - name: "fmt-eigen: configure (multi-config)"
         if: "${{ matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt-eigen
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt-eigen: build release"
+      - name: "fmt-eigen: build release"
         shell: bash
         working-directory: _csw/src/fmt-eigen
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
-      - name: "build/fmt-eigen: install release"
+      - name: "fmt-eigen: install release"
         shell: bash
         working-directory: _csw/src/fmt-eigen
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
-      - name: "build/fmt-eigen: test release"
+      - name: "fmt-eigen: test release"
         shell: bash
         working-directory: _csw/src/fmt-eigen
         run: "ctest --preset test-${{ matrix.variant }}-release"
-      - name: Python for csorchestrator
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: csorchestrator
+      - name: "Install csorchestrator (the project's)"
         shell: bash
         run: python -m pip install .
-      - name: package/eigen3
+      - name: Package eigen3 (headers)
         if: "${{ matrix.headers }}"
         shell: bash
         run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo eigen3 --part '${{ matrix.headers }}' --configurations release --install _csw/install/${{ matrix.variant }}/eigen3 --out _csw/release/${{ matrix.variant }}/eigen3"
-      - name: package/fmt
+      - name: Package fmt
         shell: bash
         run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo fmt --part ${{ matrix.variant }} --configurations debug release --install _csw/install/${{ matrix.variant }}/fmt --out _csw/release/${{ matrix.variant }}/fmt"
-      - name: package/fmt-eigen
+      - name: Package fmt-eigen (headers)
         if: "${{ matrix.headers }}"
         shell: bash
         run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo fmt-eigen --part '${{ matrix.headers }}' --configurations release --install _csw/install/${{ matrix.variant }}/fmt-eigen --out _csw/release/${{ matrix.variant }}/fmt-eigen"
-      - name: release-manifest
-        if: "${{ matrix.headers }}"
+      - name: Write variant manifest
         shell: bash
-        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --packages eigen3 fmt fmt-eigen --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
-      - name: release-manifest
-        if: "${{ !matrix.headers }}"
-        shell: bash
-        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --packages fmt --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
-      - name: "upload ${{ matrix.variant }}"
+        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
+      - name: "Upload artifact ${{ matrix.variant }}"
         uses: actions/upload-artifact@v7
         with:
           name: "${{ matrix.variant }}"
@@ -199,24 +194,25 @@ jobs:
           overwrite: true
           retention-days: "7"
   release:
+    name: Assemble release
     needs:
       - build
     runs-on: ubuntu-latest
     steps:
-      - name: the project
+      - name: Checkout the project
         uses: actions/checkout@v6
-      - name: Python for csorchestrator
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: csorchestrator
+      - name: "Install csorchestrator (the project's)"
         shell: bash
         run: python -m pip install .
-      - name: "the variants' parts"
+      - name: Download artifacts of all variants
         uses: actions/download-artifact@v8
         with:
           path: _csw/release
-      - name: release
+      - name: Assemble release 0.0.0-smoke (check and merge)
         shell: bash
         env:
           EXPECTED: |
@@ -244,7 +240,7 @@ jobs:
               }
             }
         run: "csorchestrator-ci release --where github --parts _csw/release --out _csw/release/smoke-github-0.0.0-smoke --expected \"$EXPECTED\""
-      - name: upload smoke-github-0.0.0-smoke
+      - name: Upload artifact smoke-github-0.0.0-smoke
         uses: actions/upload-artifact@v7
         with:
           name: smoke-github-0.0.0-smoke

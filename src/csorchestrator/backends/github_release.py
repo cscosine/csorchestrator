@@ -4,8 +4,8 @@ neither the recipe nor the project.
 
 Each variant's job makes its packages and its record, then uploads ``release/<variant>`` as an artifact named as the
 variant. The ``release`` job, after every variant's, downloads them in the same folders of its workspace, makes the
-release of them (strict: every variant there, no local changes) and uploads ``release/<project>-<version>``, the
-manifest and the archives, as an artifact of that name.
+release of them (strict: every variant and package there, no local changes) and uploads
+``release/<project>-<version>``, the manifest and the archives, as an artifact of that name.
 """
 
 import json
@@ -34,7 +34,6 @@ from csorchestrator.domain.providing import ProvideStep
 from csorchestrator.domain.release import Where
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import Area
 
 UPLOAD = "actions/upload-artifact@v7"
@@ -58,10 +57,10 @@ def package_fragment(step: PackageStep, context: GitHubContext) -> Result[None]:
     if work.value is None:
         return Result.failure(work.diagnostics)
     if step.kind is Package.HEADERS:  # one step for every system, its name the matrix's
-        command = _command(step, replace(work.value, part=matrix_field(HEADERS)))
+        command = _command(f"Package {step.repo} (headers)", replace(work.value, part=matrix_field(HEADERS)))
         context.add(command, needs=NEEDS, matrix={HEADERS: step.part})
     else:
-        context.add(_command(step, work.value), needs=NEEDS)
+        context.add(_command(f"Package {step.repo}", work.value), needs=NEEDS)
     return Result.success(None)
 
 
@@ -70,12 +69,14 @@ def record_fragment(step: RecordStep, context: GitHubContext) -> Result[None]:
     if work.value is None:
         return Result.failure(work.diagnostics)
     part = {"overwrite": True, "retention-days": PART_DAYS}  # a job run again replaces its own
-    context.add(_command(step, work.value), _upload(work.value.variant, str(work.value.folder), part), needs=NEEDS)
+    record = replace(work.value, packages=None)  # those made there: one command for every variant
+    upload = _upload(record.variant, str(record.folder), part)
+    context.add(_command("Write variant manifest", record), upload, needs=NEEDS)
     return Result.success(None)
 
 
-def _command(step: Step, work: Work) -> WorkflowStep:
-    return {"name": step.id, "shell": "bash", "run": shlex.join(words(work))}
+def _command(name: str, work: Work) -> WorkflowStep:
+    return {"name": name, "shell": "bash", "run": shlex.join(words(work))}
 
 
 def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
@@ -94,7 +95,7 @@ def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
         return Result.failure(work.diagnostics)
     *command, expected = words(work.value)  # the expected contents, long, apart: a line per package and variant
     run = {
-        "name": step.id,
+        "name": f"Assemble release {step.version} (check and merge)",
         "shell": "bash",
         "env": {EXPECTED: _readable(json.loads(expected))},
         "run": f'{shlex.join(command)} "${EXPECTED}"',
@@ -118,7 +119,7 @@ def _readable(data: dict[str, Any]) -> str:
 
 def _upload(name: str, folder: str, more: dict[str, object]) -> WorkflowStep:
     with_: dict[str, object] = {"name": name, "path": folder, "if-no-files-found": "error", "compression-level": "0"}
-    return {"name": f"upload {name}", "uses": UPLOAD, "with": {**with_, **more}}
+    return {"name": f"Upload artifact {name}", "uses": UPLOAD, "with": {**with_, **more}}
 
 
 def _download(variants: tuple[Variant, ...]) -> WorkflowStep:
@@ -128,7 +129,7 @@ def _download(variants: tuple[Variant, ...]) -> WorkflowStep:
         with_ = {"name": variants[0].name, "path": on_runner(release_folder(variants[0]))}
     else:
         with_ = {"path": on_runner(Area.RELEASE.folder)}
-    return {"name": "the variants' parts", "uses": DOWNLOAD, "with": with_}
+    return {"name": "Download artifacts of all variants", "uses": DOWNLOAD, "with": with_}
 
 
 def provide_fragment(step: ProvideStep, context: GitHubContext) -> Result[None]:

@@ -9,7 +9,6 @@ import pytest
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import Project
 from csorchestrator.backends.local_provide import PROVIDED, ProvideCode, _inside
-from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished, StepOutput
 from csorchestrator.domain.package import Package
@@ -66,7 +65,6 @@ def _provide(
     folder: Path | None,
     *packages: str,
     variant: Variant = LINUX,
-    configurations: tuple[Configuration, ...] = (),
     version: str = "1.2.0",
     folders: tuple[tuple[str, Path], ...] = (),
 ) -> ProvideStep:
@@ -75,7 +73,6 @@ def _provide(
         scope=PerVariant(variant),
         requests=(ProviderRequest("libs", version, packages),),
         system="linux",
-        configurations_needed=configurations,
         folders=(*((("libs", folder),) if folder is not None else ()), *folders),
     )
 
@@ -125,11 +122,10 @@ def test_every_problem_at_once_each_naming_its_package(release: Path, tmp_path: 
         (copy / file.name).write_bytes(file.read_bytes())
     eigen = next(copy.glob("*eigen3*.tar.gz"))
     eigen.write_bytes(eigen.read_bytes() + b"changed")
-    paranoid = Configuration("paranoid")
-    step = _provide(copy, "nothere", "fmt", "eigen3", configurations=(DEBUG, RELEASE, paranoid))
+    step = _provide(copy, "nothere", "fmt", "eigen3")
     status, codes, _ = _outcome(tmp_path / "consumer", step)
     assert status is Status.FAILED
-    assert codes == [ProvidingCode.PACKAGE_UNKNOWN, ProvidingCode.CONFIGURATION, ProvideCode.ARCHIVE]
+    assert codes == [ProvidingCode.PACKAGE_UNKNOWN, ProvideCode.ARCHIVE]
     assert not (tmp_path / "consumer" / "libs").exists()
 
 

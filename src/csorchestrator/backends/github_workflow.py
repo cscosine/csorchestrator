@@ -83,7 +83,7 @@ class Setup(StrEnum):
 
 
 SETUP_STEPS: Mapping[Setup, WorkflowStep] = {
-    Setup.MSVC: {"name": "Visual Studio developer environment", "uses": SETUP_MSVC, "with": {"arch": "x64"}},
+    Setup.MSVC: {"name": "Set up Visual Studio environment", "uses": SETUP_MSVC, "with": {"arch": "x64"}},
 }
 
 
@@ -215,7 +215,12 @@ def assemble(
     if planned:
         jobs[JOB] = _matrix_job(planned)
     if releasing:
-        jobs[RELEASE_JOB] = {"needs": list(jobs), "runs-on": COMMON_RUNNER, "steps": _job_steps(releasing, installed)}
+        jobs[RELEASE_JOB] = {
+            "name": "Assemble release",
+            "needs": list(jobs),
+            "runs-on": COMMON_RUNNER,
+            "steps": _job_steps(releasing, installed),
+        }
     return Result.success(
         {"name": name, "on": triggers.on(), "permissions": {"contents": "read"}, "jobs": jobs},
     )
@@ -228,15 +233,14 @@ def _job_steps(fragments: Sequence[Fragment], installed: str) -> list[WorkflowSt
     steps: list[WorkflowStep] = []
     needed = {need for f in fragments for need in f.needs}
     if RunnerNeed.PROJECT in needed or (RunnerNeed.CSORCHESTRATOR in needed and installed == THE_PROJECT):
-        steps.append({"name": "the project", "uses": ACTIONS_CHECKOUT})
+        steps.append({"name": "Checkout the project", "uses": ACTIONS_CHECKOUT})
     ready = False
     for fragment in fragments:
         if RunnerNeed.CSORCHESTRATOR in fragment.needs and not ready:
             install = shlex.join(["python", "-m", "pip", "install", installed])
-            steps.append(
-                {"name": "Python for csorchestrator", "uses": SETUP_PYTHON, "with": {"python-version": PYTHON}}
-            )
-            steps.append({"name": "csorchestrator", "shell": "bash", "run": install})
+            steps.append({"name": "Set up Python", "uses": SETUP_PYTHON, "with": {"python-version": PYTHON}})
+            which = "the project's" if installed == THE_PROJECT else installed.rpartition("@")[2]
+            steps.append({"name": f"Install csorchestrator ({which})", "shell": "bash", "run": install})
             ready = True
         steps += fragment.workflow_steps
     return steps

@@ -139,6 +139,10 @@ class BuildOrder(Enum):
     """One configuration built, installed and tested, then the next."""
 
 
+BUILD_PREFIX = "build/"
+"""Of a build step's id in the project API: ``build/<repository>``."""
+
+
 class Phase(Enum):
     """What a command does, for its name (a workflow step's)."""
 

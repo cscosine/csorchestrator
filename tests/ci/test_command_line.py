@@ -1,6 +1,7 @@
 """The command of a piece of work and back: the same work; a problem said, the exit code."""
 
 import io
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -46,12 +47,13 @@ NOTHING = RecordWork(
     folder=PurePosixPath("r"),
     where=Where.LOCAL,
 )
+EVERY_ONE_THERE = replace(RECORD, packages=None)
 RELEASE = ReleaseWork(
     expected=EXPECTED, parts=PurePosixPath("_csw/release"), out=PurePosixPath("_csw/release/l"), where=Where.GITHUB
 )
 
 
-@pytest.mark.parametrize("work", [PACKAGE, RECORD, NOTHING, RELEASE], ids=["package", "record", "nothing", "release"])
+@pytest.mark.parametrize("work", [PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(5))
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)
     assert program == PROGRAM and work_of(argv).value == work

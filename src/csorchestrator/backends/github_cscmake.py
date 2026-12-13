@@ -1,10 +1,10 @@
 """The GitHub handler of ``CsCMakeBuild``: its commands (``domain.cscmake_build.commands``, in the build's order) a
-workflow step each (``build/fmt: configure debug``, ``build/fmt: test release``: what failed, and its time, in GitHub's
-view), on a fresh runner (no build folder has a cache). The actions that only make sense on a developer's
+workflow step each (``fmt: configure debug (single-config)``, ``fmt: test release``: what failed, and its time, in
+GitHub's view), on a fresh runner (no build folder has a cache). The actions that only make sense on a developer's
 machine (``fresh``, ``clean``, the deletes) fail here. The variants are the matrix of the job
 (``backends.github_workflow``): the steps after the configures are the same for a single- and a multi-config
 generator (csCMake names their build, install and test presets alike), only the configures differ, each under its
-condition."""
+condition, its name saying which kind it is for (the other's are skipped)."""
 
 import shlex
 from enum import StrEnum
@@ -12,10 +12,13 @@ from enum import StrEnum
 from csorchestrator.backends.github import GitHubContext, RunnerNeed, on_runner
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
+    BUILD_PREFIX,
     CLEAN,
     FRESH,
+    Command,
     CsCMakeBuild,
     FromCheckout,
+    Phase,
     TheProject,
     commands,
     source_step,
@@ -56,7 +59,7 @@ def cscmake_fragment(step: CsCMakeBuild, context: GitHubContext) -> Result[None]
     context.add(
         *(
             {
-                "name": f"{step.id}: {command.title}",  # the variant is the matrix's
+                "name": _name(step, command),  # the variant is the matrix's
                 "shell": "bash",
                 "working-directory": folder,
                 "run": shlex.join(command.words),
@@ -66,6 +69,13 @@ def cscmake_fragment(step: CsCMakeBuild, context: GitHubContext) -> Result[None]
         needs=needs,
     )
     return Result.success(None)
+
+
+def _name(step: CsCMakeBuild, command: Command) -> str:
+    kind = ""
+    if command.phase is Phase.CONFIGURE:
+        kind = " (multi-config)" if step.multi_config else " (single-config)"
+    return f"{step.id.removeprefix(BUILD_PREFIX)}: {command.title}{kind}"
 
 
 def _error(step: CsCMakeBuild, code: GitHubCsCMakeCode, message: str) -> Result[None]:

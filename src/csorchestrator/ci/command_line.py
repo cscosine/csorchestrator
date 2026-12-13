@@ -47,7 +47,9 @@ def words(work: Work) -> list[str]:
                 found += ["--package-version", work.package_version]
         case RecordWork():
             found = [RECORD, "--where", work.where.value, "--project", work.project, "--version", work.version]
-            found += ["--variant", work.variant, "--folder", str(work.folder), "--packages", *work.packages]
+            found += ["--variant", work.variant, "--folder", str(work.folder)]
+            if work.packages is not None:
+                found += ["--packages", *work.packages]
             if work.cscmake is not None:
                 found += ["--cscmake", work.cscmake]
             for source in work.sources:
@@ -84,7 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     package.add_argument("--package-version", help="the package's own (default: read from its CMake version file)")
     record.add_argument("--variant", required=True)
     record.add_argument("--folder", required=True, type=PurePosixPath, help="the variant's part: its packages")
-    record.add_argument("--packages", nargs="*", default=[], metavar="REPO")
+    record.add_argument("--packages", nargs="*", metavar="REPO", help="default: every one in the folder")
     record.add_argument("--cscmake", metavar="REF")
     record.add_argument("--source", nargs=3, action="append", default=[], metavar=("REPO", "REF", "FOLDER"))
     record.add_argument(
@@ -120,7 +122,7 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 project=args.project,
                 version=args.version,
                 variant=args.variant,
-                packages=tuple(args.packages),
+                packages=tuple(args.packages) if args.packages is not None else None,
                 sources=(*asked, *own),
                 folder=args.folder,
                 where=args.where,

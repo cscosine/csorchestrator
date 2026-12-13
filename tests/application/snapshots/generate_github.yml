@@ -27,61 +27,61 @@ jobs:
             multi_config: true
             msvc: true
     steps:
-      - name: Visual Studio developer environment
+      - name: Set up Visual Studio environment
         if: "${{ matrix.msvc }}"
         uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
-      - name: csCMake
+      - name: Checkout csCMake (v1.4.0-rc1)
         uses: actions/checkout@v6
         with:
           repository: cscosine/csCMake
           ref: v1.4.0-rc1
           path: _csw/src/csCMake
           fetch-depth: "1"
-      - name: fmt
+      - name: Checkout fmt (v12.2.1-cs.2)
         uses: actions/checkout@v6
         with:
           repository: cscosine/fmt
           ref: v12.2.1-cs.2
           path: _csw/src/fmt
           fetch-depth: "0"
-      - name: "build/fmt: configure debug"
+      - name: "fmt: configure debug (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-debug"
-      - name: "build/fmt: configure release"
+      - name: "fmt: configure release (single-config)"
         if: "${{ !matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}-release"
-      - name: "build/fmt: configure"
+      - name: "fmt: configure (multi-config)"
         if: "${{ matrix.multi_config }}"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --preset ${{ matrix.variant }}"
-      - name: "build/fmt: build debug"
+      - name: "fmt: build debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-debug"
-      - name: "build/fmt: build release"
+      - name: "fmt: build release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset build-${{ matrix.variant }}-release"
-      - name: "build/fmt: install debug"
+      - name: "fmt: install debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-debug"
-      - name: "build/fmt: install release"
+      - name: "fmt: install release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "cmake --build --preset install-${{ matrix.variant }}-release"
-      - name: "build/fmt: test debug"
+      - name: "fmt: test debug"
         shell: bash
         working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-debug"
-      - name: "build/fmt: test release"
+      - name: "fmt: test release"
         shell: bash
         working-directory: _csw/src/fmt
         run: "ctest --preset test-${{ matrix.variant }}-release"

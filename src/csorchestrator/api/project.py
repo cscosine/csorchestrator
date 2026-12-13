@@ -42,7 +42,7 @@ from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.checkout import Checkout
-from csorchestrator.domain.cscmake_build import THE_PROJECT, BuildSource, FromCheckout
+from csorchestrator.domain.cscmake_build import BUILD_PREFIX, THE_PROJECT, BuildSource, FromCheckout
 from csorchestrator.domain.package import Package, Published, Use
 from csorchestrator.domain.packaging import (
     PACKAGE_PREFIX,
@@ -61,8 +61,6 @@ from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.workspace import CSCMAKE, Area
-
-BUILD_PREFIX = "build/"
 
 
 class ProjectTag(StrEnum):
@@ -369,21 +367,15 @@ class Project:
             for repo in self._repos
             if repo._builder is not None
         }
-        return (*checkouts, *self._provide_steps(builds), *builds.values(), *self._release_steps())
+        return (*checkouts, *self._provide_steps(), *builds.values(), *self._release_steps())
 
-    def _provide_steps(self, builds: dict[tuple[Variant, str], Step]) -> list[Step]:
+    def _provide_steps(self) -> list[Step]:
         """Per variant, one step for every provider: the packages the repositories name, the recipe's choice of
-        variant; the configurations of the variant's builds (a multi-config one: its configure needs them all)."""
+        variant."""
         if not self._providers:
             return []
         steps: list[Step] = []
         for variant in self._variants:
-            multi = variant.platform is not None and variant.platform.generator.multi_config
-            configurations = (
-                tuple(dict.fromkeys(c for (v, _), b in builds.items() if v == variant for c in b.configurations()))
-                if multi
-                else ()
-            )
             requests = tuple(
                 ProviderRequest(
                     provider.name,
@@ -402,7 +394,6 @@ class Project:
                     tags=frozenset({ProjectTag.PROVIDE}),
                     requests=requests,
                     system=system_of(variant),
-                    configurations_needed=configurations,
                     avoid=self._avoid,
                 )
             )

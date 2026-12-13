@@ -102,13 +102,13 @@ class SourceFolder:
 
 @dataclass(frozen=True, kw_only=True)
 class RecordWork:
-    """The record of ``variant``, of the ``packages`` in ``folder`` (``<folder>/<repo>``), written in it;
-    ``cscmake``: its ref (none: no csCMake build)."""
+    """The record of ``variant``, of the ``packages`` in ``folder`` (``<folder>/<repo>``; ``None``: every one there,
+    the release checks none is missing), written in it; ``cscmake``: its ref (none: no csCMake build)."""
 
     project: str
     version: str
     variant: str
-    packages: tuple[str, ...]
+    packages: tuple[str, ...] | None
     sources: tuple[SourceFolder, ...]
     folder: PurePath
     where: Where
@@ -242,7 +242,7 @@ def file_sha256(path: Path) -> str:
 def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
     folder = Path(work.folder)
     packages: dict[str, PackageBuilt] = {}
-    for repo in work.packages:
+    for repo in work.packages if work.packages is not None else _made(folder):
         files = sorted((folder / repo).glob("*" + PACKAGE_SUFFIX)) if (folder / repo).is_dir() else []
         if len(files) != 1:
             many = "no" if not files else "several"
@@ -280,6 +280,11 @@ def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
     if changed:
         said.append("built with local changes: " + ", ".join(changed))
     return Result.success(tuple(said))
+
+
+def _made(folder: Path) -> list[str]:
+    """The repositories with a package in ``folder``."""
+    return sorted({p.parent.name for p in folder.glob("*/*" + PACKAGE_SUFFIX)})
 
 
 def _list(changes: Sequence[str]) -> str:

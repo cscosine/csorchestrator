@@ -462,7 +462,7 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   into `<workspace>/libs/<variant>/<package>` (csCMake's `CMAKE_PREFIX_PATH`). The release's variant: the consumer's,
   else its generic twin (an `orin` build takes the generic package); a headers package, the one of its system. Checked
   before anything is unpacked, every problem at once, each naming its package: the release and its version, the
-  variant, each package, the configurations a multi-config consumer builds, each archive's sha256. One line per
+  variant, each package, each archive's sha256. One line per
   package (its version, configurations, where from); a package already unpacked from the same archive is left.
   Where the release is, for now: a folder of this machine, `[providers.<name>] folder = "..."` in
   `cs-workspace.local.toml` (a warning in every run; a generated workflow never has it); the download of a GitHub
@@ -513,6 +513,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     wrote in the source.
   - A headers package is one step, run in the variants that make it (`if: matrix.headers`, the system they make it
     for).
+  - The steps say what they do: `Checkout fmt (v12.2.1)`, `fmt: configure (multi-config)` and `fmt: configure debug
+    (single-config)` (the other kind's is skipped), `Set up Python`, `Install csorchestrator (v1.0.0)`, `Package
+    eigen3 (headers)`, `Write variant manifest` (one step for every variant: the packages made there), `Upload
+    artifact <variant>`; the job `Assemble release`, which checks that no package is missing.
 - Projects on csCMake's `-short` layouts are built: `CsCMake(DEBUG, RELEASE, folders=BuildFolders.SHORT)` for a
   repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
   (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe

@@ -74,7 +74,7 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
     assert generated.value is not None, generated.diagnostics
     build, release = generated.value.split("\n  release:\n")
     assert "pip install 'csorchestrator @ git+https://github.com/cscosine/csorchestrator.git@next'" in build
-    assert "name: the project" not in generated.value  # neither the recipe nor the project on the runner
+    assert "Checkout the project" not in generated.value  # neither the recipe nor the project on the runner
 
     def run(runner: Path, command: list[str]) -> tuple[int, str]:
         monkeypatch.chdir(runner)
@@ -96,7 +96,8 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
         part = Path("_csw/release") / variant.name
         shutil.copytree(runner / part, merged / part)
     assert made == {LINUX: ["package", "package", "record"], CLANG: ["package", "record"]}  # headers: once per system
-    assert build.count("name: package/eigen3") == 1 and _entry(build, LINUX)["headers"] == "linux"
+    assert build.count("name: Write variant manifest") == 1  # the packages made there, whichever the variant
+    assert build.count("name: Package eigen3 (headers)") == 1 and _entry(build, LINUX)["headers"] == "linux"
     (command,) = _commands(release, None)
     code, said = run(merged, command)
     assert code == 0, said
@@ -106,6 +107,14 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
     assert [r.built.where for r in manifest.variants.values()] == [Where.GITHUB] * 2
     sources = manifest.variants[LINUX.name].sources
     assert (sources["fmt"].ref, sources["eigen3"].ref) == ("v12", "v5")  # as the recipe asks
+
+    shutil.rmtree(clang / "_csw/release" / CLANG.name / "fmt")  # a package not made: the record has it not...
+    assert run(clang, _commands(build, CLANG)[-1])[0] == 0
+    part = Path("_csw/release") / CLANG.name
+    shutil.rmtree(merged / part)
+    shutil.copytree(clang / part, merged / part)
+    code, said = run(merged, command)
+    assert code == 1 and ReleaseCode.PACKAGE_MISSING in said  # ... the release says it
 
     shutil.rmtree(merged / "_csw/release" / CLANG.name)  # strict on GitHub: every variant
     code, said = run(merged, command)

@@ -375,7 +375,7 @@ def test_a_provider_a_step_per_variant_before_the_builds_using_it() -> None:
     assert linux.requests == (ProviderRequest("tpbl", "1.0.0", ("fmt", "eigen3", "Catch2")),)
     assert linux.system == "linux"
     assert linux.tags == {ProjectTag.PROVIDE}
-    assert linux.configurations_needed == () and linux.folders == ()  # Ninja: single-config, no check
+    assert linux.folders == ()
     builds = {b.id: b for b in _builds(p.steps()) if b.scope == PerVariant(LINUX)}
     assert "provide" in builds["build/csCore"].needs and "provide" in builds["build/csLie"].needs
     assert make_plan(name_sources(p.steps(), "libs"), ALL).ok
@@ -410,11 +410,6 @@ def test_the_order_a_providers_variant_differences_are_avoided() -> None:
     assert provide.avoid[:2] == (Difference.COMPILER, Difference.GENERIC)
     with pytest.raises(ProjectError, match="names a difference twice"):
         _project(avoid=(Difference.COMPILER, Difference.COMPILER))
-
-
-def test_a_multi_config_consumer_needs_every_configuration_it_builds() -> None:
-    _, provides = _consumer(LINUX_MULTI)
-    assert provides[0].configurations_needed == (DEBUG, RELEASE)  # csCore's; csLie's release among them
 
 
 @pytest.mark.parametrize(

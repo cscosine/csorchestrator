@@ -39,7 +39,7 @@ def test_the_workflow_step_of_a_checkout() -> None:
     result, steps = _fragment(qt)
     assert result.ok and steps == [
         {
-            "name": "Qt 6",
+            "name": "Checkout qt6 (v6.12.0)",
             "uses": "actions/checkout@v6",
             "with": {
                 "repository": "qt/qt5",
@@ -53,7 +53,7 @@ def test_the_workflow_step_of_a_checkout() -> None:
     core = Checkout(id="core", url="https://github.com/cscosine/csCore", ref="main", folder=PurePosixPath("src/csCore"))
     assert _fragment(core)[1] == [
         {
-            "name": "core",
+            "name": "Checkout core (main)",
             "uses": "actions/checkout@v6",
             "with": {"repository": "cscosine/csCore", "ref": "main", "path": "_csw/src/csCore", "fetch-depth": "0"},
         }
@@ -73,7 +73,7 @@ def test_every_submodule_through_the_action() -> None:
     result, steps = _fragment(_nanobind(depth=1, submodules=Submodules.ALL))
     assert result.ok and steps == [
         {
-            "name": "nanobind",
+            "name": "Checkout nanobind (v3.1.0)",
             "uses": "actions/checkout@v6",
             "with": {
                 "repository": "cscosine/nanobind",
@@ -91,7 +91,7 @@ def test_some_submodules_by_plain_git_after_the_action() -> None:
     result, steps = _fragment(_nanobind(depth=1, submodules=paths))
     assert result.ok and len(steps) == 2 and "submodules" not in steps[0]["with"]  # type: ignore[index]
     assert steps[1] == {
-        "name": "nanobind: submodules",
+        "name": "Checkout submodules of nanobind",
         "shell": "bash",
         "working-directory": "_csw/nanobind",
         "run": "git submodule update --init --recursive --depth=1 -- ext/robin_map 'ext/with space'",

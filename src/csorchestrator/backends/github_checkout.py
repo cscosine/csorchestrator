@@ -64,7 +64,7 @@ def checkout_fragment(step: Checkout, context: GitHubContext) -> Result[None]:
         with_["token"] = _secret(step.secret)
     if step.submodules is Submodules.ALL:
         with_["submodules"] = "recursive"  # at fetch-depth, with the token
-    context.add({"name": step.label, "uses": ACTIONS_CHECKOUT, "with": with_})
+    context.add({"name": f"Checkout {step.id} ({step.ref})", "uses": ACTIONS_CHECKOUT, "with": with_})
     if isinstance(step.submodules, tuple):
         context.add(_some_submodules(step, step.submodules))
     return Result.success(None)
@@ -80,7 +80,7 @@ def _some_submodules(step: Checkout, paths: tuple[PurePosixPath, ...]) -> dict[s
     depth = [] if step.depth is None else [f"--depth={step.depth}"]
     update = shlex.join(["git", "submodule", "update", "--init", "--recursive", *depth, "--", *map(str, paths)])
     workflow_step: dict[str, object] = {
-        "name": f"{step.label}: submodules",
+        "name": f"Checkout submodules of {step.id}",
         "shell": "bash",
         "working-directory": on_runner(step.folder),
         "run": update,

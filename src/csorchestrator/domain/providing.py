@@ -8,8 +8,8 @@ unpacked into ``<workspace>/libs/<variant>/<package>``, where csCMake's ``CMAKE_
 - Each package once, however many paths reach it; one name in two providers is refused (one folder).
 - Each provider's variant: the recipe's function for it (``Project.provider(..., variant=)``), else the consumer's
   own, else the most compatible one (``platform.most_compatible``); a headers package: the one of the consumer's
-  system. Each binaries package holds the configurations a multi-config consumer builds (its configure needs every
-  one).
+  system. Which configuration of a package a build links is the build system's (csCMake: ``MAPPED_TO``, ``BASED_ON``
+  of each project): not checked here.
 - What was picked is said, with why and the trail that reached it (``Picked.describe``).
 
 Where a release is: a folder of this machine (``folders``, the developer's ``[providers.<name>] folder`` in
@@ -24,7 +24,6 @@ from enum import Enum, StrEnum
 from pathlib import Path, PurePosixPath
 
 from csorchestrator.domain.claims import Claim, Folder
-from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.platform import Difference, avoid_order, most_compatible
@@ -46,7 +45,6 @@ class ProvidingCode(StrEnum):
     PACKAGE_UNKNOWN = "provide.package-unknown"
     PACKAGE_MISSING = "provide.package-missing"
     PACKAGE_TWICE = "provide.package-twice"
-    CONFIGURATION = "provide.configuration"
     NOT_REACHED = "provide.not-reached"
     PICKED = "provide.picked"
     """A provider's variant that is not the consumer's own (an info: what was taken, why, from where)."""
@@ -58,7 +56,6 @@ class ProvideSetting(StrEnum):
     PROVIDERS = "providers"
     AVOID = "avoid"
     FROM = "from"
-    CONFIGURATIONS = "configurations"
 
 
 class Choice(Enum):
@@ -107,8 +104,6 @@ class ProvideStep(Step):
     requests: tuple[ProviderRequest, ...]
     system: str
     """This variant's system: the one of the headers packages taken."""
-    configurations_needed: tuple[Configuration, ...] = ()
-    """What each binaries package must hold (a multi-config consumer: every configuration it builds); none: no check."""
     avoid: tuple[Difference, ...] = tuple(Difference)
     """The differences of a provider's variant from this one, in the order they are avoided (``most_compatible``)."""
     folders: tuple[tuple[str, Path], ...] = ()
@@ -139,7 +134,6 @@ class ProvideStep(Step):
             (ProvideSetting.PROVIDERS, ", ".join(r.describe() for r in self.requests)),
             (ProvideSetting.AVOID, ", ".join(_DIFFERENCE[d] for d in avoid_order(self.avoid))),
             (ProvideSetting.FROM, folders or "their GitHub releases"),
-            (ProvideSetting.CONFIGURATIONS, describe_configurations(self.configurations_needed)),
         )
 
 
@@ -220,7 +214,7 @@ CheckArchive = Callable[[Unpack], Sequence[Diagnostic]]
 def resolve(step: ProvideStep, read: ReadManifest, check: CheckArchive = lambda _: ()) -> Result[Resolution]:
     """The chain of ``step``'s variant, breadth first (each provider's trail the shortest), every problem at once:
     a manifest not read, a version clash, no variant fitting, a package unknown or not built, one name in two
-    providers, a configuration missing, an archive ``check`` refuses. A provider the recipe declares and nothing
+    providers, an archive ``check`` refuses. A provider the recipe declares and nothing
     reaches: a warning."""
     return _Chain(step, read, check).resolve()
 
@@ -390,7 +384,7 @@ class _Chain:
 
     def _built(self, provider: str, manifest: Manifest, package: str, kind: Package) -> PackageBuilt | None:
         """What the release holds of ``package`` for this variant: binaries of the variant picked, headers of the
-        consumer's system; its configurations checked (still returned: its archive is checked too)."""
+        consumer's system."""
         system = self._step.system
         variant = self._picked[provider].variant
         part = variant if kind is Package.BINARIES else manifest.expected.headers_from.get(system)
@@ -401,13 +395,4 @@ class _Chain:
             where = variant if kind is Package.BINARIES else f"the {system} headers"
             self._error(ProvidingCode.PACKAGE_MISSING, f"{what}: not in {where} of the release (a partial release)")
             return None
-        missing = [c for c in self._step.configurations_needed if c not in built.configurations]
-        if kind is Package.BINARIES and missing:
-            self._error(
-                ProvidingCode.CONFIGURATION,
-                f"{what} {built.version} has no {describe_configurations(missing)} (it has"
-                f" {describe_configurations(built.configurations)}): a multi-config build configures every"
-                f" configuration it builds",
-                hint="build fewer configurations here, or release them in the provider",
-            )
         return built
