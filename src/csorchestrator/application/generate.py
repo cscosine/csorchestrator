@@ -75,7 +75,7 @@ def generate_github(session: Session, profile_name: str, version: str) -> Result
     steps = session.steps(profile.value, developer=False)
     if steps.value is None:
         return Result.failure(steps.diagnostics)
-    plan = make_plan(steps.value, profile.value, session.recipe.rules)
+    plan = make_plan(steps.value, profile.value.for_workflow(), session.recipe.rules)
     if plan.value is None:
         return Result.failure(plan.diagnostics)
     backend = session.backends[BackendKind.GITHUB]

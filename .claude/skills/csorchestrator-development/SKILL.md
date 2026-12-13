@@ -119,6 +119,12 @@ foundation    file system, git, hashing, processes
   `provide_work.system_needs`; one command for every variant of the run). On a runner `csorchestrator-ci provide` writes
   them in `libs/<variant>/.csOrchestratorSystem` and `csorchestrator-ci system` (`ci.system_work`), right after, installs
   them.
+- The quality checks (`domain.quality`: `Check`, csCMake's presets of each, the variants that can): asked of the builder
+  (`Builder.checks`), compiled to a `QualityStep` per repository in every variant that can, `in_workflow` in the one a
+  generated workflow checks. The kind is `on_request`: `AllSteps` leaves it out, `Profile.for_workflow` puts it back.
+  `ci.quality_work.make_quality` is the work, the same locally (`backends.local_quality`, after the check of the pinned
+  clang-tidy before the run) and on a runner (`csorchestrator-ci quality`); `backends.github_quality` says which
+  workflow steps run after a failure.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

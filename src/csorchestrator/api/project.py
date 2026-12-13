@@ -59,6 +59,8 @@ from csorchestrator.domain.platform import Difference, Host, avoid_order
 from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
+from csorchestrator.domain.quality import Check, can_check, workflow_variant
+from csorchestrator.domain.quality_step import QUALITY_PREFIX, QualityStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.step import Step
@@ -75,6 +77,7 @@ class ProjectTag(StrEnum):
     PROVIDE = "provide"
     BUILD = "build"
     RELEASE = "release"
+    QUALITY = "quality"
 
 
 class StandardProfile(StrEnum):
@@ -84,32 +87,41 @@ class StandardProfile(StrEnum):
     CHECKOUT_BUILD = "checkout-build"
     BUILD = "build"
     RELEASE = "release"
+    QUALITY = "quality"
 
 
 def standard_profiles() -> tuple[Profile, ...]:
     """The profiles of every project, by the tags of its steps (``p.recipe(profiles=standard_profiles())``): the
     checkouts; the checkouts, the providers and the builds; the providers and the builds of the sources as they are;
-    the release from what is installed. The recipe's ``all`` runs everything."""
+    the release from what is installed; the quality checks of what is built (``all`` leaves them out on a developer's
+    machine, not in a workflow). The recipe's ``all`` runs everything."""
 
     def tags(*chosen: ProjectTag) -> tuple[Selection, ...]:
         return tuple(Selection(target=TagTarget(t)) for t in chosen)
 
     return (
-        Profile(name=StandardProfile.CHECKOUT, description="the checkouts only", selections=tags(ProjectTag.CHECKOUT)),
         Profile(
-            name=StandardProfile.CHECKOUT_BUILD,
+            name=StandardProfile.CHECKOUT.value, description="the checkouts only", selections=tags(ProjectTag.CHECKOUT)
+        ),
+        Profile(
+            name=StandardProfile.CHECKOUT_BUILD.value,
             description="the checkouts, the providers and the builds, no release",
             selections=tags(ProjectTag.CHECKOUT, ProjectTag.PROVIDE, ProjectTag.BUILD),
         ),
         Profile(
-            name=StandardProfile.BUILD,
+            name=StandardProfile.BUILD.value,
             description="the providers and the builds, of the sources as they are",
             selections=tags(ProjectTag.PROVIDE, ProjectTag.BUILD),
         ),
         Profile(
-            name=StandardProfile.RELEASE,
+            name=StandardProfile.RELEASE.value,
             description="the packages, each variant's part and the release, from what is installed",
             selections=tags(ProjectTag.RELEASE),
+        ),
+        Profile(
+            name=StandardProfile.QUALITY.value,
+            description="the quality checks, of what is built",
+            selections=tags(ProjectTag.QUALITY),
         ),
     )
 
@@ -131,6 +143,11 @@ class Builder(Protocol):
     def requires(self) -> tuple[PurePosixPath, ...]:
         """The folders of the workspace its builds need (csCMake's: ``csCMake``): the repositories there are needs of
         each build."""
+        ...
+
+    @property
+    def checks(self) -> tuple[Check, ...]:
+        """The quality checks asked of its builds (csCMake's); ``()``: none."""
         ...
 
     def step(
@@ -391,7 +408,44 @@ class Project:
             for repo in self._repos
             if repo._builder is not None
         }
-        return (*system, *checkouts, *self._provide_steps(), *builds.values(), *self._release_steps())
+        return (
+            *system,
+            *checkouts,
+            *self._provide_steps(),
+            *builds.values(),
+            *self._release_steps(),
+            *self._quality_steps(),
+        )
+
+    def _quality_steps(self) -> list[QualityStep]:
+        """The checks of each repository asking for some, in every variant that can; one of them is the workflow's."""
+        asking = [(r, r._builder.checks) for r in self._repos if r._builder is not None and r._builder.checks]
+        if not asking:
+            return []
+        chosen = workflow_variant(self._variants)
+        if chosen is None:
+            names = ", ".join(r.name for r, _ in asking)
+            raise ProjectError(
+                f"{self.name}: quality checks asked ({names}), and no variant can run them: Linux, Clang, Ninja"
+                " Multi-Config"
+            )
+        return [
+            QualityStep(
+                id=QUALITY_PREFIX + repo.name,
+                title=f"quality of {repo.name}: {', '.join(c.value for c in checks)}",
+                scope=PerVariant(variant),
+                tags=frozenset({ProjectTag.QUALITY}),
+                group=ProjectTag.QUALITY,
+                needs=(repo.build_id,),
+                repo=repo.name,
+                build=repo.build_id,
+                checks=checks,
+                in_workflow=variant == chosen,
+            )
+            for variant in self._variants
+            if can_check(variant.platform)
+            for repo, checks in asking
+        ]
 
     def _provide_steps(self) -> list[Step]:
         """Per variant, one step for every provider: the packages the repositories name, the recipe's choice of

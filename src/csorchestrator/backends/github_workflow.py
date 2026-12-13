@@ -344,9 +344,13 @@ def _condition(on: Sequence[_Planned], planned: Sequence[_Planned]) -> str | Non
 
 
 def _only_if(step: WorkflowStep, condition: str) -> dict[str, object]:
-    """``step`` with its ``if``, after its name."""
+    """``step`` with its ``if``, after its name; one it has of its own holds too."""
+    own = step.get("if")
+    if isinstance(own, str):
+        both = (c.removeprefix("${{").removesuffix("}}").strip() for c in (condition, own))
+        condition = "${{ " + " && ".join(both) + " }}"
     name = {"name": step["name"]} if "name" in step else {}
-    return {**name, "if": condition, **{k: v for k, v in step.items() if k != "name"}}
+    return {**name, "if": condition, **{k: v for k, v in step.items() if k not in ("name", "if")}}
 
 
 def _runner(variant: Variant, problems: list[Diagnostic]) -> Runner | None:

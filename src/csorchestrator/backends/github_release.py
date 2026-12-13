@@ -11,6 +11,7 @@ pre-release for a version as ``1.2.0-rc1``; one already there is never changed (
 """
 
 import json
+import os
 import shlex
 from dataclasses import replace
 from enum import StrEnum
@@ -36,6 +37,7 @@ from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.plan import Selected
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import shared, wanted_data
+from csorchestrator.domain.quality_step import QualityStep
 from csorchestrator.domain.release import Where, is_prerelease, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
@@ -109,7 +111,8 @@ def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
         "run": f'{shlex.join(command)} "${EXPECTED}"',
     }
     released = _upload(step.folder.name, str(work.value.out), {"overwrite": True})
-    context.add(_download(step.variants), run, released, needs=NEEDS, job=JobKind.RELEASE)
+    others = any(isinstance(e.step, QualityStep) for e in context.info.plan.selected)
+    context.add(_download(step.variants, others), run, released, needs=NEEDS, job=JobKind.RELEASE)
     context.add(*_publish(step, str(work.value.out)), job=JobKind.PUBLISH, tag=release_tag(step.version))
     return Result.success(None)
 
@@ -146,13 +149,16 @@ def _upload(name: str, folder: str, more: dict[str, object]) -> WorkflowStep:
     return {"name": f"Upload artifact {name}", "uses": UPLOAD, "with": {**with_, **more}}
 
 
-def _download(variants: tuple[Variant, ...]) -> WorkflowStep:
-    """Every artifact of the run, each in the folder of its name; one alone by its name, in its folder (the action
-    puts a single artifact in ``path`` itself)."""
+def _download(variants: tuple[Variant, ...], others: bool) -> WorkflowStep:
+    """Every artifact of the run, each in the folder of its name (``others``: the run has more, the variants' taken by
+    what their names share); one alone by its name, in its folder (the action puts a single artifact in ``path``
+    itself)."""
     if len(variants) == 1:
         with_ = {"name": variants[0].name, "path": on_runner(release_folder(variants[0]))}
     else:
         with_ = {"path": on_runner(Area.RELEASE.folder)}
+        if others:
+            with_["pattern"] = os.path.commonprefix([v.name for v in variants]) + "*"
     return {"name": "Download artifacts of all variants", "uses": DOWNLOAD, "with": with_}
 
 

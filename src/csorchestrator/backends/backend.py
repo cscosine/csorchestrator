@@ -204,7 +204,7 @@ class Backend(ABC, Generic[C]):
             check = self.handlers.check_for(entry.step)
             if check is not None:
                 problems += check(entry.step, places)
-        return tuple(problems)
+        return tuple(dict.fromkeys(problems))  # the same of several steps: said once
 
     @abstractmethod
     def begin(self, info: RunInfo) -> BackendRun[C]: ...

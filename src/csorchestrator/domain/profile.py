@@ -83,8 +83,12 @@ class GroupTarget(Target):
 
 @dataclass(frozen=True)
 class AllSteps(Target):
+    """Every step, but those of the kinds run on request (``Step.on_request``) unless ``on_request``."""
+
+    on_request: bool = False
+
     def matches(self, step: Step) -> bool:
-        return True
+        return self.on_request or not step.on_request
 
     def describe(self) -> str:
         return "every step"
@@ -198,6 +202,12 @@ class Profile:
     selections: tuple[Selection, ...] = ()
     checkouts: tuple[tuple[str, CheckoutChoice], ...] = ()
     """The choices for some checkouts (by step id) in this profile, over the run-wide mode: a mode, a depth."""
+
+    def for_workflow(self) -> "Profile":
+        """The same in a generated workflow: where it selects every step, those run on request too."""
+        every = AllSteps(on_request=True)
+        changed = (dataclasses.replace(s, target=every) if s.target == AllSteps() else s for s in self.selections)
+        return dataclasses.replace(self, selections=tuple(changed))
 
     def resolve(self, steps: tuple[Step, ...]) -> Result[dict[StepKey, tuple[ActionRun, ...]]]:
         """What each selected step runs: its actions, each on the configurations the selections asking for it keep

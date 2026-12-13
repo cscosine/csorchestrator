@@ -26,6 +26,7 @@ from csorchestrator.domain.platform import (
     OsVersion,
     Platform,
 )
+from csorchestrator.domain.quality import Check
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.workspace import CSCMAKE
 
@@ -207,24 +208,28 @@ class CsCMake:
         p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE))
 
     ``folders``: the names of its build folders, ``BuildFolders.SHORT`` for a repository on csCMake's ``src-short``
-    layout (checked when it is built).
+    layout (checked when it is built). ``checks``: its quality checks, ``(Check.TIDY, Check.COVERAGE, Check.SANITIZE)``
+    or some: each must run, so the project must have it.
     """
 
     configurations: tuple[Configuration, ...]
     order: BuildOrder
     folders: BuildFolders
+    checks: tuple[Check, ...]
 
     def __init__(
         self,
         *configurations: Configuration,
         order: BuildOrder = BuildOrder.BY_PHASE,
         folders: BuildFolders = BuildFolders.LONG,
+        checks: Sequence[Check] = (),
     ) -> None:
         if not configurations:
             raise ValueError("CsCMake() names no configuration")
         object.__setattr__(self, "configurations", tuple(dict.fromkeys(configurations)))
         object.__setattr__(self, "order", order)
         object.__setattr__(self, "folders", folders)
+        object.__setattr__(self, "checks", tuple(c for c in Check if c in checks))
 
     @property
     def name(self) -> str:

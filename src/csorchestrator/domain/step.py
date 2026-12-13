@@ -88,6 +88,10 @@ class Step:
     in_graph: ClassVar[bool] = True
     """A kind drawn in the graph of the recipe (a variant's release record, which needs every package, is not)."""
 
+    on_request: ClassVar[bool] = False
+    """A kind a developer's run does only when a profile names it (its id, tag or group), not for "every step"
+    (``all``); a generated workflow always has it (the quality checks)."""
+
     concurrent: ClassVar[bool] = False
     """A kind whose steps may run at the same time as each other (e.g. checkouts): the executor runs consecutive
     steps of such kinds, with no ``needs`` between them, in a bounded pool."""

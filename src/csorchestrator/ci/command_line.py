@@ -3,6 +3,7 @@ generated workflow holds the whole command: the recipe is not read on the runner
 
     csorchestrator-ci provide --variant <id> --workspace _csw --providers <JSON>
     csorchestrator-ci system --variant <id> --workspace _csw --apt libomp-dev ...
+    csorchestrator-ci quality --repo fmt --variant <id> --source _csw/src/fmt --checks tidy sanitize ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
@@ -15,10 +16,11 @@ import json
 import os
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TextIO, assert_never
 
 from csorchestrator.ci.provide_work import ProvideWork, make_provide
+from csorchestrator.ci.quality_work import QualityWork, make_quality
 from csorchestrator.ci.release_work import (
     PackageWork,
     RecordWork,
@@ -31,18 +33,22 @@ from csorchestrator.ci.release_work import (
 )
 from csorchestrator.ci.system_work import SystemWork, make_system
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.providing import wanted_data, wanted_from_data
+from csorchestrator.domain.quality import Check
 from csorchestrator.domain.release import Where, expected_data, expected_from_data
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
-PROVIDE, SYSTEM, PACKAGE, RECORD, RELEASE = "provide", "system", "package", "record", "release"
+PROVIDE, SYSTEM, QUALITY = "provide", "system", "quality"
+PACKAGE, RECORD, RELEASE = "package", "record", "release"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
-Work = ProvideWork | SystemWork | PackageWork | RecordWork | ReleaseWork
+SUMMARY, ON_GITHUB = "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"
+"""GitHub's environment variables: the file of the job's summary; ``true`` on a runner."""
+Work = ProvideWork | SystemWork | QualityWork | PackageWork | RecordWork | ReleaseWork
 
 
 def words(work: Work) -> list[str]:
@@ -55,6 +61,14 @@ def words(work: Work) -> list[str]:
             found = [SYSTEM, "--variant", work.variant, "--workspace", str(work.workspace)]
             if work.apt:
                 found += ["--apt", *work.apt]
+        case QualityWork():
+            found = [QUALITY, "--repo", work.repo, "--variant", work.variant]
+            found += ["--source", str(work.source), "--build", str(work.build)]
+            found += ["--checks", *(c.value for c in work.checks)]
+            if work.clang_tidy is not None:
+                found += ["--clang-tidy", work.clang_tidy]
+            if work.tools is not None:
+                found += ["--tools", str(work.tools)]
         case PackageWork():
             found = [PACKAGE, "--project", work.project, "--version", work.version, "--repo", work.repo]
             found += ["--part", work.part, "--configurations", *(c.name for c in work.configurations)]
@@ -95,6 +109,14 @@ def _parser() -> argparse.ArgumentParser:
     system.add_argument("--variant", required=True)
     system.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
     system.add_argument("--apt", nargs="*", default=[], metavar="PACKAGE", help="the project's own")
+    quality = commands.add_parser(QUALITY, help="the quality checks of a built repository")
+    quality.add_argument("--repo", required=True)
+    quality.add_argument("--variant", required=True)
+    quality.add_argument("--source", required=True, type=PurePosixPath, metavar="FOLDER")
+    quality.add_argument("--build", required=True, type=PurePosixPath, metavar="FOLDER")
+    quality.add_argument("--checks", required=True, nargs="+", type=Check, choices=list(Check))
+    quality.add_argument("--clang-tidy", metavar="VERSION", help="of the check tidy, exactly this one")
+    quality.add_argument("--tools", type=PurePosixPath, metavar="FOLDER", help="where to look for it before the PATH")
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
@@ -136,6 +158,18 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
         return Result.success(ProvideWork(wanted=wanted.value, workspace=args.workspace))
     if args.command == SYSTEM:
         return Result.success(SystemWork(variant=args.variant, workspace=args.workspace, apt=tuple(args.apt)))
+    if args.command == QUALITY:
+        return Result.success(
+            QualityWork(
+                repo=args.repo,
+                variant=args.variant,
+                source=args.source,
+                build=args.build,
+                checks=tuple(args.checks),
+                clang_tidy=args.clang_tidy,
+                tools=args.tools,
+            )
+        )
     if args.command == PACKAGE:
         return Result.success(
             PackageWork(
@@ -179,6 +213,10 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
         case SystemWork():
             installed = make_system(work, token, say)
             return Result.success((), installed.diagnostics) if installed.ok else Result.failure(installed.diagnostics)
+        case QualityWork():
+            summary = os.environ.get(SUMMARY)
+            checked = make_quality(work, token, say, Path(summary) if summary else None)
+            return Result.success((), checked.diagnostics) if checked.ok else Result.failure(checked.diagnostics)
         case PackageWork():
             return make_package(work)
         case RecordWork():
@@ -206,6 +244,8 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None, err: T
 def _tell(diagnostics: Sequence[Diagnostic], err: TextIO) -> None:
     for d in diagnostics:
         print(f"{d.level.value}: {d.message} [{d.code}]" + (f"\n  hint: {d.hint}" if d.hint else ""), file=err)
+        if d.level is Level.WARNING and os.environ.get(ON_GITHUB) == "true":
+            print(f"::warning::{d.message}", file=err)  # on the page of the run
 
 
 def entry() -> None:

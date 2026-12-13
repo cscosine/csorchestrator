@@ -548,6 +548,16 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   repository on `src-short` (the project itself: `standalone-short`). Its build folder has the variant's short name
   (`build/v1lu24.04x64ggdn/<name>`, clear of the path length limit of Windows), its install folder the id. The recipe
   and the project's layout must agree, else the build does not start.
+- S5, the quality checks of csCMake: `CsCMake(DEBUG, RELEASE, checks=(Check.TIDY, Check.COVERAGE, Check.SANITIZE))`
+  (`domain.quality.Check`), after the builds, in the Linux Clang variants on Ninja Multi-Config.
+  - A check named must run: one the project's build does not have is an error before any runs, as a recipe without a
+    variant that can run it. One the project has and the recipe does not name is a warning.
+  - A generated workflow runs them in one job, Ubuntu 24.04 x64 (else the first variant that can): every check, of every
+    repository, even after a failed one; none after a failed build. A failed check fails the job, so the release. The
+    results are in the job's summary, the coverage report is an artifact.
+  - On a developer's machine `all` leaves them out: `run -p quality` runs them on what is built.
+  - clang-tidy is the version the project pins (`clang-tidy==<version>` in its `pyproject.toml`), from its `.venv` or
+    the `PATH`; a run without it stops before anything else, with the command to install it.
 
 ## v0.1.5 (2026-12-02)
 

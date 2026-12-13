@@ -20,6 +20,7 @@ from csorchestrator.domain.platform import Architecture, Compiler, Difference, G
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
+from csorchestrator.domain.quality import Check
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.system import On, SystemNeed
@@ -29,6 +30,9 @@ from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
 
 LINUX = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
 MAC = cscmake.variant(Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.NINJA)
+CLANG_MULTI = cscmake.variant(
+    Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.CLANG, Generator.NINJA_MULTI_CONFIG
+)
 GIT = "https://example.com/org"
 CSCMAKE = "csCMake"
 
@@ -41,8 +45,8 @@ def _project(*, with_cscmake: bool = True, **more: object) -> Project:
     return p
 
 
-def _libs() -> Project:
-    p = _project()
+def _libs(**more: object) -> Project:
+    p = _project(**more)  # type: ignore[arg-type]
     eigen = p.repo("eigen3", ref="v5").build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref="v12").build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
@@ -82,9 +86,11 @@ def test_the_steps_make_a_plan() -> None:
 
 def test_the_standard_profiles_select_by_the_projects_tags() -> None:
     """checkout: the checkouts; checkout-build: and the providers, the builds; build: the providers, the builds;
-    release: the packages, the records, the release."""
-    p = _libs()
-    p.repo("app", ref="main").build(CsCMake(RELEASE)).depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
+    release: the packages, the records, the release; quality: the checks."""
+    p = _libs(variants=(LINUX, MAC, CLANG_MULTI))
+    p.repo("app", ref="main").build(CsCMake(RELEASE, checks=(Check.TIDY,))).depends_on(
+        p.provider("tpbl", version="1.0.0")["fmt"]
+    )
     steps = name_sources(p.steps(), "libs")
     profiles = {profile.name: profile for profile in standard_profiles()}
     assert list(profiles) == list(StandardProfile)
@@ -93,6 +99,7 @@ def test_the_standard_profiles_select_by_the_projects_tags() -> None:
         StandardProfile.CHECKOUT_BUILD: {ProjectTag.CHECKOUT, ProjectTag.PROVIDE, ProjectTag.BUILD},
         StandardProfile.BUILD: {ProjectTag.PROVIDE, ProjectTag.BUILD},
         StandardProfile.RELEASE: {ProjectTag.RELEASE},
+        StandardProfile.QUALITY: {ProjectTag.QUALITY},
     }
     for name, tags in expected.items():
         plan = make_plan(steps, profiles[name])
@@ -340,6 +347,7 @@ class _Script:
 
     name: str = "script"
     requires: tuple[PurePosixPath, ...] = (PurePosixPath("tools/runner"),)
+    checks: tuple[Check, ...] = ()
 
     def step(
         self, *, id: str, source: BuildSource, variant: Variant, needs: tuple[str, ...], tags: frozenset[str]

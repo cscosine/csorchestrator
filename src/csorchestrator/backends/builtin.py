@@ -5,6 +5,7 @@ from csorchestrator.backends.backend import Handlers
 from csorchestrator.backends.github import GitHubContext
 from csorchestrator.backends.github_checkout import checkout_fragment
 from csorchestrator.backends.github_cscmake import cscmake_fragment
+from csorchestrator.backends.github_quality import quality_fragment
 from csorchestrator.backends.github_release import (
     package_fragment,
     provide_fragment,
@@ -16,12 +17,14 @@ from csorchestrator.backends.local import LocalContext
 from csorchestrator.backends.local_checkout import run_checkout
 from csorchestrator.backends.local_cscmake import check_cscmake, run_cscmake
 from csorchestrator.backends.local_provide import run_provide
+from csorchestrator.backends.local_quality import check_quality, run_quality
 from csorchestrator.backends.local_release import run_package, run_record, run_release
 from csorchestrator.backends.local_system import run_system
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.provide_step import ProvideStep
+from csorchestrator.domain.quality_step import QualityStep
 from csorchestrator.domain.system_step import SystemStep
 
 LOCAL: Handlers[LocalContext] = Handlers()
@@ -33,6 +36,8 @@ LOCAL.handles(RecordStep)(run_record)
 LOCAL.handles(ReleaseStep)(run_release)
 LOCAL.handles(ProvideStep)(run_provide)
 LOCAL.handles(SystemStep)(run_system)
+LOCAL.handles(QualityStep)(run_quality)
+LOCAL.checks(QualityStep)(check_quality)
 
 GITHUB: Handlers[GitHubContext] = Handlers()
 GITHUB.handles(Checkout)(checkout_fragment)
@@ -42,3 +47,4 @@ GITHUB.handles(RecordStep)(record_fragment)
 GITHUB.handles(ReleaseStep)(release_fragment)
 GITHUB.handles(ProvideStep)(provide_fragment)
 GITHUB.handles(SystemStep)(system_fragment)
+GITHUB.handles(QualityStep)(quality_fragment)
