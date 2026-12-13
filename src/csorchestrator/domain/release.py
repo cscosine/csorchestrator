@@ -375,7 +375,7 @@ def _no_local_changes(records: Mapping[str, Record]) -> list[Diagnostic]:
         Diagnostic.error(
             ReleaseCode.LOCAL_CHANGES,
             f"{variant}: {name} was built with local changes, not in a release on GitHub",
-            hint="commit them, or release locally",
+            hint="the variant's release-manifest step names them: commit them, or files its build writes in the source",
         )
         for variant, record in records.items()
         for name, source in record.sources.items()

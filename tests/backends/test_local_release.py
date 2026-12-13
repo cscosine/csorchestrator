@@ -149,7 +149,9 @@ def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
     }
     (workspace / "src/fmt/new.cpp").write_text("// not committed\n")
     _installed(workspace)
-    assert _status(_run(workspace, _project())) == (Status.SUCCESS, [])
+    events = _run(workspace, _project())
+    assert _status(events) == (Status.SUCCESS, [])
+    assert any("built with local changes: fmt (new.cpp)" in str(e) for e in events)
 
     folder = workspace / "release" / LINUX.name
     record = record_from_data(

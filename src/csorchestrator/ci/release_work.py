@@ -58,6 +58,8 @@ VERSION_FILES = ("*ConfigVersion.cmake", "*-config-version.cmake")
 _PACKAGE_VERSION = re.compile(r'^\s*set\(\s*PACKAGE_VERSION\s+"([^"]+)"\s*\)', re.MULTILINE)
 _TARGETS = "targets-{}.cmake"
 """The end of the name of an exported targets file of one configuration (lower case, as CMake writes it)."""
+SHOWN_CHANGES = 10
+"""How many changed files of a source a record names."""
 
 Said = tuple[str, ...]
 """What a piece of work did, a line each."""
@@ -253,11 +255,14 @@ def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
         packages[repo] = read.value[1]
     git = Git(token)
     sources: dict[str, Source] = {}
+    changed: list[str] = []
     for source in work.sources:
         found = _source(source, git)
         if found.value is None:
             return Result.failure(found.errors)
-        sources[source.repo] = found.value
+        sources[source.repo], changes = found.value
+        if changes:
+            changed.append(f"{source.repo} ({_list(changes)})")
     built = Built(
         where=work.where,
         when=datetime.now(UTC).isoformat(timespec="seconds"),
@@ -271,21 +276,26 @@ def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
         file.write_text(json.dumps(record_data(record), indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         return _error(ReleaseWorkCode.WRITE, f"cannot write {file}: {e}")
-    changed = [name for name, s in sources.items() if s.changes]
     said = [f"{file}: {len(packages)} packages, {len(sources)} sources"]
     if changed:
         said.append("built with local changes: " + ", ".join(changed))
     return Result.success(tuple(said))
 
 
-def _source(source: SourceFolder, git: Git) -> Result[Source]:
+def _list(changes: Sequence[str]) -> str:
+    more = len(changes) - SHOWN_CHANGES
+    return ", ".join(changes[:SHOWN_CHANGES]) + (f", {more} more" if more > 0 else "")
+
+
+def _source(source: SourceFolder, git: Git) -> Result[tuple[Source, tuple[str, ...]]]:
+    """What a record says of a source, and the paths changed in it."""
     folder = Path(source.folder)
     state = git.status(folder)
     if not isinstance(state, RepoState) or state.commit is None:
         why = state.describe() if isinstance(state, GitFailed) else "stopped" if isinstance(state, Stopped) else "none"
         return _error(ReleaseWorkCode.SOURCE, f"{source.repo}: the commit of {folder} is not known: {why}")
     ref = source.ref or state.branch or _tag(git, folder, state.commit) or state.commit
-    return Result.success(Source(ref, state.commit, state.dirty))
+    return Result.success((Source(ref, state.commit, state.dirty), state.changes))
 
 
 def _tag(git: Git, folder: Path, commit: str) -> str | None:

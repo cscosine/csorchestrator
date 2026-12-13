@@ -509,6 +509,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     builds, and only in a workflow with a release.
   - On a runner the workspace is `_csw` in the project's checkout, as on a developer's machine (it was the job's
     folder): every path of a generated workflow changes.
+  - A record made of a source with local changes names the files (in what its step says): on GitHub, files the build
+    wrote in the source.
   - A headers package is one step, run in the variants that make it (`if: matrix.headers`, the system they make it
     for).
 
