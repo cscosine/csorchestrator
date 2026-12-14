@@ -28,14 +28,14 @@ project's repository) or when the project is compiled (a dependency on a reposit
 builder requires that no repository is in, something published by a project without a version). Publishing is
 recorded (``Recipe.published``, with the repositories each is built against) and makes, per variant, the steps of the
 variant's part of the release (``domain.packaging``), tagged ``release``: the package of each published repository
-the variant makes (``package/<name>``, after its build), the archives of each deployment named
-(``Repo.deployment``, ``deployment/<name>``), then the variant's part of the release manifest, its record
-(``release-manifest``); then, common, the release made of every variant's part (``release``, in
+the variant makes (``package/<name>``, after its build), the archives of each deployment named (``Repo.deployment``,
+``deployment/<name>``; its smoke tests, ``smoke/<name>``, on request), then the variant's part of the release manifest,
+its record (``release-manifest``); then, common, the release made of every variant's part (``release``, in
 ``<workspace>/release/<project>-<version>``).
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -48,6 +48,7 @@ from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import BUILD_PREFIX, THE_PROJECT, BuildSource, FromCheckout
 from csorchestrator.domain.package import Deployment, Package, Published, Use
 from csorchestrator.domain.packaging import (
+    DEPLOYMENT_GROUP,
     DEPLOYMENT_PREFIX,
     PACKAGE_PREFIX,
     RECORD_ID,
@@ -60,13 +61,15 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.platform import Difference, Host, avoid_order
-from csorchestrator.domain.profile import Profile, Selection, TagTarget
+from csorchestrator.domain.profile import GroupTarget, Profile, Selection, TagTarget
 from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.quality import Check, can_check, workflow_variant
 from csorchestrator.domain.quality_step import QUALITY_PREFIX, QualityStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
+from csorchestrator.domain.smoke import TIMEOUT, Assessor, Requires, SmokeTest, combined, flat, problem_of
+from csorchestrator.domain.smoke_step import SmokeStep, smoke_id
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.system import ANY, On, SystemNeed, each_once, is_apt_name, needed_by
 from csorchestrator.domain.system_step import SYSTEM_ID, SystemStep
@@ -82,6 +85,7 @@ class ProjectTag(StrEnum):
     BUILD = "build"
     RELEASE = "release"
     QUALITY = "quality"
+    SMOKE = "smoke"
 
 
 class StandardProfile(StrEnum):
@@ -92,6 +96,7 @@ class StandardProfile(StrEnum):
     BUILD = "build"
     RELEASE = "release"
     QUALITY = "quality"
+    SMOKE = "smoke"
 
 
 def standard_profiles() -> tuple[Profile, ...]:
@@ -126,6 +131,11 @@ def standard_profiles() -> tuple[Profile, ...]:
             name=StandardProfile.QUALITY.value,
             description="the quality checks, of what is built",
             selections=tags(ProjectTag.QUALITY),
+        ),
+        Profile(
+            name=StandardProfile.SMOKE.value,
+            description="the deployments' archives, of what is installed, and their smoke tests",
+            selections=(Selection(target=GroupTarget(DEPLOYMENT_GROUP)), *tags(ProjectTag.SMOKE)),
         ),
     )
 
@@ -165,6 +175,62 @@ class Builder(Protocol):
         ...
 
 
+class DeploymentOf:
+    """A deployment a project releases (``Repo.deployment``), and its smoke tests."""
+
+    def __init__(self, deployment: Deployment) -> None:
+        self.deployment = deployment
+        self.tests: list[SmokeTest] = []
+
+    def smoke(
+        self,
+        program: str,
+        *arguments: str,
+        name: str | None = None,
+        requires: Requires = (),
+        assessor: Assessor | None = None,
+        exit_code: int | None = 0,
+        timeout: float = TIMEOUT,
+        on: Mapping[Host, Sequence[str] | None] | None = None,
+        clean_environment: bool = True,
+    ) -> "DeploymentOf":
+        """A smoke test: ``program`` of the deployment (``bin/app``, ``.exe`` added on Windows) started with
+        ``arguments``, from its archive extracted elsewhere, in every variant and configuration it is made in. In the
+        arguments, ``{folder}`` is the deployment, ``{files}`` the project's files it requires, ``{out}`` an empty
+        folder, the one it is started in.
+
+        It passes when it ends within ``timeout`` seconds with ``exit_code`` (``None``: any), and ``assessor`` finds
+        nothing wrong. ``requires``: what it needs beside the deployment (``toolbox.smoke``), one or several. ``on``:
+        another program and arguments on a system, or ``None``: not run there. ``clean_environment``: without the
+        caller's variables. ``name``: needed from the second test on.
+
+        In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
+        where = f"{self.deployment.repo}: smoke test of {self.deployment.name}"
+        try:
+            environment, files, apt = combined(flat(requires))
+        except ValueError as e:
+            raise ProjectError(f"{where}: {e}") from None
+        test = SmokeTest(
+            command=(program, *arguments),
+            name=name,
+            on={host: None if said is None else tuple(said) for host, said in (on or {}).items()},
+            exit_code=exit_code,
+            timeout=timeout,
+            clean_environment=clean_environment,
+            environment=tuple(environment.items()),
+            files=files,
+            apt=apt,
+            assessor=assessor,
+        )
+        problem = problem_of(test)
+        if problem is not None:
+            raise ProjectError(f"{where}: {problem}")
+        if any(t.name == name for t in self.tests):
+            raise ProjectError(f"{where}: " + (f"{name!r} said twice" if name else "a second one needs a name (name=)"))
+        self.tests.append(test)
+        return self
+
+
 class Repo:
     """A repository of a project: checked out, built, depended on, published. Its methods return the repository, so
     they chain; each is said once."""
@@ -181,7 +247,7 @@ class Repo:
         self._system: list[tuple[SystemNeed, Use]] = []
         self._published: Package | None = None
         self._version: str | None = None
-        self._deployments: list[Deployment] = []
+        self._deployments: list[DeploymentOf] = []
 
     @property
     def checkout_id(self) -> str | None:
@@ -269,16 +335,17 @@ class Repo:
         self._version = version
         return self
 
-    def deployment(self, name: str) -> Deployment:
+    def deployment(self, name: str) -> DeploymentOf:
         """In the project's release, the deployment ``name`` its csCMake build makes (``cs_deployment(<name> ...)``):
         an archive per variant and configuration it is made in (``CONFIGS``), for the machines that run it. With or
-        without ``publish``: that is for who builds against it. Its name is unique in the project."""
+        without ``publish``: that is for who builds against it. Its name is unique in the project. Its smoke tests:
+        ``.smoke(...)``."""
         if _DEPLOYMENT_NAME.fullmatch(name) is None:
             raise ProjectError(f"{self.name}: deployment {name!r}: a letter, then letters, digits and _ (csCMake's)")
         other = next((d for d in self._project.deployments() if d.name == name), None)
         if other is not None:
             raise ProjectError(f"{self.name}: the deployment {name!r} is already one of {other.repo}")
-        self._deployments.append(Deployment(name, self.name))
+        self._deployments.append(DeploymentOf(Deployment(name, self.name)))
         return self._deployments[-1]
 
 
@@ -435,8 +502,31 @@ class Project:
             *self._provide_steps(),
             *builds.values(),
             *self._release_steps(),
+            *self._smoke_steps(),
             *self._quality_steps(),
         )
+
+    def _smoke_steps(self) -> list[SmokeStep]:
+        """The smoke tests of each deployment, in every variant whose system has a program to start."""
+        steps = []
+        for variant in self._variants:
+            for d in (d for r in self._repos for d in r._deployments):
+                for test in d.tests:
+                    command = test.command if variant.platform is None else test.command_on(variant.platform.host)
+                    if command is None:
+                        continue
+                    steps.append(
+                        SmokeStep(
+                            id=smoke_id(d.deployment.name, test),
+                            title=f"smoke test of {d.deployment.name}" + (f", {test.name}" if test.name else ""),
+                            scope=PerVariant(variant),
+                            tags=frozenset({ProjectTag.SMOKE}),
+                            deployment=d.deployment,
+                            test=test,
+                            command=command,
+                        )
+                    )
+        return steps
 
     def _quality_steps(self) -> list[QualityStep]:
         """The checks of each repository asking for some, in every variant that can; one of them is the workflow's."""
@@ -608,7 +698,7 @@ class Project:
         return tuple(r._checkout.id for r in self._repos if r._checkout is not None and r._checkout.folder in folders)
 
     def deployments(self) -> tuple[Deployment, ...]:
-        return tuple(d for r in self._repos for d in r._deployments)
+        return tuple(d.deployment for r in self._repos for d in r._deployments)
 
     def published(self) -> tuple[Published, ...]:
         self._check()
@@ -657,7 +747,9 @@ class Project:
             if repo._published is not None and not repo.built:
                 raise ProjectError(f"{repo.name}: published but not built (build())")
             if repo._deployments and not repo.built:
-                raise ProjectError(f"{repo.name}: a deployment, {repo._deployments[0].name}, but not built (build())")
+                raise ProjectError(
+                    f"{repo.name}: a deployment, {repo._deployments[0].deployment.name}, but not built (build())"
+                )
             builder = repo._builder
             missing = [f for f in builder.requires if not self._in((f,))] if builder is not None else []
             if builder is not None and missing:

@@ -12,15 +12,14 @@ the command that installs it (``ci.system_work``); ``system_needs`` says it befo
 
 import json
 import shutil
-import tarfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path, PurePath
 from typing import assert_never
 
-from csorchestrator.ci.archive import file_sha256
+from csorchestrator.ci.archive import extract, file_sha256
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import Unpack, Wanted, download_folder, libs_folder, release_url, resolve
@@ -233,43 +232,10 @@ def _unpack(archive: Path, target: Path, sha256: str) -> Result[bool]:
         if target.exists():
             shutil.rmtree(target)
         target.mkdir(parents=True)
-        with tarfile.open(archive) as tar:
-            members = tar.getmembers()
-            unsafe = next((m.name for m in members if not _inside(m)), None)
-            if unsafe is not None:
-                message = (
-                    f"{archive}: {unsafe!r} would be written outside {target}, or is not a file, a folder or a link"
-                )
-                return Result.failure([Diagnostic.error(ProvideCode.ARCHIVE, message)])
-            tar.extractall(target, members)  # noqa: S202 - every member checked above
+        problem = extract(archive, target)
+        if problem is not None:
+            return Result.failure([Diagnostic.error(ProvideCode.ARCHIVE, problem)])
         marker.write_text(sha256 + "\n", encoding="utf-8")
-    except (OSError, tarfile.TarError) as e:
+    except OSError as e:
         return Result.failure([Diagnostic.error(ProvideCode.WRITE, f"cannot unpack {archive} into {target}: {e}")])
     return Result.success(True)
-
-
-def _inside(member: tarfile.TarInfo) -> bool:
-    """A file, a folder or a link, in the folder it is unpacked into (its link too): what ``tarfile``'s ``data``
-    filter allows, which Python 3.11's first releases do not have."""
-    if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
-        return False
-    path = PurePosixPath(member.name)
-    if path.is_absolute() or ".." in path.parts:
-        return False
-    if member.issym():
-        target = path.parent / member.linkname
-        return not PurePosixPath(member.linkname).is_absolute() and _depth(target) >= 0
-    if member.islnk():
-        link = PurePosixPath(member.linkname)
-        return not link.is_absolute() and ".." not in link.parts
-    return True
-
-
-def _depth(path: PurePosixPath) -> int:
-    """How deep ``path`` is under the folder (``..`` going up); negative: outside it."""
-    depth = 0
-    for part in path.parts:
-        depth += -1 if part == ".." else 0 if part == "." else 1
-        if depth < 0:
-            return depth
-    return depth

@@ -99,6 +99,11 @@ def make_system(work: SystemWork, token: CancellationToken, say: Callable[[str],
     if not wanted:
         say("no system package to install")
         return Result.success(None)
+    return install(wanted, token, say)
+
+
+def install(wanted: Sequence[SystemPackage], token: CancellationToken, say: Callable[[str], object]) -> Result[None]:
+    """``apt-get install``, with ``sudo``: on a runner only."""
     names = [p.name for p in wanted]
 
     def on_line(line: str, _: Stream) -> None:

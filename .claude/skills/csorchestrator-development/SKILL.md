@@ -127,6 +127,12 @@ foundation    file system, git, hashing, processes
   `ci.quality_work.make_quality` is the work, the same locally (`backends.local_quality`, after the check of the pinned
   clang-tidy before the run) and on a runner (`csorchestrator-ci quality`); `backends.github_quality` says which
   workflow steps run after a failure.
+- The smoke tests of a deployment (`domain.smoke.SmokeTest`, `DeploymentOf.smoke`): a `SmokeStep` each, in every variant
+  whose system has a program to start; `on_request`, as the quality checks. What a run needs is a `Requirement`
+  (`Env`, `Files`, `Apt`: data, combined in `domain.smoke.combined`; made by `toolbox.smoke`): a framework's is a helper
+  returning a tuple of them, never an option of `smoke()`. `ci.smoke_work.make_smoke` is the work, the same locally and
+  on a runner (`backends.smoke`), of the archives the deployment's step made. An assessor is the project's code: loaded
+  from its own file, every exception of it a diagnostic.
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

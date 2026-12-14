@@ -9,13 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from csorchestrator.api.project import Project
+from csorchestrator.api.project import Project, standard_profiles
 from csorchestrator.application.cli import main
 from csorchestrator.domain.host import runnable_here
+from csorchestrator.domain.platform import Host
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.workspace import Area
 from csorchestrator.toolbox import cscmake, host_probe
 from csorchestrator.toolbox.cscmake import DEBUG, PARANOID, REL_WITH_DEB_INFO, RELEASE
+from csorchestrator.toolbox.smoke import Assessor
 from tests.smoke import smoke_recipe
 
 pytestmark = [
@@ -68,7 +70,8 @@ def test_the_smoke_projects_build_in_the_order_of_their_needs(tmp_path: Path) ->
 
 
 def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
-    """D1: ``smokeApp`` built, its deployment archived, in the release; extracted elsewhere, it runs."""
+    """D1, D2: ``smokeApp`` built, its deployment archived, in the release; extracted elsewhere, it runs; its smoke
+    test."""
     remotes, project, variant = tmp_path / "remotes", tmp_path / "project", _a_variant_here()
     project.mkdir()
     script = [sys.executable, str(smoke_recipe.HERE / "remotes.py"), "projects", str(smoke_recipe.PROJECTS)]
@@ -78,10 +81,18 @@ def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
     builder = cscmake.CsCMake(DEBUG, RELEASE, REL_WITH_DEB_INFO, PARANOID)  # every one, as the recipe's
     a, b, app = (p.repo(name, ref="main").build(builder) for name in smoke_recipe.CHAIN)
     b.depends_on(a)
-    app.depends_on(b).deployment("app")
+    app.depends_on(b).deployment("app").smoke(
+        "bin/smokeApp", assessor=Assessor("assess.py", "says_the_chain"), on={Host.WINDOWS: None}
+    )
+    (project / "assess.py").write_text(
+        'def says_the_chain(run):\n    return [] if run.output == "app(b(a))" else [f"said {run.output!r}"]\n'
+    )
+    recipe = p.recipe(profiles=standard_profiles())
     out = io.StringIO()
-    arguments = ["--workspace", str(tmp_path / "ws"), "run", "-p", "all"]
-    assert main(arguments, recipe=p.recipe(), script=project / "smoke.py", out=out, err=out) == 0, out.getvalue()
+    for profile in ("all", "smoke"):
+        arguments = ["--workspace", str(tmp_path / "ws"), "run", "-p", profile]
+        assert main(arguments, recipe=recipe, script=project / "smoke.py", out=out, err=out) == 0, out.getvalue()
+        assert ("assessed by says_the_chain" in out.getvalue()) is (profile == "smoke")  # on request
     stem = f"smoke-1.0.0-smokeApp-app-release-{variant.name}"
     shutil.unpack_archive(tmp_path / "ws/release/smoke-1.0.0" / f"{stem}.tar.gz", tmp_path / "elsewhere")
     ran = subprocess.run([tmp_path / "elsewhere" / stem / "bin/smokeApp"], capture_output=True, text=True, check=True)

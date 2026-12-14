@@ -11,12 +11,14 @@ from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words
 from csorchestrator.ci.deployment_work import DeploymentWork
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
+from csorchestrator.ci.smoke_work import SmokeWork
 from csorchestrator.ci.system_work import SystemWork
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.package import Deployment, Package, Published
 from csorchestrator.domain.platform import Difference
 from csorchestrator.domain.providing import ProviderRequest, ProvidingCode, Wanted, wanted_data
 from csorchestrator.domain.release import Where, expected_release
+from csorchestrator.domain.smoke import Assessor
 from tests.backends.test_local_release import CLANG, LINUX
 
 PUBLISHED = (
@@ -73,6 +75,28 @@ PROVIDE = ProvideWork(
     workspace=PurePosixPath("_csw"),
 )
 SYSTEM = SystemWork(variant=LINUX.name, workspace=PurePosixPath("_csw"), apt=("libomp-dev", "g++"))
+SMOKE = SmokeWork(
+    deployment="app",
+    command=("bin/app", "--smoke", "--", "{folder}/a file", "--timeout"),
+    archives=PurePosixPath("_csw/release/v/deployments/app"),
+    project=PurePosixPath("."),
+    where=Where.GITHUB,
+    exit_code=None,
+    timeout=2.5,
+    clean_environment=False,
+    environment=(("A", "x=y"), ("B", "-1")),
+    files=("tests/data",),
+    apt=("xvfb", "xauth"),
+    assessor=Assessor("tests/assess.py", "solved"),
+)
+SMOKED = SmokeWork(
+    deployment="app",
+    command=("bin/app",),
+    archives=PurePosixPath("a"),
+    project=PurePosixPath("."),
+    where=Where.LOCAL,
+    timeout=120.0,
+)
 RELEASE = ReleaseWork(
     expected=EXPECTED, parts=PurePosixPath("_csw/release"), out=PurePosixPath("_csw/release/l"), where=Where.GITHUB
 )
@@ -80,8 +104,8 @@ RELEASE = ReleaseWork(
 
 @pytest.mark.parametrize(
     "work",
-    [PROVIDE, SYSTEM, PACKAGE, DEPLOYMENT, RECORD, DEPLOYED, NOTHING, EVERY_ONE_THERE, RELEASE],
-    ids=range(9),
+    [PROVIDE, SYSTEM, PACKAGE, DEPLOYMENT, SMOKE, SMOKED, RECORD, DEPLOYED, NOTHING, EVERY_ONE_THERE, RELEASE],
+    ids=range(11),
 )
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)

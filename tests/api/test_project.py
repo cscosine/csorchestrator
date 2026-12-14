@@ -93,11 +93,11 @@ def test_the_steps_make_a_plan() -> None:
 
 def test_the_standard_profiles_select_by_the_projects_tags() -> None:
     """checkout: the checkouts; checkout-build: and the providers, the builds; build: the providers, the builds;
-    release: the packages, the records, the release; quality: the checks."""
+    release: the packages, the deployments, the records, the release; quality: the checks; smoke: the deployments and
+    their smoke tests."""
     p = _libs(variants=(LINUX, MAC, CLANG_MULTI))
-    p.repo("app", ref="main").build(CsCMake(RELEASE, checks=(Check.TIDY,))).depends_on(
-        p.provider("tpbl", version="1.0.0")["fmt"]
-    )
+    app = p.repo("app", ref="main").build(CsCMake(RELEASE, checks=(Check.TIDY,)))
+    app.depends_on(p.provider("tpbl", version="1.0.0")["fmt"]).deployment("app").smoke("bin/app")
     steps = name_sources(p.steps(), "libs")
     profiles = {profile.name: profile for profile in standard_profiles()}
     assert list(profiles) == list(StandardProfile)
@@ -107,12 +107,14 @@ def test_the_standard_profiles_select_by_the_projects_tags() -> None:
         StandardProfile.BUILD: {ProjectTag.PROVIDE, ProjectTag.BUILD},
         StandardProfile.RELEASE: {ProjectTag.RELEASE},
         StandardProfile.QUALITY: {ProjectTag.QUALITY},
+        StandardProfile.SMOKE: {ProjectTag.SMOKE},
     }
     for name, tags in expected.items():
         plan = make_plan(steps, profiles[name])
         assert plan.value is not None, plan.diagnostics
         chosen = {e.step.key for e in plan.value.selected}
-        assert chosen == {s.key for s in steps if s.tags & tags}, name
+        archives = {s.key for s in steps if isinstance(s, DeploymentStep) and name == StandardProfile.SMOKE}
+        assert chosen == archives | {s.key for s in steps if s.tags & tags}, name
 
 
 def test_the_recipe_records_what_is_published_and_adds_steps_by_hand() -> None:
@@ -204,7 +206,7 @@ def test_a_deployment_in_every_variant_before_the_record() -> None:
     """Released without a package too: an application is for who runs it, not for who builds against it."""
     p = _project(variants=(LINUX, MAC))
     app = p.self_repo().build(CsCMake(RELEASE))
-    assert app.deployment("app") == Deployment("app", "libs")
+    assert app.deployment("app").deployment == Deployment("app", "libs")
     steps = p.steps()
     found = [s for s in steps if isinstance(s, DeploymentStep)]
     assert [(s.id, s.scope) for s in found] == [("deployment/app", PerVariant(v)) for v in (LINUX, MAC)]

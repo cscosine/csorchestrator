@@ -567,6 +567,23 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     building against the release ignore them.
   - One the recipe names and the build does not have is an error; one a build makes and the recipe does not name is a
     warning.
+- D2, smoke tests of a deployment: `repo.deployment("app").smoke("bin/app", "--smoke")` starts a program of the
+  deployment, extracted from its archive in a temporary folder, in an empty folder with a clean environment, in every
+  configuration it is made in. It passes when it ends in time (`timeout=`, 120 s) with the exit code 0 (`exit_code=`;
+  `None`: any) and the assessor, if any, finds nothing wrong; a failure says the files the deployment ships.
+  - `requires=`: what it needs beside the deployment, one or several in a tuple (`toolbox.smoke`): `env(NAME="value")`,
+    `files("tests/data/x.json")` (of the project, copied), `apt("package")`; the packages of the deployment's
+    `system-requirements.txt` always. On a runner they are installed; on a developer's machine the test stops before the
+    program starts, with the command to install what is missing.
+  - `{folder}`, `{files}` and `{out}` in the arguments and in the environment: the deployment, the files required, the
+    empty folder it is started in.
+  - `assessor=Assessor("tests/assess.py", "function")`: a function of the project's, in a file of its own, given a
+    `csorchestrator.ci.smoke.SmokeRun` (exit code, output, folders), that returns what is wrong, a list of texts.
+  - `on={Host.WINDOWS: None}`: not run there (or another program and arguments); `name=` from the second test on;
+    `clean_environment=False`: the caller's environment.
+  - In a generated workflow always (`csorchestrator-ci smoke`), after the variant's archives are uploaded: a failure
+    fails the job, so the release. On a developer's machine on request: the standard profile `smoke` makes the archives
+    and runs the tests.
 
 ## v0.1.5 (2026-12-02)
 

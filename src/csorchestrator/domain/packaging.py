@@ -72,6 +72,11 @@ def release_folder(variant: Variant) -> PurePosixPath:
     return Area.RELEASE.folder / variant.name
 
 
+def deployment_folder(variant: Variant, name: str) -> PurePosixPath:
+    """The archives of a deployment: ``release/<variant>/deployments/<name>``."""
+    return release_folder(variant) / DEPLOYMENTS / name
+
+
 def released_folder(project: str, version: str) -> PurePosixPath:
     """A release, as a GitHub release's assets: ``release/<project>-<version>``."""
     return Area.RELEASE.folder / f"{project}-{version}"
@@ -172,7 +177,7 @@ class DeploymentStep(Step):
     @property
     def folder(self) -> PurePosixPath | None:
         variant = _variant_of(self)
-        return None if variant is None else release_folder(variant) / DEPLOYMENTS / self.deployment.name
+        return None if variant is None else deployment_folder(variant, self.deployment.name)
 
     def validate(self) -> tuple[Diagnostic, ...]:
         return _in_a_variant(self)

@@ -6,6 +6,7 @@ generated workflow holds the whole command: the recipe is not read on the runner
     csorchestrator-ci quality --repo fmt --variant <id> --source _csw/src/fmt --checks tidy sanitize ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci deployment --project libs --version 1.2.0 --repo app --name app ...
+    csorchestrator-ci smoke --deployment app --archives _csw/release/<id>/deployments/app ... -- bin/app --smoke
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
 
@@ -33,6 +34,7 @@ from csorchestrator.ci.release_work import (
     make_record,
     make_release,
 )
+from csorchestrator.ci.smoke_work import SmokeWork, make_smoke
 from csorchestrator.ci.system_work import SystemWork, make_system
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
@@ -41,17 +43,19 @@ from csorchestrator.domain.providing import wanted_data, wanted_from_data
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.release import Where, expected_data, expected_from_data
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.smoke import Assessor
 from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
 PROVIDE, SYSTEM, QUALITY = "provide", "system", "quality"
 PACKAGE, DEPLOYMENT, RECORD, RELEASE = "package", "deployment", "record", "release"
+SMOKE, COMMAND, ANY = "smoke", "--", "any"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
 SUMMARY, ON_GITHUB = "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"
 """GitHub's environment variables: the file of the job's summary; ``true`` on a runner."""
-Work = ProvideWork | SystemWork | QualityWork | PackageWork | DeploymentWork | RecordWork | ReleaseWork
+Work = ProvideWork | SystemWork | QualityWork | PackageWork | DeploymentWork | SmokeWork | RecordWork | ReleaseWork
 
 
 def words(work: Work) -> list[str]:
@@ -83,6 +87,22 @@ def words(work: Work) -> list[str]:
             found += ["--repo", work.deployment.repo, "--name", work.deployment.name, "--part", work.part]
             found += ["--configurations", *(c.name for c in work.configurations)]
             found += ["--build", str(work.build), "--out", str(work.out)]
+        case SmokeWork():
+            found = [SMOKE, "--where", work.where.value, "--deployment", work.deployment]
+            found += ["--archives", str(work.archives), "--project", str(work.project)]
+            found += ["--exit-code", ANY if work.exit_code is None else str(work.exit_code)]
+            found += ["--timeout", f"{work.timeout:g}"]
+            if not work.clean_environment:
+                found += ["--whole-environment"]
+            for name, value in work.environment:
+                found += [f"--env={name}={value}"]
+            for file in work.files:
+                found += ["--file", file]
+            for package in work.apt:
+                found += ["--apt", package]
+            if work.assessor is not None:
+                found += ["--assessor", work.assessor.file, work.assessor.function]
+            found += [COMMAND, *work.command]
         case RecordWork():
             found = [RECORD, "--where", work.where.value, "--project", work.project, "--version", work.version]
             found += ["--variant", work.variant, "--folder", str(work.folder)]
@@ -133,12 +153,24 @@ def _parser() -> argparse.ArgumentParser:
     quality.add_argument("--tools", type=PurePosixPath, metavar="FOLDER", help="where to look for it before the PATH")
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
     deployment = commands.add_parser(DEPLOYMENT, help="the archives of a deployment a build made")
+    smoke = commands.add_parser(SMOKE, help="start a program of a deployment, from its archives, and check it")
+    smoke.epilog = "then -- and the program with its arguments"
+    smoke.add_argument("--deployment", required=True)
+    smoke.add_argument("--archives", required=True, type=PurePosixPath, metavar="FOLDER")
+    smoke.add_argument("--project", required=True, type=PurePosixPath, metavar="FOLDER", help="of its files")
+    smoke.add_argument("--exit-code", default="0", type=_exit_code, help=f"the one expected, or {ANY}")
+    smoke.add_argument("--timeout", required=True, type=float, metavar="SECONDS")
+    smoke.add_argument("--whole-environment", action="store_true", help="the caller's, not a clean one")
+    smoke.add_argument("--env", action="append", default=[], type=_variable, metavar="NAME=VALUE")
+    smoke.add_argument("--file", action="append", default=[], help="of the project, copied for the program")
+    smoke.add_argument("--apt", action="append", default=[], metavar="PACKAGE")
+    smoke.add_argument("--assessor", nargs=2, metavar=("FILE", "FUNCTION"))
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
     for command in (package, deployment, record):
         command.add_argument("--project", required=True)
         command.add_argument("--version", required=True, help="the release's")
-    for command in (record, release):
+    for command in (record, release, smoke):
         command.add_argument("--where", required=True, type=Where, choices=list(Where), help="where it runs")
     for command in (package, deployment):
         command.add_argument("--repo", required=True)
@@ -167,10 +199,45 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _exit_code(text: str) -> int | None:
+    return None if text == ANY else int(text)
+
+
+def _variable(text: str) -> tuple[str, str]:
+    name, equals, value = text.partition("=")
+    if not name or not equals:
+        raise ValueError(text)
+    return name, value
+
+
 def work_of(argv: Sequence[str] | None) -> Result[Work]:
     """The work a command line says (without the program's name)."""
     parser = _parser()
-    args = parser.parse_args(argv)
+    said = list(sys.argv[1:] if argv is None else argv)
+    program: list[str] = []
+    if said[:1] == [SMOKE] and COMMAND in said:  # the program's own arguments: not for argparse
+        at = said.index(COMMAND)
+        said, program = said[:at], said[at + 1 :]
+    args = parser.parse_args(said)
+    if args.command == SMOKE:
+        if not program:
+            parser.error(f"{SMOKE}: {COMMAND} and the program to start")
+        return Result.success(
+            SmokeWork(
+                deployment=args.deployment,
+                command=tuple(program),
+                archives=args.archives,
+                project=args.project,
+                where=args.where,
+                exit_code=args.exit_code,
+                timeout=args.timeout,
+                clean_environment=not args.whole_environment,
+                environment=tuple(args.env),
+                files=tuple(args.file),
+                apt=tuple(args.apt),
+                assessor=Assessor(*args.assessor) if args.assessor is not None else None,
+            )
+        )
     if args.command == PROVIDE:
         if args.providers is None:
             parser.error(f"--providers, or {PROVIDERS} in the environment")
@@ -253,6 +320,9 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
             summary = os.environ.get(SUMMARY)
             checked = make_quality(work, token, say, Path(summary) if summary else None)
             return Result.success((), checked.diagnostics) if checked.ok else Result.failure(checked.diagnostics)
+        case SmokeWork():
+            tried = make_smoke(work, token, say)
+            return Result.success((), tried.diagnostics) if tried.ok else Result.failure(tried.diagnostics)
         case PackageWork():
             return make_package(work)
         case DeploymentWork():

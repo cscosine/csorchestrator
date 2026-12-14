@@ -9,7 +9,8 @@ import pytest
 
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import Project
-from csorchestrator.ci.provide_work import PROVIDED, ProvideCode, _inside
+from csorchestrator.ci.archive import inside
+from csorchestrator.ci.provide_work import PROVIDED, ProvideCode
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished, StepOutput
 from csorchestrator.domain.package import Package
@@ -189,11 +190,11 @@ def _member(name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> tarfile
 
 
 def test_an_archive_member_outside_its_folder_is_refused() -> None:
-    assert _inside(_member("lib/libfmt.a"))
-    assert _inside(_member("lib/libfmt.so", tarfile.SYMTYPE, "libfmt.so.12"))
-    assert _inside(_member("lib/a/b", tarfile.SYMTYPE, "../c"))
-    assert not _inside(_member("/etc/passwd"))
-    assert not _inside(_member("../outside"))
-    assert not _inside(_member("lib/x", tarfile.SYMTYPE, "../../outside"))
-    assert not _inside(_member("lib/x", tarfile.SYMTYPE, "/etc/passwd"))
-    assert not _inside(_member("dev", tarfile.CHRTYPE))
+    assert inside(_member("lib/libfmt.a"))
+    assert inside(_member("lib/libfmt.so", tarfile.SYMTYPE, "libfmt.so.12"))
+    assert inside(_member("lib/a/b", tarfile.SYMTYPE, "../c"))
+    assert not inside(_member("/etc/passwd"))
+    assert not inside(_member("../outside"))
+    assert not inside(_member("lib/x", tarfile.SYMTYPE, "../../outside"))
+    assert not inside(_member("lib/x", tarfile.SYMTYPE, "/etc/passwd"))
+    assert not inside(_member("dev", tarfile.CHRTYPE))
