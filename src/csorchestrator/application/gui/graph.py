@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from csorchestrator.application import presentation
 from csorchestrator.application.graph import STANDALONE, Graph, common_line
-from csorchestrator.application.presentation import Tone
+from csorchestrator.application.gui.colours import tone_colour
 from csorchestrator.application.view_model import ViewState
 from csorchestrator.domain.key import StepKey
 
@@ -35,7 +35,6 @@ class GraphView(QGraphicsView):
     def __init__(
         self,
         graph: Graph,
-        colours: Mapping[Tone, QColor | None],
         select: Callable[[str], None],
         parent: QWidget | None = None,
     ) -> None:
@@ -45,7 +44,7 @@ class GraphView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.setScene(QGraphicsScene(self))
-        self._colours, self._select = colours, select
+        self._select = select
         self._font = QFont(self.font())
         self._bold = QFont(self._font)
         self._bold.setBold(True)
@@ -152,7 +151,7 @@ class GraphView(QGraphicsView):
             title, status = presentation.graph_box(node, rows)
             self._names[name].setText(title)
             self._statuses[name].setText(status)
-            colour = self._colours[presentation.node_tone(rows)]
+            colour = tone_colour(presentation.node_tone(rows))
             text = QBrush(colour) if colour is not None else self.palette().text()
             self._names[name].setBrush(text)
             self._statuses[name].setBrush(text)

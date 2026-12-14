@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from csorchestrator.application import presentation
+from csorchestrator.application.gui.colours import text_style
+from csorchestrator.application.presentation import Tone
 from csorchestrator.engine.clean import Kept
 
 
@@ -37,7 +39,7 @@ class DiscardDialog(QDialog):
         column = QVBoxLayout(self)
         warning = QLabel(f"⚠ {presentation.DISCARD_WARNING}")
         warning.setWordWrap(True)
-        warning.setStyleSheet("color: #c0392b; font-weight: bold;")
+        warning.setStyleSheet(text_style(Tone.BAD, bold=True))
         column.addWidget(warning)
 
         rows = QWidget()
@@ -70,7 +72,7 @@ class DiscardDialog(QDialog):
         buttons = QDialogButtonBox()
         self.keep = buttons.addButton(presentation.KEEP_REST, QDialogButtonBox.ButtonRole.AcceptRole)
         self.discard = buttons.addButton(presentation.delete_ticked(0), QDialogButtonBox.ButtonRole.DestructiveRole)
-        self.discard.setStyleSheet("color: #c0392b; font-weight: bold;")
+        self.discard.setStyleSheet(text_style(Tone.BAD, bold=True))
         self.discard.setEnabled(False)
         self.discard.setAutoDefault(False)
         buttons.addButton(presentation.CANCEL_CLEAN, QDialogButtonBox.ButtonRole.RejectRole)

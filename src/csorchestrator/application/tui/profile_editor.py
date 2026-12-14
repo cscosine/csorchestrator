@@ -6,6 +6,7 @@ and forwards the developer's input: every rule and word is the view-model's and 
 from enum import Enum
 from typing import ClassVar
 
+from rich.style import Style
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
@@ -123,7 +124,7 @@ class ProfileEditorScreen(ModalScreen[bool]):
         texts = [
             Text(
                 presentation.recipe_line_text(line),
-                style=STYLES[presentation.recipe_line_tone(line)] + (" reverse" if line.highlighted else ""),
+                style=STYLES[presentation.recipe_line_tone(line)] + Style(reverse=line.highlighted),
             )
             for line in state.recipe
         ]

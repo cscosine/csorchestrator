@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import assert_never
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QAction, QBrush, QCloseEvent, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -44,9 +44,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from csorchestrator.application import presentation
+from csorchestrator.application import palette, presentation
 from csorchestrator.application.checkouts import ChoiceField
-from csorchestrator.application.gui.colours import COLOURS
+from csorchestrator.application.gui.colours import border_style, colour, text_style, tone_colour, use_accent
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.gui.flow import flow_widget
 from csorchestrator.application.gui.graph import GraphView
@@ -268,7 +268,7 @@ class MainWindow(QMainWindow):
         column.addWidget(self.choices)
         column.addWidget(self.log, stretch=2)
 
-        self.graph = GraphView(self.vm.state().graph, COLOURS, self._graph_clicked)
+        self.graph = GraphView(self.vm.state().graph, self._graph_clicked)
         self.steps_tabs = QTabWidget()
         self.steps_tabs.addTab(self.tree, presentation.STEPS_TAB)
         graph_tab = QWidget()
@@ -521,7 +521,7 @@ class MainWindow(QMainWindow):
         item.setText(2, presentation.status_text(row))
         item.setText(3, presentation.duration(row.duration_s))
         item.setToolTip(0, "\n".join([row.title or row.label, *(s.describe() for s in changed)]))
-        colour = COLOURS[presentation.tone(row)]
+        colour = tone_colour(presentation.tone(row))
         for column in range(len(presentation.STEP_COLUMNS)):
             item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
 
@@ -620,7 +620,7 @@ class MainWindow(QMainWindow):
                 if view.enabled:
                     flags |= Qt.ItemFlag.ItemIsUserCheckable
             item.setFlags(flags)
-            colour = COLOURS[presentation.variant_tone(row)]
+            colour = tone_colour(presentation.variant_tone(row))
             for column in range(len(presentation.VARIANT_COLUMNS)):
                 item.setForeground(column, QBrush(colour) if colour is not None else QBrush())
         table.blockSignals(False)
@@ -631,8 +631,7 @@ class MainWindow(QMainWindow):
         state = self.vm.state()
         run = state.run
         self.run_line.setText(presentation.view_line(run, state.viewing))
-        colour = COLOURS[presentation.PHASE_TONES[run.phase]]
-        self.run_line.setStyleSheet(f"color: {colour.name()}" if colour is not None else "")
+        self.run_line.setStyleSheet(text_style(presentation.PHASE_TONES[run.phase]))
         problems = presentation.diagnostic_lines((*run.diagnostics, *run.notices))
         self.run_line.setToolTip("\n".join(problems))
         idle = not self.vm.running and not state.read_only
@@ -684,9 +683,8 @@ class MainWindow(QMainWindow):
         found = presentation.problems(state)
         self.problem_count.setText(presentation.problem_counts(found))
         worst = max((presentation.LEVEL_RANK[p.level] for p in found), default=0)
-        tone = {2: Tone.BAD, 1: Tone.WARNING}.get(worst)
-        colour = COLOURS[tone] if tone is not None else None
-        self.problem_count.setStyleSheet(f"color: {colour.name()}; font-weight: bold" if colour is not None else "")
+        tone = {2: Tone.BAD, 1: Tone.WARNING}.get(worst, Tone.NEUTRAL)
+        self.problem_count.setStyleSheet(text_style(tone, bold=True))
         level = self.problem_filter.currentData()
         shown = presentation.at_least(found, level)
         if not force and tuple(shown) == self._problems_shown:
@@ -708,7 +706,7 @@ class MainWindow(QMainWindow):
                     item = QTreeWidgetItem(step_item, [f"{mark} {problem.message}", problem.source.value, problem.code])
                     item.setData(0, KEY_ROLE, step.key)
                     item.setToolTip(0, presentation.problem_tip(problem))
-                    colour = COLOURS[presentation.LEVEL_TONES[problem.level]]
+                    colour = tone_colour(presentation.LEVEL_TONES[problem.level])
                     if colour is not None:
                         item.setForeground(0, QBrush(colour))
         self.problems.expandAll()
@@ -790,7 +788,7 @@ class MainWindow(QMainWindow):
             for section in secs:
                 head = QTreeWidgetItem(step, [section.title])
                 head.setFirstColumnSpanned(True)
-                head.setForeground(0, QBrush(COLOURS[Tone.MUTED]))
+                head.setForeground(0, QBrush(tone_colour(Tone.MUTED)))
                 for f in section.fields:
                     item = QTreeWidgetItem(head)
                     _fill_field(item, f)
@@ -947,7 +945,7 @@ class MainWindow(QMainWindow):
         cursor = self.log.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         error, plain = QTextCharFormat(), QTextCharFormat()
-        error.setForeground(QBrush(QColor("#c0392b")))
+        error.setForeground(QBrush(colour(palette.RED)))
         for line in lines:
             if not self.log.document().isEmpty():
                 cursor.insertBlock()
@@ -1016,7 +1014,7 @@ class MainWindow(QMainWindow):
         form = self._form()
         for choice, text in self._texts.items():
             pending = form is not None and form.pending(choice, text.text())
-            text.setStyleSheet("border: 2px solid #d68910;" if pending else "")
+            text.setStyleSheet(border_style(palette.ORANGE) if pending else "")
             text.setToolTip(presentation.PENDING_TIP if pending else "")
 
     def _choose_path(self) -> None:
@@ -1273,6 +1271,8 @@ def run_gui(session: Session | None) -> int:
     """The main window of ``session``; none: the start dialog first (cancelled: nothing opened)."""
     own_taskbar_entry()  # before the first window
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if isinstance(app, QApplication):
+        use_accent(app)
     QApplication.setWindowIcon(app_icon())  # of every window and dialog
     if session is None:
         start = StartDialog()
@@ -1298,7 +1298,7 @@ def _fill_field(item: QTreeWidgetItem, f: presentation.Field) -> None:
     item.setData(0, LINE_ROLE, f.line())
     item.setToolTip(1, f.value)
     item.setToolTip(2, f.note)
-    colour = COLOURS[f.tone]
+    colour = tone_colour(f.tone)
     item.setForeground(1, QBrush(colour) if colour is not None else QBrush())
     item.setForeground(2, QBrush(colour) if colour is not None and f.tone is Tone.CHANGED else QBrush())
     for column in (1, 2):
@@ -1319,6 +1319,6 @@ def _fill(box: QComboBox, options: Sequence[tuple[str, Option]], current: Option
     for label, value in options:
         box.addItem(label, value)
     recipe = box.findData(RECIPE_OPTION)
-    box.setItemData(recipe, QBrush(COLOURS[Tone.RECIPE]), Qt.ItemDataRole.ForegroundRole)
+    box.setItemData(recipe, QBrush(tone_colour(Tone.RECIPE)), Qt.ItemDataRole.ForegroundRole)
     box.setCurrentIndex(max(box.findData(current), 0) if current is not None else 0)
     box.blockSignals(False)

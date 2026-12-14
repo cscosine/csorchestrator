@@ -598,6 +598,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - csorchestrator's icon, a conductor with a score: the GUI's windows, the taskbar on Windows and the start dialog, the
   README. Its sources are in `assets/` (two SVGs, the one for small sizes without the score); `assets/render.py`
   renders the PNG files.
+- One palette for the GUI and the TUI (`application/palette.py`): a blue of the cscosine logo's hue for what is
+  selected, a colour per meaning (running, succeeded, failed, warning, changed), each readable on a light and on a dark
+  background. The GUI follows the desktop; the TUI has a dark and a light theme of its own (`ctrl+p` to change).
 
 ## v0.1.5 (2026-12-02)
 

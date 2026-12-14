@@ -21,9 +21,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from csorchestrator.application import presentation
-from csorchestrator.application.gui.colours import COLOURS
+from csorchestrator.application import palette, presentation
+from csorchestrator.application.gui.colours import colour as colour_of
+from csorchestrator.application.gui.colours import text_style, tone_colour
 from csorchestrator.application.gui.flow import flow_widget
+from csorchestrator.application.presentation import Tone
 from csorchestrator.application.profile_editor import EditorState, ProfileEditor, ProfileLine, Toggle
 from csorchestrator.application.view_model import Confirm, Discard, Done, Refused, Request, Started
 from csorchestrator.domain.configuration import Configuration
@@ -89,7 +91,7 @@ class ProfileEditorDialog(QDialog):
         self.problems = QLabel()
         self.problems.setWordWrap(True)
         self.problems.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.problems.setStyleSheet("color: #c0392b;")
+        self.problems.setStyleSheet(text_style(Tone.BAD))
         column.addWidget(self.problems)
         answers = QHBoxLayout()
         self.status = QLabel()
@@ -122,7 +124,7 @@ class ProfileEditorDialog(QDialog):
                 (
                     line.target,
                     presentation.recipe_line_text(line),
-                    COLOURS[presentation.recipe_line_tone(line)],
+                    tone_colour(presentation.recipe_line_tone(line)),
                     line.highlighted,
                     line.target is not None,
                 )
@@ -143,7 +145,7 @@ class ProfileEditorDialog(QDialog):
                 (
                     (line.selection, line.line.target if line.line is not None else None),
                     presentation.profile_line_text(state, line),
-                    COLOURS[presentation.profile_line_tone(line)],
+                    tone_colour(presentation.profile_line_tone(line)),
                     False,
                     True,
                 )
@@ -311,7 +313,7 @@ def _fill(widget: QListWidget, rows: list[Row]) -> None:
         if item.text() != text:
             item.setText(text)
         item.setForeground(QBrush(colour) if colour is not None else QBrush())
-        item.setBackground(QBrush(QColor("#d6eaf8")) if highlighted else QBrush())
+        item.setBackground(QBrush(colour_of(palette.HIGHLIGHT)) if highlighted else QBrush())
         if not enabled:
             item.setFlags(Qt.ItemFlag.NoItemFlags)
     widget.blockSignals(False)

@@ -30,7 +30,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Footer, Header, Input, RichLog, Select, Static, Tree
 from textual.widgets.tree import TreeNode as UiNode
 
-from csorchestrator.application import presentation
+from csorchestrator.application import palette, presentation
 from csorchestrator.application.checkouts import ChoiceField
 from csorchestrator.application.graph import common_line
 from csorchestrator.application.presentation import Tone
@@ -40,7 +40,7 @@ from csorchestrator.application.tui.dialogs import ConfirmScreen, MoveTo, NameSc
 from csorchestrator.application.tui.discard import DiscardScreen
 from csorchestrator.application.tui.profile_editor import ProfileEditorScreen
 from csorchestrator.application.tui.start import StartApp
-from csorchestrator.application.tui.styles import STYLES
+from csorchestrator.application.tui.styles import STYLES, use_palette
 from csorchestrator.application.view_model import (
     LOG_LINES,
     RECIPE_OPTION,
@@ -238,7 +238,7 @@ class CsorchestratorTui(App[bool]):
     .choice-row Select, .choice-row Input { width: 2fr; }
     .choice-row Checkbox { width: auto; margin-left: 1; }
     .choice-note { width: 1fr; padding-left: 1; color: $text-muted; text-style: italic; }
-    .choice-note.changed { color: magenta; text-style: bold; }
+    .choice-note.changed { color: $changed; text-style: bold; }
     #choices-reset { height: auto; }
     #choices-reset Button { margin-right: 1; }
     Input.pending { background: $warning 40%; }
@@ -267,8 +267,13 @@ class CsorchestratorTui(App[bool]):
     class Changed(Message):
         """The view-model has changes to take."""
 
+    def get_theme_variable_defaults(self) -> dict[str, str]:
+        """``$changed``: a tone Textual's themes have no name for."""
+        return {"changed": palette.PURPLE.on(dark=self.current_theme.dark)}
+
     def __init__(self, session: Session) -> None:
         super().__init__()
+        use_palette(self)
         self.session = session
         self.vm = RunViewModel(session, wake=self._wake)
         self._step_nodes: dict[StepKey, UiNode[Keys]] = {}
@@ -823,7 +828,7 @@ class CsorchestratorTui(App[bool]):
     def _write_log(self, lines: tuple[LogLine, ...], prefix: str) -> None:
         log = self.query_one("#log", RichLog)
         for line in lines:
-            log.write(Text(prefix + line.text, style="red" if line.stream is Stream.STDERR else ""))
+            log.write(Text(prefix + line.text, style=Style(color="red") if line.stream is Stream.STDERR else ""))
 
     def _handle(self, request: Request) -> None:
         match request:
@@ -913,7 +918,7 @@ class CsorchestratorTui(App[bool]):
         selected = set(self.selected)
         text = Text()
         for line in lines:
-            style = Style.parse(STYLES[line.tone] or "none") + Style(reverse=bool(selected & set(line.keys)))
+            style = STYLES[line.tone] + Style(reverse=bool(selected & set(line.keys)))
             text.append(f"{line.layer:>2}  ")
             text.append(line.text, style=style)
             text.append(f"  {line.needs}".rstrip() + "\n", style=STYLES[Tone.MUTED])

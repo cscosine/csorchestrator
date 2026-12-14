@@ -178,6 +178,7 @@ source_modules = [
     "csorchestrator.application.session",
     "csorchestrator.application.view_model",
     "csorchestrator.application.presentation",
+    "csorchestrator.application.palette",
     "csorchestrator.application.recipe_file",
     "csorchestrator.application.gui",
 ]
@@ -193,6 +194,7 @@ source_modules = [
     "csorchestrator.application.session",
     "csorchestrator.application.view_model",
     "csorchestrator.application.presentation",
+    "csorchestrator.application.palette",
     "csorchestrator.application.recipe_file",
     "csorchestrator.application.tui",
 ]

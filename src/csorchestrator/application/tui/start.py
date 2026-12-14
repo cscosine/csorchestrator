@@ -16,7 +16,7 @@ from textual.widgets.option_list import Option
 from csorchestrator.application import presentation
 from csorchestrator.application.opening import Opened
 from csorchestrator.application.start import StartModel
-from csorchestrator.application.tui.styles import STYLES
+from csorchestrator.application.tui.styles import STYLES, use_palette
 
 
 class StartApp(App[Opened | None]):
@@ -38,6 +38,7 @@ class StartApp(App[Opened | None]):
 
     def __init__(self) -> None:
         super().__init__()
+        use_palette(self)
         self.model = StartModel()
 
     def compose(self) -> ComposeResult:

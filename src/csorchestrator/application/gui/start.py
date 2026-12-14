@@ -21,9 +21,10 @@ from PySide6.QtWidgets import (
 )
 
 from csorchestrator.application import presentation
-from csorchestrator.application.gui.colours import COLOURS
+from csorchestrator.application.gui.colours import text_style, tone_colour
 from csorchestrator.application.gui.icon import app_icon
 from csorchestrator.application.opening import Opened
+from csorchestrator.application.presentation import Tone
 from csorchestrator.application.start import StartModel
 
 ICON_SIZE = 64
@@ -81,7 +82,7 @@ class StartDialog(QDialog):
         column.addLayout(others)
         self.problems = QLabel()
         self.problems.setWordWrap(True)
-        self.problems.setStyleSheet("color: #c0392b;")
+        self.problems.setStyleSheet(text_style(Tone.BAD))
         self.problems.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # never widens it
         column.addWidget(self.problems)
         self._draw()
@@ -96,7 +97,7 @@ class StartDialog(QDialog):
             self.recent.addItem(placeholder)
         for row in state.recent:
             item = QListWidgetItem(presentation.recent_line(row))
-            colour = COLOURS[presentation.recent_tone(row)]
+            colour = tone_colour(presentation.recent_tone(row))
             if colour is not None:
                 item.setForeground(QBrush(colour))
             self.recent.addItem(item)
