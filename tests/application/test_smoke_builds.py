@@ -92,7 +92,7 @@ def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
     for profile in ("all", "smoke"):
         arguments = ["--workspace", str(tmp_path / "ws"), "run", "-p", profile]
         assert main(arguments, recipe=recipe, script=project / "smoke.py", out=out, err=out) == 0, out.getvalue()
-        assert ("assessed by says_the_chain" in out.getvalue()) is (profile == "smoke")  # on request
+        assert ("assessed: says_the_chain" in out.getvalue()) is (profile == "smoke")  # on request
     stem = f"smoke-1.0.0-smokeApp-app-release-{variant.name}"
     shutil.unpack_archive(tmp_path / "ws/release/smoke-1.0.0" / f"{stem}.tar.gz", tmp_path / "elsewhere")
     ran = subprocess.run([tmp_path / "elsewhere" / stem / "bin/smokeApp"], capture_output=True, text=True, check=True)

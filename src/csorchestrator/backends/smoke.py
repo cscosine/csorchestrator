@@ -23,7 +23,7 @@ def smoke_work(
     step: SmokeStep, workspace: Path | PurePosixPath, project: Path | PurePosixPath, where: Where
 ) -> SmokeWork:
     assert step.variant is not None  # the project API made it in one
-    test = step.test
+    test, needs = step.test, step.test.needs
     return SmokeWork(
         deployment=step.deployment.name,
         command=step.command,
@@ -33,10 +33,12 @@ def smoke_work(
         exit_code=test.exit_code,
         timeout=test.timeout,
         clean_environment=test.clean_environment,
-        environment=test.environment,
-        files=test.files,
-        apt=test.apt,
-        assessor=test.assessor,
+        environment=(*needs.environment, *(needs.runner_environment if where is Where.GITHUB else ())),
+        files=needs.files,
+        apt=needs.apt,
+        display=needs.display,
+        software_opengl=needs.software_opengl,
+        assessors=test.assessors,
     )
 
 

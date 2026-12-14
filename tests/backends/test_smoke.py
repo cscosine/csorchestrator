@@ -19,8 +19,10 @@ from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import DeploymentOf, Project, ProjectError, StandardProfile, standard_profiles
 from csorchestrator.application.generate import generate_github
 from csorchestrator.application.session import Session
+from csorchestrator.backends.smoke import smoke_work
+from csorchestrator.ci import mesa
 from csorchestrator.ci import smoke_work as smoke
-from csorchestrator.ci.command_line import main
+from csorchestrator.ci.command_line import main, words
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.smoke_work import SmokeCode, SmokeWork, clean_environment, make_smoke, system_requirements
 from csorchestrator.domain.configuration import Configuration
@@ -38,7 +40,18 @@ from csorchestrator.engine.executor import Executor
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import RELEASE, CsCMake
-from csorchestrator.toolbox.smoke import apt, env, files
+from csorchestrator.toolbox.smoke import (
+    apt,
+    display,
+    env,
+    file_written,
+    files,
+    opengl,
+    output_has,
+    qt_gui,
+    runner_env,
+    software_opengl,
+)
 from tests.backends.test_local_release import CLANG, LINUX
 from tests.ci.test_deployment_work import says
 
@@ -48,13 +61,16 @@ WINDOWS = cscmake.variant(
 SMOKE = next(p for p in standard_profiles() if p.name == StandardProfile.SMOKE)
 posix = pytest.mark.skipif(sys.platform == "win32", reason="the program is a shell script")
 ASSESSORS = """
-from csorchestrator.ci.smoke import SmokeRun
+from csorchestrator.ci.smoke import SmokeRun, exit_code, opengl
 
 def solved(run: SmokeRun) -> list[str]:
     written = run.out / "result.txt"
     if not written.is_file():
         return ["result.txt not written"]
     return [] if written.read_text() == "42" else [f"found {written.read_text()}", f"in {run.configuration.name}"]
+
+def called_together(run: SmokeRun) -> list[str]:
+    return [*exit_code(run, 3), *opengl(run, 3, 3)]
 
 def raises(run):
     raise RuntimeError("a bug")
@@ -108,8 +124,25 @@ def test_requirements_combine_in_any_nesting() -> None:
     _, app = _project()
     app.smoke("bin/app", requires=(mine(), env(THREADS="2", CONFIG="{files}/c.json"), apt("xvfb"), apt("xvfb")))
     (test,) = app.tests
-    assert dict(test.environment) == {"CONFIG": "{files}/c.json", "THREADS": "2"}
-    assert (test.files, test.apt) == (("tests/c.json",), ("xvfb",))
+    assert dict(test.needs.environment) == {"CONFIG": "{files}/c.json", "THREADS": "2"}
+    assert (test.needs.files, test.needs.apt) == (("tests/c.json",), ("xvfb",))
+
+
+def test_a_gui_of_qt_is_a_tuple_of_requirements() -> None:
+    _, app = _project()
+    app.smoke("bin/app", requires=(qt_gui(), env(MINE="1"), display()))
+    needs = app.tests[0].needs
+    assert needs.display and needs.software_opengl == "opengl32sw.dll"
+    assert dict(needs.environment) == {"QT_FORCE_STDERR_LOGGING": "1", "MINE": "1"}
+    assert dict(needs.runner_environment) == {"QT_OPENGL": "software", "GALLIUM_DRIVER": "llvmpipe"}
+    app.smoke("bin/app", name="both", requires=(runner_env(A="1"), env(A="1")))
+    assert (app.tests[1].needs.environment, app.tests[1].needs.runner_environment) == ((("A", "1"),), ())
+
+
+def test_one_assessor_or_several() -> None:
+    _, app = _project()
+    app.smoke("bin/app", assessor=opengl(3, 3)).smoke("bin/app", name="b", assessor=[output_has("a"), opengl(3, 3)])
+    assert [len(t.assessors) for t in app.tests] == [1, 2]
 
 
 @pytest.mark.parametrize(
@@ -124,6 +157,10 @@ def test_requirements_combine_in_any_nesting() -> None:
         ("bin/app", {"on": {Host.WINDOWS: ()}}, "'' is not a program of the deployment"),
         ("bin/app", {"timeout": 0}, "timeout 0"),
         ("bin/app", {"name": "a b"}, "name 'a b'"),
+        ("bin/app", {"requires": (env(A="1"), runner_env(A="2"))}, "two values of A"),
+        ("bin/app", {"requires": (qt_gui(), software_opengl())}, "two libraries of the software OpenGL"),
+        ("bin/app", {"requires": software_opengl("../a.dll")}, "'../a.dll' is not the name of a library"),
+        ("bin/app", {"assessor": file_written("../x")}, "'../x' is not a file of {out}"),
     ],
 )
 def test_a_mistake_in_the_recipe(program: str, more: dict[str, Any], said: str) -> None:
@@ -255,7 +292,7 @@ def test_a_program_that_does_not_end(tmp_path: Path) -> None:
     ],
 )
 def test_an_assessor(tmp_path: Path, script: str, function: str, codes: list[str], said: str) -> None:
-    done = Tried(tmp_path, script).run(assessor=Assessor("tests/assess.py", function))
+    done = Tried(tmp_path, script).run(assessors=(Assessor("tests/assess.py", function),))
     assert _codes(done.diagnostics) == codes and (not said or said in done.errors[0].message)
 
 
@@ -263,10 +300,130 @@ def test_an_assessor(tmp_path: Path, script: str, function: str, codes: list[str
 def test_an_assessor_after_the_exit_code_only(tmp_path: Path) -> None:
     tried = Tried(tmp_path, "exit 1")
     assessor = Assessor("tests/assess.py", "solved")
-    assert _codes(tried.run(assessor=assessor).errors) == [SmokeCode.EXIT_CODE]
-    assert _codes(tried.run(assessor=assessor, exit_code=None).errors) == [SmokeCode.ASSESSED]
+    assert _codes(tried.run(assessors=(assessor,)).errors) == [SmokeCode.EXIT_CODE]
+    assert _codes(tried.run(assessors=(assessor,), exit_code=None).errors) == [SmokeCode.ASSESSED]
     (tried.project / "tests/assess.py").write_text("import no_such_module")
-    assert "ModuleNotFoundError" in tried.run(assessor=assessor).errors[0].message
+    assert "ModuleNotFoundError" in tried.run(assessors=(assessor,)).errors[0].message
+
+
+@posix
+@pytest.mark.parametrize(
+    ("script", "said"),
+    [
+        ("echo ready, OpenGL 4.5; echo 1 > a.txt", []),
+        (
+            "echo OpenGL 4.5, then OpenGL 2.1; touch a.txt",
+            ["'ready' is not in the output", "a.txt is empty", "OpenGL 2.1, expected 3.3 or later"],
+        ),
+        (
+            "echo ready, 1 OpenGL view",
+            ["a.txt not written", "no version of OpenGL in the output (as: OpenGL 4.5)"],
+        ),
+    ],
+)
+def test_the_common_assessors_are_all_asked(tmp_path: Path, script: str, said: list[str]) -> None:
+    tried = Tried(tmp_path, script)
+    done = tried.run(assessors=(output_has("ready"), file_written("a.txt"), opengl(3, 3)))
+    assert [d.message for d in done.errors] == [f"app (release): {text}" for text in said]
+    passed = "passed, exit code 0; assessed: output has 'ready', a.txt written, OpenGL 3.3 or later"
+    assert any(line.endswith(passed) for line in tried.lines) is (not said)
+
+
+@posix
+def test_the_common_assessors_called_in_one_of_the_project(tmp_path: Path) -> None:
+    mine = (Assessor("tests/assess.py", "called_together"),)
+    assert Tried(tmp_path / "a", "echo OpenGL 3.3; exit 3").run(assessors=mine, exit_code=None).ok
+    failed = Tried(tmp_path / "b", "echo OpenGL 3.2").run(assessors=mine, exit_code=None)
+    assert [d.message.partition(": ")[2] for d in failed.errors] == [
+        "exit code 0, expected 3",
+        "OpenGL 3.2, expected 3.3 or later",
+    ]
+
+
+# --- a screen, the software OpenGL
+
+
+@posix
+def test_a_screen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session's; without one a virtual X server, always on a runner, where it is installed."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    xvfb = tools / "xvfb-run"
+    xvfb.write_text('#!/bin/sh\n[ "$1" = -a ] && shift\necho virtual\n"$@"\n')
+    xvfb.chmod(0o755)
+    tried = Tried(tmp_path, "echo started")
+    monkeypatch.setattr(smoke, "this_host", lambda: Host.LINUX)
+    monkeypatch.setattr(smoke, "installed", lambda: frozenset())
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    monkeypatch.setenv("DISPLAY", ":7")
+    assert tried.run(display=True).ok and "virtual" not in tried.lines
+
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    tried.lines.clear()
+    none = tried.run(display=True)
+    assert _codes(none.errors) == [SmokeCode.DISPLAY] and "started" not in tried.lines
+    assert "sudo apt-get install -y xvfb xauth" in (none.errors[0].hint or "")
+    assert tried.run().ok  # it asks for none
+
+    monkeypatch.setattr(shutil, "which", lambda name: str(xvfb))
+    tried.lines.clear()
+    assert tried.run(display=True).ok and "virtual" in tried.lines
+
+    asked: list[str] = []
+
+    def install(wanted: Sequence[Any], token: object, say: object) -> Result[None]:
+        asked.extend(p.name for p in wanted)
+        return Result.success(None)
+
+    monkeypatch.setattr(smoke, "install", install)
+    monkeypatch.setattr(smoke, "clean_environment", lambda: {"PATH": f"{tools}:/usr/bin:/bin"})
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("DISPLAY", ":7")
+    tried.lines.clear()
+    assert tried.run(display=True, where=Where.GITHUB).ok
+    assert asked == ["xvfb", "xauth"] and "virtual" in tried.lines
+
+
+@posix
+def test_a_crash_on_a_virtual_screen_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke, "_screen", lambda work: Result.success(("/bin/sh", "-c", '"$@"; exit $?', "sh")))
+    failed = Tried(tmp_path, "kill -SEGV $$").run(display=True)
+    assert "exit code 139 (SIGSEGV), expected 0" in failed.errors[0].message
+
+
+@posix
+def test_the_software_opengl_is_next_to_the_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a Windows runner only; the deployment's own library is left."""
+    made = tmp_path / "mesa"
+    made.mkdir()
+    for name in (mesa.OPENGL, mesa.GALLIUM):
+        (made / name).write_text(f"mesa {name}")
+    monkeypatch.setattr(smoke, "fetch", lambda token, say: Result.success(made))
+    tried = Tried(tmp_path, 'cd "$(dirname "$0")"; for f in *.dll; do echo "$f: $(cat "$f")"; done')
+    wanted: dict[str, Any] = {"software_opengl": "opengl32sw.dll", "where": Where.GITHUB}
+    added = "opengl32sw.dll: mesa opengl32.dll"
+    for host, where, there in (
+        (Host.WINDOWS, Where.GITHUB, True),
+        (Host.WINDOWS, Where.LOCAL, False),
+        (Host.LINUX, Where.GITHUB, False),
+    ):
+        monkeypatch.setattr(smoke, "this_host", lambda host=host: host)
+        tried.lines.clear()
+        assert tried.run(**{**wanted, "where": where}).ok
+        assert (added in tried.lines) is there
+        assert ("libgallium_wgl.dll: mesa libgallium_wgl.dll" in tried.lines) is there
+
+    monkeypatch.setattr(smoke, "this_host", lambda: Host.WINDOWS)
+    (tried.deploy / "app-Release/bin/opengl32sw.dll").write_text("its own")
+    tried.lines.clear()
+    assert tried.run(**wanted).ok and "opengl32sw.dll: its own" in tried.lines
+
+    monkeypatch.setattr(
+        smoke, "fetch", lambda token, say: Result.failure([Diagnostic.error(mesa.MesaCode.DOWNLOAD, "no network")])
+    )
+    assert _codes(tried.run(**wanted).errors) == [mesa.MesaCode.DOWNLOAD]
 
 
 @posix
@@ -357,7 +514,7 @@ def test_the_profile_smoke_here(tmp_path: Path) -> None:
     plan = make_plan(only_linux, SMOKE).value
     assert plan is not None
     events = _local(plan, workspace, project)
-    assert sum("app (release): passed, exit code 0, assessed by solved" in e for e in events) == 2
+    assert sum("app (release): passed, exit code 0; assessed: solved" in e for e in events) == 2
 
     (project / "tests/assess.py").unlink()
     events = _local(plan, workspace, project)
@@ -392,13 +549,25 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     out = io.StringIO()
     for wanted in ("deployment", "smoke"):
         line = next(c for c in found if f"csorchestrator-ci {wanted}" in c)
-        words = shlex.split(line.replace("${{ matrix.variant }}", LINUX.name))[1:]
-        assert main(words, out=out, err=out) == 0, out.getvalue()
-    assert "assessed by solved" in out.getvalue() and "/a b" in out.getvalue()
+        said = shlex.split(line.replace("${{ matrix.variant }}", LINUX.name))[1:]
+        assert main(said, out=out, err=out) == 0, out.getvalue()
+    assert "assessed: solved" in out.getvalue() and "/a b" in out.getvalue()
 
     os.remove(project / "tests/assess.py")
     refused = generate_github(session, "all", "1.0.0")
     assert SmokeCode.PROJECT_FILE in _codes(refused.errors)
+
+
+def test_a_gui_test_on_a_runner_and_here() -> None:
+    """The variables for a runner in its command only."""
+    p, app = _project()
+    app.smoke("bin/app", requires=qt_gui(), assessor=opengl(3, 3))
+    step = next(s for s in p.steps() if isinstance(s, SmokeStep))
+    github, local = (words(smoke_work(step, Path("ws"), Path("p"), where)) for where in (Where.GITHUB, Where.LOCAL))
+    assert "--env=QT_OPENGL=software" in github and "--env=QT_OPENGL=software" not in local
+    for command in (github, local):
+        assert "--display" in command and "--env=QT_FORCE_STDERR_LOGGING=1" in command
+        assert command[command.index("--expect-opengl") + 1 :][:2] == ["3", "3"]
 
 
 def test_a_step_of_the_recipe_is_data() -> None:

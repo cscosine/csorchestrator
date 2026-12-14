@@ -68,7 +68,7 @@ from csorchestrator.domain.quality import Check, can_check, workflow_variant
 from csorchestrator.domain.quality_step import QUALITY_PREFIX, QualityStep
 from csorchestrator.domain.release import expected_release, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.domain.smoke import TIMEOUT, Assessor, Requires, SmokeTest, combined, flat, problem_of
+from csorchestrator.domain.smoke import TIMEOUT, AnyAssessor, Requires, SmokeTest, combined, flat, problem_of
 from csorchestrator.domain.smoke_step import SmokeStep, smoke_id
 from csorchestrator.domain.step import Step
 from csorchestrator.domain.system import ANY, On, SystemNeed, each_once, is_apt_name, needed_by
@@ -188,7 +188,7 @@ class DeploymentOf:
         *arguments: str,
         name: str | None = None,
         requires: Requires = (),
-        assessor: Assessor | None = None,
+        assessor: AnyAssessor | Sequence[AnyAssessor] = (),
         exit_code: int | None = 0,
         timeout: float = TIMEOUT,
         on: Mapping[Host, Sequence[str] | None] | None = None,
@@ -199,15 +199,16 @@ class DeploymentOf:
         arguments, ``{folder}`` is the deployment, ``{files}`` the project's files it requires, ``{out}`` an empty
         folder, the one it is started in.
 
-        It passes when it ends within ``timeout`` seconds with ``exit_code`` (``None``: any), and ``assessor`` finds
-        nothing wrong. ``requires``: what it needs beside the deployment (``toolbox.smoke``), one or several. ``on``:
+        It passes when it ends within ``timeout`` seconds with ``exit_code`` (``None``: any), and ``assessor``, one or
+        several, finds nothing wrong. ``requires``: what it needs beside the deployment, one or several. Both:
+        ``toolbox.smoke``. ``on``:
         another program and arguments on a system, or ``None``: not run there. ``clean_environment``: without the
         caller's variables. ``name``: needed from the second test on.
 
         In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
         where = f"{self.deployment.repo}: smoke test of {self.deployment.name}"
         try:
-            environment, files, apt = combined(flat(requires))
+            needs = combined(flat(requires))
         except ValueError as e:
             raise ProjectError(f"{where}: {e}") from None
         test = SmokeTest(
@@ -217,10 +218,8 @@ class DeploymentOf:
             exit_code=exit_code,
             timeout=timeout,
             clean_environment=clean_environment,
-            environment=tuple(environment.items()),
-            files=files,
-            apt=apt,
-            assessor=assessor,
+            needs=needs,
+            assessors=tuple(assessor) if isinstance(assessor, Sequence) else (assessor,),
         )
         problem = problem_of(test)
         if problem is not None:

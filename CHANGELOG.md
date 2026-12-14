@@ -584,6 +584,11 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - In a generated workflow always (`csorchestrator-ci smoke`), after the variant's archives are uploaded: a failure
     fails the job, so the release. On a developer's machine on request: the standard profile `smoke` makes the archives
     and runs the tests.
+- D3, a GUI in a smoke test, and common assessors (`toolbox.smoke`). Requirements: `display()` (the session's screen; a
+  virtual X server on a Linux runner or without a session), `software_opengl(library)` (Mesa's next to the program, on a
+  Windows runner), `runner_env(...)` (variables on GitHub only), and `qt_gui()`, made of them. Assessors without a file of
+  the project: `output_has(text)`, `file_written(name)`, `opengl(major, minor)`; `assessor=` takes one or several, all
+  asked. `csorchestrator.ci.smoke` has the same checks, and `exit_code`, for an assessor of the project to call.
 
 ## v0.1.5 (2026-12-02)
 

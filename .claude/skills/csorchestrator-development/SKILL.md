@@ -129,10 +129,13 @@ foundation    file system, git, hashing, processes
   workflow steps run after a failure.
 - The smoke tests of a deployment (`domain.smoke.SmokeTest`, `DeploymentOf.smoke`): a `SmokeStep` each, in every variant
   whose system has a program to start; `on_request`, as the quality checks. What a run needs is a `Requirement`
-  (`Env`, `Files`, `Apt`: data, combined in `domain.smoke.combined`; made by `toolbox.smoke`): a framework's is a helper
-  returning a tuple of them, never an option of `smoke()`. `ci.smoke_work.make_smoke` is the work, the same locally and
+  (`Env`, `Files`, `Apt`, `Display`, `SoftwareOpenGL`: data, combined in `domain.smoke.combined`; made by
+  `toolbox.smoke`): a framework's is a helper returning a tuple of them, never an option of `smoke()`. `ci.smoke_work.make_smoke` is the work, the same locally and
   on a runner (`backends.smoke`), of the archives the deployment's step made. An assessor is the project's code: loaded
-  from its own file, every exception of it a diagnostic.
+  from its own file, every exception of it a diagnostic. A common one is data too (`OutputHas`, `FileWritten`, `OpenGL`),
+  its check a function of `ci.smoke`: a new one is a kind in `domain.smoke.AnyAssessor`, its function, its option of
+  `csorchestrator-ci smoke` and its maker in `toolbox.smoke`. Mesa for the Windows runners: `ci.mesa` (a new version with
+  its sha256).
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

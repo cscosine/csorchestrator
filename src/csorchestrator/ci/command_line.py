@@ -19,7 +19,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
-from typing import TextIO, assert_never
+from typing import Any, TextIO, assert_never
 
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.provide_work import ProvideWork, make_provide
@@ -43,7 +43,7 @@ from csorchestrator.domain.providing import wanted_data, wanted_from_data
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.release import Where, expected_data, expected_from_data
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.smoke import Assessor
+from csorchestrator.domain.smoke import AnyAssessor, Assessor, FileWritten, OpenGL, OutputHas
 from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
@@ -100,8 +100,22 @@ def words(work: Work) -> list[str]:
                 found += ["--file", file]
             for package in work.apt:
                 found += ["--apt", package]
-            if work.assessor is not None:
-                found += ["--assessor", work.assessor.file, work.assessor.function]
+            if work.display:
+                found += ["--display"]
+            if work.software_opengl is not None:
+                found += ["--software-opengl", work.software_opengl]
+            for assessor in work.assessors:
+                match assessor:
+                    case Assessor(file, function):
+                        found += ["--assessor", file, function]
+                    case OutputHas(text):
+                        found += [f"--expect-output={text}"]
+                    case FileWritten(name):
+                        found += [f"--expect-file={name}"]
+                    case OpenGL(major, minor):
+                        found += ["--expect-opengl", str(major), str(minor)]
+                    case _:  # pragma: no cover - mypy proves every kind is matched
+                        assert_never(assessor)
             found += [COMMAND, *work.command]
         case RecordWork():
             found = [RECORD, "--where", work.where.value, "--project", work.project, "--version", work.version]
@@ -164,7 +178,13 @@ def _parser() -> argparse.ArgumentParser:
     smoke.add_argument("--env", action="append", default=[], type=_variable, metavar="NAME=VALUE")
     smoke.add_argument("--file", action="append", default=[], help="of the project, copied for the program")
     smoke.add_argument("--apt", action="append", default=[], metavar="PACKAGE")
-    smoke.add_argument("--assessor", nargs=2, metavar=("FILE", "FUNCTION"))
+    smoke.add_argument("--display", action="store_true", help="on a screen, a virtual one without a session")
+    smoke.add_argument("--software-opengl", metavar="LIBRARY", help="Mesa's, under this name, on a Windows runner")
+    smoke.set_defaults(assessors=())
+    smoke.add_argument("--assessor", nargs=2, metavar=("FILE", "FUNCTION"), action=_Assessors, make=Assessor)
+    smoke.add_argument("--expect-output", nargs=1, metavar="TEXT", action=_Assessors, make=OutputHas)
+    smoke.add_argument("--expect-file", nargs=1, metavar="NAME", action=_Assessors, make=FileWritten)
+    smoke.add_argument("--expect-opengl", nargs=2, type=int, metavar=("MAJOR", "MINOR"), action=_Assessors, make=OpenGL)
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
     for command in (package, deployment, record):
@@ -197,6 +217,17 @@ def _parser() -> argparse.ArgumentParser:
     release.add_argument("--parts", required=True, type=PurePosixPath, help="the folder of the variants' parts")
     release.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
     return parser
+
+
+class _Assessors(argparse.Action):
+    """The options that say an assessor, each made of its values: in one list, in the order said."""
+
+    def __init__(self, *, make: Callable[..., AnyAssessor], **more: Any) -> None:
+        super().__init__(**{**more, "dest": "assessors", "default": argparse.SUPPRESS})
+        self._make = make
+
+    def __call__(self, _: object, namespace: argparse.Namespace, values: Any, option: str | None = None) -> None:
+        namespace.assessors = (*namespace.assessors, self._make(*values))
 
 
 def _exit_code(text: str) -> int | None:
@@ -235,7 +266,9 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 environment=tuple(args.env),
                 files=tuple(args.file),
                 apt=tuple(args.apt),
-                assessor=Assessor(*args.assessor) if args.assessor is not None else None,
+                display=args.display,
+                software_opengl=args.software_opengl,
+                assessors=args.assessors,
             )
         )
     if args.command == PROVIDE:

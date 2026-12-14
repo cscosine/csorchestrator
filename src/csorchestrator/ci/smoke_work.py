@@ -2,9 +2,9 @@
 
 Of the archives its deployment step made, one per configuration: each extracted in a temporary folder outside the
 workspace (the archive is whole, the deployment runs once moved), the program started in an empty folder with a clean
-environment, then its exit code and the project's assessor. Every configuration runs, even after one that failed. What
+environment, then its exit code and the assessors. Every configuration runs, even after one that failed. What
 the deployment needs of the system (``system-requirements.txt``) is installed on a runner; on a developer's machine it
-is looked for, and nothing is installed."""
+is looked for, and nothing is installed. A screen and the software OpenGL: ``_screen``, ``ci.mesa``."""
 
 import contextlib
 import importlib.util
@@ -21,16 +21,25 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePath
 from types import ModuleType
-from typing import Any
+from typing import Any, assert_never
 
 from csorchestrator.ci.archive import extract
-from csorchestrator.ci.smoke import SmokeRun
+from csorchestrator.ci.mesa import GALLIUM, OPENGL, fetch
+from csorchestrator.ci.smoke import SmokeRun, file_written, opengl, output_has
 from csorchestrator.ci.system_work import install, install_command, installed, missing
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.platform import Host
 from csorchestrator.domain.release import DEPLOYMENT_SUFFIX, DeploymentBuilt, Where, deployment_from_data
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.smoke import Assessor, Placeholder
+from csorchestrator.domain.smoke import (
+    AnyAssessor,
+    Assessor,
+    FileWritten,
+    OpenGL,
+    OutputHas,
+    Placeholder,
+    assessor_files,
+)
 from csorchestrator.domain.system import SystemPackage, each_once, is_apt_name
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.process import Stopped, run_process
@@ -41,6 +50,10 @@ REQUIREMENTS_FILE = "system-requirements.txt"
 _APT_INSTALL = "apt install "
 KEPT = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "LC_ALL")
 """Of the caller's environment, in a clean one: the display and the locale."""
+XVFB, XVFB_PACKAGES = "xvfb-run", ("xvfb", "xauth")
+"""The virtual X server for one program: ``-a`` takes a display that is free."""
+SIGNALLED = 128
+"""And the signal: the exit code a shell (``xvfb-run``) gives for a program ended by one."""
 Check = Callable[[SmokeRun], object]
 Say = Callable[[str], object]
 
@@ -55,6 +68,7 @@ class SmokeCode(StrEnum):
     EXIT_CODE = "smoke.exit-code"
     TIMEOUT = "smoke.timeout"
     ASSESSED = "smoke.assessed"
+    DISPLAY = "smoke.display"
     STOPPED = "smoke.stopped"
 
 
@@ -75,7 +89,19 @@ class SmokeWork:
     environment: tuple[tuple[str, str], ...] = ()
     files: tuple[str, ...] = ()
     apt: tuple[str, ...] = ()
-    assessor: Assessor | None = None
+    display: bool = False
+    software_opengl: str | None = None
+    assessors: tuple[AnyAssessor, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Ready:
+    """What is the same for every configuration: the assessors with their functions, the words before the program
+    (its screen) and the folder of Mesa."""
+
+    checks: tuple[tuple[AnyAssessor, Check], ...]
+    screen: tuple[str, ...]
+    mesa: Path | None
 
 
 def this_host() -> Host:
@@ -83,31 +109,62 @@ def this_host() -> Host:
 
 
 def make_smoke(work: SmokeWork, token: CancellationToken, say: Say) -> Result[None]:
-    lacking = project_files_missing(
-        Path(work.project), (*work.files, *((work.assessor.file,) if work.assessor else ()))
-    )
+    lacking = project_files_missing(Path(work.project), (*work.files, *assessor_files(work.assessors)))
     if lacking:
         return Result.failure(lacking)
-    check: Check | None = None
-    if work.assessor is not None:
-        loaded = load_assessor(Path(work.project), work.assessor)
-        if loaded.value is None:
-            return Result.failure(loaded.errors)
-        check = loaded.value
     archives = _archives(work)
     if archives.value is None:
         return Result.failure(archives.errors)
+    ready = _ready(work, token, say)
+    if ready.value is None:
+        return Result.failure(ready.errors)
     problems: list[Diagnostic] = []
     for built in archives.value:
         # a process of the deployment still there (Windows) keeps its files: not a failure of the test
         with tempfile.TemporaryDirectory(prefix="cs-smoke-", ignore_cleanup_errors=True) as temporary:
-            done = _smoke(work, built, Path(temporary).resolve(), check, token, say)
+            done = _smoke(work, built, Path(temporary).resolve(), ready.value, token, say)
         problems += done.diagnostics
         if token.cancelled:
             return Result.failure([_problem(SmokeCode.STOPPED, "stopped on request")])
         if any(d.code is SmokeCode.SYSTEM for d in done.errors):  # the same in every configuration
             break
     return Result(None, tuple(problems))  # failed when one of them is an error
+
+
+def _ready(work: SmokeWork, token: CancellationToken, say: Say) -> Result[_Ready]:
+    checks: list[tuple[AnyAssessor, Check]] = []
+    for assessor in work.assessors:
+        check = check_of(Path(work.project), assessor)
+        if check.value is None:
+            return Result.failure(check.errors)
+        checks.append((assessor, check.value))
+    screen = _screen(work)
+    if screen.value is None:
+        return Result.failure(screen.errors)
+    mesa: Path | None = None
+    if work.software_opengl is not None and work.where is Where.GITHUB and this_host() is Host.WINDOWS:
+        fetched = fetch(token, say)
+        if fetched.value is None:
+            return Result.failure(fetched.errors)
+        mesa = fetched.value
+    return Result.success(_Ready(checks=tuple(checks), screen=screen.value, mesa=mesa))
+
+
+def _screen(work: SmokeWork) -> Result[tuple[str, ...]]:
+    """What to put before the program for its screen: nothing with a session's (always so on macOS and Windows)."""
+    if not work.display or this_host() is not Host.LINUX:
+        return Result.success(())
+    if work.where is Where.GITHUB:  # installed with the system packages
+        return Result.success((XVFB, "-a"))
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return Result.success(())
+    here = shutil.which(XVFB)
+    if here is not None:
+        return Result.success((here, "-a"))
+    command = install_command([SystemPackage(name, "a virtual screen") for name in XVFB_PACKAGES])
+    message = f"{work.deployment}: no display in this session, and no {XVFB} for a virtual one"
+    hint = f"run it in a graphical session, or install it, then run again:\n\n{command}\n"
+    return Result.failure([_problem(SmokeCode.DISPLAY, message, hint)])
 
 
 def project_files_missing(project: Path | None, files: Sequence[str]) -> list[Diagnostic]:
@@ -131,7 +188,7 @@ def _archives(work: SmokeWork) -> Result[tuple[DeploymentBuilt, ...]]:
 
 
 def _smoke(
-    work: SmokeWork, built: DeploymentBuilt, temporary: Path, check: Check | None, token: CancellationToken, say: Say
+    work: SmokeWork, built: DeploymentBuilt, temporary: Path, ready: _Ready, token: CancellationToken, say: Say
 ) -> Result[None]:
     label = f"{work.deployment} ({built.configuration.name})"
     archive, files, out = Path(work.archives) / built.archive, temporary / "files", temporary / "out"
@@ -161,7 +218,9 @@ def _smoke(
         _say_files(folder, say)
         message = f"{label}: no program {work.command[0]} in the deployment"
         return Result.failure([*system.diagnostics, _problem(SmokeCode.PROGRAM, message)])
-    command = [str(program), *(said(word) for word in work.command[1:])]
+    if ready.mesa is not None and work.software_opengl is not None:
+        _add_mesa(ready.mesa, program.parent, work.software_opengl, label, say)
+    command = [*ready.screen, str(program), *(said(word) for word in work.command[1:])]
     environment = clean_environment() if work.clean_environment else dict(os.environ)
     environment |= {name: said(value) for name, value in work.environment}
     ran = _run(work, command, out, environment, label, token, say)
@@ -171,8 +230,10 @@ def _smoke(
     code, output = ran
     problems: list[Diagnostic] = []
     if work.exit_code is not None and code != work.exit_code:
-        problems.append(_problem(SmokeCode.EXIT_CODE, f"{label}: {_describe(code)}, expected {work.exit_code}"))
-    elif check is not None and work.assessor is not None:
+        problems.append(
+            _problem(SmokeCode.EXIT_CODE, f"{label}: {_describe(code, ready.screen)}, expected {work.exit_code}")
+        )
+    elif ready.checks:
         run = SmokeRun(
             system=this_host(),
             configuration=built.configuration,
@@ -182,21 +243,32 @@ def _smoke(
             files=files,
             out=out,
         )
-        problems += _assess(check, work.assessor, run, label)
+        problems += [p for assessor, check in ready.checks for p in _assess(check, assessor, run, label)]
     if problems:
         _say_files(folder, say)
         return Result.failure([*system.diagnostics, *problems])
-    assessed = f", assessed by {work.assessor.function}" if work.assessor is not None else ""
-    say(f"{label}: passed, {_describe(code)}{assessed}")
+    assessed = "; assessed: " + ", ".join(a.describe() for a in work.assessors) if work.assessors else ""
+    say(f"{label}: passed, {_describe(code, ready.screen)}{assessed}")
     return Result.success(None, system.diagnostics)
+
+
+def _add_mesa(mesa: Path, folder: Path, library: str, label: str, say: Say) -> None:
+    """Mesa's libraries next to the program, where Windows looks first; the deployment's own one is left."""
+    if (folder / library).exists():
+        say(f"{label}: the deployment has its own {library}")
+        return
+    shutil.copy2(mesa / OPENGL, folder / library)
+    shutil.copy2(mesa / GALLIUM, folder / GALLIUM)
+    say(f"{label}: Mesa's software OpenGL added as {library}")
 
 
 def _system(work: SmokeWork, folder: Path, label: str, token: CancellationToken, say: Say) -> Result[None]:
     """What the deployment and the test need of the system: installed on a runner, looked for here."""
     if this_host() is not Host.LINUX:
         return Result.success(None)
+    wanted = (*work.apt, *(XVFB_PACKAGES if work.display and work.where is Where.GITHUB else ()))
     needed = [SystemPackage(name, f"the deployment {work.deployment}") for name in system_requirements(folder)]
-    packages = each_once((*needed, *(SystemPackage(name, "its smoke test") for name in work.apt)))
+    packages = each_once((*needed, *(SystemPackage(name, "its smoke test") for name in wanted)))
     there = installed() if packages else frozenset()
     if work.where is Where.GITHUB:
         lacking = missing(packages, there or frozenset())
@@ -271,10 +343,12 @@ def _run(
     return outcome.code, "\n".join(lines)
 
 
-def _describe(code: int) -> str:
-    if code < 0 and sys.platform != "win32":
+def _describe(code: int, screen: Sequence[str] = ()) -> str:
+    if sys.platform != "win32" and (code < 0 or (screen and code > SIGNALLED)):
         with contextlib.suppress(ValueError):
-            return f"ended by {signal.Signals(-code).name}"
+            if code < 0:
+                return f"ended by {signal.Signals(-code).name}"
+            return f"exit code {code} ({signal.Signals(code - SIGNALLED).name})"
     return f"exit code {code}" if code < 2**31 else f"exit code {code:#x}"  # Windows: a crash
 
 
@@ -307,6 +381,20 @@ def _no_error_dialogs() -> Any:
         kernel.SetErrorMode(before)
 
 
+def check_of(project: Path, assessor: AnyAssessor) -> Result[Check]:
+    match assessor:
+        case Assessor():
+            return load_assessor(project, assessor)
+        case OutputHas(text):
+            return Result.success(lambda run: output_has(run, text))
+        case FileWritten(name):
+            return Result.success(lambda run: file_written(run, name))
+        case OpenGL(major, minor):
+            return Result.success(lambda run: opengl(run, major, minor))
+        case _:  # pragma: no cover - mypy proves every kind is matched
+            assert_never(assessor)
+
+
 def load_assessor(project: Path, assessor: Assessor) -> Result[Check]:
     """The function, its file read anew: a change is taken at the next run."""
 
@@ -329,14 +417,14 @@ def load_assessor(project: Path, assessor: Assessor) -> Result[Check]:
     return Result.success(function) if callable(function) else wrong("no such function")
 
 
-def _assess(check: Check, assessor: Assessor, run: SmokeRun, label: str) -> list[Diagnostic]:
+def _assess(check: Check, assessor: AnyAssessor, run: SmokeRun, label: str) -> list[Diagnostic]:
     try:
         found = check(run)
     except Exception as e:  # noqa: BLE001 - the project's code
-        message = f"{label}: the assessor {assessor.function} raised {type(e).__name__}: {e}"
+        message = f"{label}: the assessor {assessor.describe()} raised {type(e).__name__}: {e}"
         return [_problem(SmokeCode.ASSESSOR, message)]
     if not isinstance(found, list | tuple) or not all(isinstance(p, str) for p in found):
-        message = f"{label}: the assessor {assessor.function} returned {found!r}, not a list of texts"
+        message = f"{label}: the assessor {assessor.describe()} returned {found!r}, not a list of texts"
         return [_problem(SmokeCode.ASSESSOR, message)]
     return [_problem(SmokeCode.ASSESSED, f"{label}: {problem}") for problem in found]
 

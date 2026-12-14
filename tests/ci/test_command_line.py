@@ -18,7 +18,7 @@ from csorchestrator.domain.package import Deployment, Package, Published
 from csorchestrator.domain.platform import Difference
 from csorchestrator.domain.providing import ProviderRequest, ProvidingCode, Wanted, wanted_data
 from csorchestrator.domain.release import Where, expected_release
-from csorchestrator.domain.smoke import Assessor
+from csorchestrator.domain.smoke import Assessor, FileWritten, OpenGL, OutputHas
 from tests.backends.test_local_release import CLANG, LINUX
 
 PUBLISHED = (
@@ -87,7 +87,9 @@ SMOKE = SmokeWork(
     environment=(("A", "x=y"), ("B", "-1")),
     files=("tests/data",),
     apt=("xvfb", "xauth"),
-    assessor=Assessor("tests/assess.py", "solved"),
+    display=True,
+    software_opengl="opengl32sw.dll",
+    assessors=(OpenGL(3, 3), Assessor("tests/assess.py", "solved"), OutputHas("--ok = 1"), FileWritten("a b.txt")),
 )
 SMOKED = SmokeWork(
     deployment="app",
