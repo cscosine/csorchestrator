@@ -50,6 +50,7 @@ from csorchestrator.application.gui.colours import COLOURS
 from csorchestrator.application.gui.discard import DiscardDialog
 from csorchestrator.application.gui.flow import flow_widget
 from csorchestrator.application.gui.graph import GraphView
+from csorchestrator.application.gui.icon import app_icon, own_taskbar_entry
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog
 from csorchestrator.application.gui.start import StartDialog
 from csorchestrator.application.presentation import Tone
@@ -1270,7 +1271,9 @@ class MainWindow(QMainWindow):
 
 def run_gui(session: Session | None) -> int:
     """The main window of ``session``; none: the start dialog first (cancelled: nothing opened)."""
+    own_taskbar_entry()  # before the first window
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    QApplication.setWindowIcon(app_icon())  # of every window and dialog
     if session is None:
         start = StartDialog()
         if start.exec() != QDialog.DialogCode.Accepted or start.opened is None:

@@ -595,6 +595,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - `p.recipe(free_disk_space=True)`: the runners of a generated workflow first delete what a build does not use (Linux,
   macOS).
 - A version with a build level of one's own (`6.12.0-cs.1`) is published as a final release, not a pre-release.
+- csorchestrator's icon, a conductor with a score: the GUI's windows, the taskbar on Windows and the start dialog, the
+  README. Its sources are in `assets/` (two SVGs, the one for small sizes without the score); `assets/render.py`
+  renders the PNG files.
 
 ## v0.1.5 (2026-12-02)
 

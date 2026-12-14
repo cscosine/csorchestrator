@@ -22,8 +22,11 @@ from PySide6.QtWidgets import (
 
 from csorchestrator.application import presentation
 from csorchestrator.application.gui.colours import COLOURS
+from csorchestrator.application.gui.icon import app_icon
 from csorchestrator.application.opening import Opened
 from csorchestrator.application.start import StartModel
+
+ICON_SIZE = 64
 
 
 class StartDialog(QDialog):
@@ -40,7 +43,13 @@ class StartDialog(QDialog):
         bold = QFont()
         bold.setBold(True)
         heading.setFont(bold)
-        column.addWidget(heading)
+        self.icon = QLabel()
+        self.icon.setPixmap(app_icon().pixmap(ICON_SIZE, ICON_SIZE))
+        top = QHBoxLayout()
+        top.addWidget(heading, alignment=Qt.AlignmentFlag.AlignBottom)
+        top.addStretch()
+        top.addWidget(self.icon)
+        column.addLayout(top)
         self.recent = QListWidget()
         self.recent.currentRowChanged.connect(self._picked)
         self.recent.itemDoubleClicked.connect(lambda _item: self._open_recent())

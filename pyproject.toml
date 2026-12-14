@@ -91,6 +91,10 @@ addopts = ["-ra", "--strict-markers"]
 
 # --- project ---
 
+# the GUI's icon
+[tool.setuptools.package-data]
+"csorchestrator.application.gui" = ["icons/*.png"]
+
 # ===============================
 # coverage
 # ===============================

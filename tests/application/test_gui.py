@@ -11,6 +11,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 from csorchestrator.application import presentation, view_model  # noqa: E402
-from csorchestrator.application.gui import MainWindow, run_gui  # noqa: E402
+from csorchestrator.application.gui import MainWindow, icon, run_gui  # noqa: E402
 from csorchestrator.application.gui.discard import DiscardDialog  # noqa: E402
 from csorchestrator.application.gui.profile_editor import ProfileEditorDialog  # noqa: E402
 from csorchestrator.application.gui.start import StartDialog  # noqa: E402
@@ -248,6 +249,15 @@ def test_closing_stops_a_run(qt: QApplication, tmp_path: Path) -> None:
 def test_run_gui(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(QApplication, "exec", lambda self: 0)
     assert run_gui(smoke_session(tmp_path)) == 0
+    assert not QApplication.windowIcon().isNull()
+
+
+def test_the_icon_has_a_file_per_size(qt: QApplication) -> None:
+    for size in icon.SIZES:
+        image = QImage(str(icon.ICONS / f"{size}.png"))
+        assert (image.width(), image.height()) == (size, size)
+    assert {s.width() for s in icon.app_icon().availableSizes()} == set(icon.SIZES)
+    assert not StartDialog().icon.pixmap().isNull()
 
 
 def test_the_start_dialog_and_the_file_menu(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

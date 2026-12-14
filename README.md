@@ -1,3 +1,5 @@
+<img src="assets/csorchestrator-icon.svg" alt="A conductor with a baton, behind an open score" width="160" align="right">
+
 # csorchestrator
 
 One Python script per project: run locally or as a generated CI, releases as binary packages
