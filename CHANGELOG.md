@@ -528,11 +528,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   the step (`CSORCHESTRATOR_PROVIDERS`); the same chain, choice of variant, checks and lines as on a developer's
   machine. It needs csorchestrator, so in a project with providers Python and csorchestrator are set up before the
   builds. A provider without a release the runner can download fails the job before anything is built.
-- A generated workflow publishes its release: pushing the tag of the recipe's version (`v1.2.0`, `v1.2.0-rc1`) runs it,
-  and after `Assemble release` the job `Publish GitHub release` makes the GitHub release of that tag, with the manifest
-  and the archives (`gh release create`; a pre-release for a version with `-rc1`). In any other run the job is skipped;
-  it is the only one that can write in the repository. Another tag runs nothing, and a release already there is never
-  changed. `Triggers(release_tag=False)` in the recipe: no such job, the release stays an artifact of the run.
+- A generated workflow publishes its release when its tag is pushed (below: candidates and finals), with the manifest
+  and the archives (`gh release create`). In any other run the jobs that publish are skipped; they are the only ones
+  that can write in the repository, and a release already there is never changed. `Triggers(release_tag=False)` in the
+  recipe: no such jobs, the release stays an artifact of the run.
 - S5, system packages: a repository says the packages of Ubuntu it needs, `repo.system(apt=["libomp-dev"],
   when=On(compiler=Compiler.CLANG))`, and its consumers get them too: they are in the release manifest, followed through
   the chain of providers for the packages taken. `when`: the builds they are for, by compiler, Ubuntu version,
@@ -601,6 +600,16 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - One palette for the GUI and the TUI (`application/palette.py`): a blue of the cscosine logo's hue for what is
   selected, a colour per meaning (running, succeeded, failed, warning, changed), each readable on a light and on a dark
   background. The GUI follows the desktop; the TUI has a dark and a light theme of its own (`ctrl+p` to change).
+- A final release is a release candidate promoted, never a new build. A recipe says the final version only
+  (`version="1.2.0"`; one with `-rc…` is an error), and the tags say the rest, on the same commit:
+  - `v1.2.0-rc1` builds, tests and publishes a pre-release, its archives and manifest named `1.2.0-rc1`.
+  - `v1.2.0` builds nothing: it publishes the files of the last candidate published on that commit, under the final
+    version, its manifest with `promoted_from`. No candidate there: the job says which tag to push, and runs again.
+  - A provider that was a candidate in the build (`0.2.0-rc2`) is its final (`0.2.0`) in the manifest; not released
+    yet, or promoted from another candidate: an error that says what to release first.
+  - Any other `v*` tag fails in seconds, before any build, with the project's version and its tags.
+  - A release of this machine (`[providers.<name>] folder`) is of the final version, and stands in for any candidate
+    of it the recipe names.
 
 ## v0.1.5 (2026-12-02)
 

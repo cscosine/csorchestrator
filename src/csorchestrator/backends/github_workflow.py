@@ -8,9 +8,13 @@ generator's kind, ``matrix.multi_config``; a field its fragment brings, ``Fragme
 name). Native steps (B5) but for csorchestrator's own work: only a job with such a step
 (``RunnerNeed.CSORCHESTRATOR``) installs csorchestrator, right before the first one, in the version the recipe names
 (``InstallFrom``): after the builds (the Python set up for it is not theirs), but before them when they use the
-packages of providers, which csorchestrator downloads. A release is made by a second job, after every variant's,
-and published by a third, after it: only in a run of the release's tag (skipped in any other), the only one allowed to
-write in the repository. Pushing that tag, the one of the recipe's version, runs the workflow; another tag does not.
+packages of providers, which csorchestrator downloads. A release is made by a job after every variant's.
+
+A workflow that publishes it has a first job, ``tag``, that says what the run is for (``RunKind``) and stops one of a
+tag that is not the recipe's version, in seconds and before any build. A run of no tag builds; one of a candidate
+(``v1.2.0-rc2``) builds, then the job ``publish`` publishes it; one of the final (``v1.2.0``) is the job ``promote``
+alone, every other skipped: the last candidate published, not a new build. Those two are the only ones allowed to
+write in the repository.
 
 The runners: the GitHub-hosted image of each variant's OS, version and architecture (Ubuntu x64 and arm64, macOS
 arm64, Windows x64 with the Visual Studio of the variant); CMake, Ninja and the compilers come with the images. A
@@ -29,7 +33,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from csorchestrator.backends.github import Fragment, JobKind, RunnerNeed, WorkflowStep
+from csorchestrator.backends.github import (
+    TAG_JOB,
+    TAG_VERSION,
+    Fragment,
+    JobKind,
+    RunnerNeed,
+    WorkflowStep,
+)
 from csorchestrator.backends.github_checkout import ACTIONS_CHECKOUT
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
@@ -46,7 +57,12 @@ JOB = "build"
 RELEASE_JOB = "release"
 """The job after every variant's."""
 PUBLISH_JOB = "publish"
-"""The job after the release's, in a run of its tag."""
+"""The job after the release's, in a run of a candidate's tag."""
+PROMOTE_JOB = "promote"
+"""The job of a run of the final release's tag."""
+TAG_KIND = "kind"
+"""The output of the job ``tag``: the run's ``RunKind``."""
+VERSION_TAGS = "v*"
 SETUP_PYTHON = "actions/setup-python@v6"
 PYTHON = "3.14"
 """For csorchestrator on a runner (an image's own may be older than it needs)."""
@@ -78,6 +94,14 @@ class GitHubWorkflowCode(StrEnum):
     NO_RUNNER = "github.runner"
     NO_PLATFORM = "github.platform"
     NOT_RELEASED = "github.csorchestrator"
+
+
+class RunKind(StrEnum):
+    """What a run of a workflow that publishes is for."""
+
+    BUILD = "build"
+    CANDIDATE = "candidate"
+    FINAL = "final"
 
 
 class Setup(StrEnum):
@@ -132,24 +156,25 @@ class Runner:
 @dataclass(frozen=True)
 class Triggers:
     """When the workflow runs: always on demand (``workflow_dispatch``); on a push to ``branches`` (only when one of
-    ``paths`` changes, if any); on ``schedule`` (a cron line, UTC); on the tag of the release the recipe makes, if any,
-    which it publishes (``release_tag``; ``False``: the release stays an artifact of the run)."""
+    ``paths`` changes, if any); on ``schedule`` (a cron line, UTC); on a version's tag when the recipe makes a release,
+    to publish it (``release_tag``; ``False``: the release stays an artifact of the run)."""
 
     branches: tuple[str, ...] = ()
     paths: tuple[str, ...] = ()
     schedule: str | None = None
     release_tag: bool = True
 
-    def on(self, tags: Sequence[str] = ()) -> dict[str, object]:
-        """``tags``: those the workflow publishes (``paths`` say nothing about them: GitHub's rule)."""
+    def on(self, publishes: bool = False) -> dict[str, object]:
+        """``publishes``: on every version's tag, a wrong one too, to say so (``paths`` say nothing about tags:
+        GitHub's rule)."""
         found: dict[str, object] = {}
         push: dict[str, object] = {}
         if self.branches:
             push["branches"] = list(self.branches)
             if self.paths:
                 push["paths"] = list(self.paths)
-        if tags:
-            push["tags"] = list(tags)
+        if publishes:
+            push["tags"] = [VERSION_TAGS]
         if push:
             found["push"] = push
         if self.schedule is not None:
@@ -244,7 +269,8 @@ def assemble(
     building = [f for f in fragments if f.job is JobKind.BUILD]
     releasing = [f for f in fragments if f.job is JobKind.RELEASE]
     publishing = [f for f in fragments if f.job is JobKind.PUBLISH and triggers.release_tag]
-    tags = list(dict.fromkeys(f.tag for f in publishing if f.tag is not None))
+    promoting = [f for f in fragments if f.job is JobKind.PROMOTE and triggers.release_tag]
+    tag = next((f.tag for f in (*publishing, *promoting) if f.tag is not None), None)  # a recipe makes one release
     common = [f for f in building if _variant(f.step) is None]
     problems: list[Diagnostic] = []
     planned: list[_Planned] = []
@@ -259,29 +285,76 @@ def assemble(
     if problems:
         return Result.failure(problems)
     jobs: dict[str, object] = {}
+    built: dict[str, object] = {}  # what a build job says of itself first
+    if tag is not None:
+        jobs[TAG_JOB] = _tag_job(tag)
+        built = {"needs": [TAG_JOB], "if": f"{_KIND} != '{RunKind.FINAL}'"}
     if not variants:
-        jobs[COMMON_JOB] = {"runs-on": COMMON_RUNNER, "steps": _job_steps(common, installed)}
+        jobs[COMMON_JOB] = {**built, "runs-on": COMMON_RUNNER, "steps": _job_steps(common, installed)}
     if planned:
-        jobs[JOB] = _matrix_job(planned, FREE_DISK_STEPS if free_disk_space else ())
+        jobs[JOB] = {**built, **_matrix_job(planned, FREE_DISK_STEPS if free_disk_space else ())}
     if releasing:
         jobs[RELEASE_JOB] = {
             "name": "Assemble release",
-            "needs": list(jobs),
+            "needs": [job for job in jobs if job != TAG_JOB],
             "runs-on": COMMON_RUNNER,
             "steps": _job_steps(releasing, installed),
         }
     if publishing:
         jobs[PUBLISH_JOB] = {
-            "name": "Publish GitHub release",
+            "name": "Publish the release candidate",
             "needs": list(jobs),
-            "if": " || ".join(f"github.ref == 'refs/tags/{tag}'" for tag in tags),
+            "if": f"{_KIND} == '{RunKind.CANDIDATE}'",
             "runs-on": COMMON_RUNNER,
             "permissions": {"contents": "write"},
             "steps": _job_steps(publishing, installed),
         }
+    if promoting:
+        jobs[PROMOTE_JOB] = {
+            "name": "Promote the release candidate",
+            "needs": [TAG_JOB],
+            "if": f"{_KIND} == '{RunKind.FINAL}'",
+            "runs-on": COMMON_RUNNER,
+            "permissions": {"contents": "write"},
+            "steps": _job_steps(promoting, installed),
+        }
     return Result.success(
-        {"name": name, "on": triggers.on(tags), "permissions": {"contents": "read"}, "jobs": jobs},
+        {"name": name, "on": triggers.on(tag is not None), "permissions": {"contents": "read"}, "jobs": jobs},
     )
+
+
+_KIND = f"needs.{TAG_JOB}.outputs.{TAG_KIND}"
+_CHECK_TAG = """\
+kind={build}
+if [ "$GITHUB_REF_TYPE" = tag ]; then
+  if [ "$GITHUB_REF_NAME" = "$FINAL" ]; then kind={final}
+  elif [[ "${{GITHUB_REF_NAME#"$FINAL"}}" =~ ^-rc[1-9][0-9]*$ ]]; then kind={candidate}
+  else
+    echo "::error::tag $GITHUB_REF_NAME: the project's version is ${{FINAL#v}}, its tags $FINAL-rc1, -rc2... and $FINAL"
+    exit 1
+  fi
+fi
+echo "{kind}=$kind" >> "$GITHUB_OUTPUT"
+echo "{version}=${{GITHUB_REF_NAME#v}}" >> "$GITHUB_OUTPUT"
+"""
+
+
+def _tag_job(tag: str) -> dict[str, object]:
+    """What the run is for; a tag that is neither ``tag``, the final release's, nor a candidate's of it: an error."""
+    run = _CHECK_TAG.format(
+        build=RunKind.BUILD,
+        final=RunKind.FINAL,
+        candidate=RunKind.CANDIDATE,
+        kind=TAG_KIND,
+        version=TAG_VERSION,
+    )
+    check = {"name": "Check the tag", "id": "check", "shell": "bash", "env": {"FINAL": tag}, "run": run}
+    return {
+        "name": "Check the tag",
+        "runs-on": COMMON_RUNNER,
+        "outputs": {name: f"${{{{ steps.check.outputs.{name} }}}}" for name in (TAG_KIND, TAG_VERSION)},
+        "steps": [check],
+    }
 
 
 def _job_steps(fragments: Sequence[Fragment], installed: str) -> list[WorkflowStep]:

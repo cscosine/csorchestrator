@@ -104,7 +104,10 @@ foundation    file system, git, hashing, processes
   `cs-deployments.json` read, an archive per configuration, `ci.deployment_work`; in the manifest, ignored by the
   consumers), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
   (`release`, common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub
-  release; in a generated workflow the job `publish` makes that release, in a run of the tag `v<version>` only). The
+  release). Everything a build makes has the recipe's version, the final one. In a generated workflow the first job,
+  `tag`, says what the run is for (`RunKind`): the tag `v<version>-rc<n>` builds, then `publish` gives the release the
+  candidate's version (`release.stamped`, `ci.promote_work`) and makes the pre-release; `v<version>` runs `promote`
+  alone, the last candidate published on that commit as the final (`Manifest.promoted_from`). The
   providers' packages: `domain.provide_step.ProvideStep` (`provide`, one per variant, every
   provider of the recipe as a `ProviderRequest`; `choose_providers` in `Session.steps`). `domain.providing` is the chain
   on plain values (`Wanted`): `resolve` walks it (manifests through a reader), picks each provider's variant
@@ -182,6 +185,7 @@ foundation    file system, git, hashing, processes
   its new YAML with it, linted by actionlint, and proves itself on GitHub's runners when pushed.
 - csorchestrator's own work in a release is the layer `ci` (user, 2026-12-13: the workflow independent of the recipe,
   the runner's code minimal): `ci.release_work` does it on plain values (`PackageWork`, `RecordWork`, `ReleaseWork`),
+  `ci.promote_work` gives a release another version (`StampWork`, `PromoteWork`),
   `ci.command_line` is `csorchestrator-ci` (`words` writes a command, `work_of` reads it). `backends.release_steps`
   makes the work of a step of a plan: `backends.local_release` does it, `backends.github_release` writes its command.
   Nothing of a recipe, a plan or the engine in `ci`: `tests/ci/test_isolation.py` lists every module it loads, one

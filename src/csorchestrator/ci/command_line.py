@@ -9,6 +9,8 @@ generated workflow holds the whole command: the recipe is not read on the runner
     csorchestrator-ci smoke --deployment app --archives _csw/release/<id>/deployments/app ... -- bin/app --smoke
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
+    csorchestrator-ci stamp --release _csw/release/libs-1.2.0 --version 1.2.0-rc2 --out ...
+    csorchestrator-ci promote --project libs --version 1.2.0 --repository https://github.com/org/libs --out ...
 
 ``words`` writes the command of a piece of work, ``work_of`` reads it back: side by side, each the other's inverse.
 """
@@ -22,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, TextIO, assert_never
 
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
+from csorchestrator.ci.promote_work import PromoteWork, StampWork, make_promote, make_stamp
 from csorchestrator.ci.provide_work import ProvideWork, make_provide
 from csorchestrator.ci.quality_work import QualityWork, make_quality
 from csorchestrator.ci.release_work import (
@@ -49,13 +52,25 @@ from csorchestrator.foundation.cancel import CancellationToken
 PROGRAM = "csorchestrator-ci"
 PROVIDE, SYSTEM, QUALITY = "provide", "system", "quality"
 PACKAGE, DEPLOYMENT, RECORD, RELEASE = "package", "deployment", "record", "release"
+STAMP, PROMOTE = "stamp", "promote"
 SMOKE, COMMAND, ANY = "smoke", "--", "any"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
 SUMMARY, ON_GITHUB = "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"
 """GitHub's environment variables: the file of the job's summary; ``true`` on a runner."""
-Work = ProvideWork | SystemWork | QualityWork | PackageWork | DeploymentWork | SmokeWork | RecordWork | ReleaseWork
+Work = (
+    ProvideWork
+    | SystemWork
+    | QualityWork
+    | PackageWork
+    | DeploymentWork
+    | SmokeWork
+    | RecordWork
+    | ReleaseWork
+    | StampWork
+    | PromoteWork
+)
 
 
 def words(work: Work) -> list[str]:
@@ -138,6 +153,11 @@ def words(work: Work) -> list[str]:
         case ReleaseWork():
             found = [RELEASE, "--where", work.where.value, "--parts", str(work.parts), "--out", str(work.out)]
             found += ["--expected", json.dumps(expected_data(work.expected))]
+        case StampWork():
+            found = [STAMP, "--release", str(work.release), "--version", work.version, "--out", str(work.out)]
+        case PromoteWork():
+            found = [PROMOTE, "--project", work.project, "--version", work.version]
+            found += ["--repository", work.repository, "--out", str(work.out)]
         case _:  # pragma: no cover - mypy proves every kind is matched
             assert_never(work)
     return [PROGRAM, *found]
@@ -187,7 +207,9 @@ def _parser() -> argparse.ArgumentParser:
     smoke.add_argument("--expect-opengl", nargs=2, type=int, metavar=("MAJOR", "MINOR"), action=_Assessors, make=OpenGL)
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
-    for command in (package, deployment, record):
+    stamp = commands.add_parser(STAMP, help="an assembled release, as a candidate of its version")
+    promote = commands.add_parser(PROMOTE, help="a final release, from the last candidate published on its commit")
+    for command in (package, deployment, record, promote):
         command.add_argument("--project", required=True)
         command.add_argument("--version", required=True, help="the release's")
     for command in (record, release, smoke):
@@ -216,6 +238,11 @@ def _parser() -> argparse.ArgumentParser:
     release.add_argument("--expected", required=True, metavar="JSON", help="the packages and variants of the release")
     release.add_argument("--parts", required=True, type=PurePosixPath, help="the folder of the variants' parts")
     release.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
+    stamp.add_argument("--release", required=True, type=PurePosixPath, metavar="FOLDER", help="the one assembled")
+    stamp.add_argument("--version", required=True, help="the candidate's")
+    stamp.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
+    promote.add_argument("--repository", required=True, metavar="URL", help="the project's; its providers' beside it")
+    promote.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
     return parser
 
 
@@ -334,6 +361,12 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 deploy=args.deploy,
             )
         )
+    if args.command == STAMP:
+        return Result.success(StampWork(release=args.release, version=args.version, out=args.out))
+    if args.command == PROMOTE:
+        return Result.success(
+            PromoteWork(project=args.project, version=args.version, repository=args.repository, out=args.out)
+        )
     expected = expected_from_data(json.loads(args.expected))
     if expected.value is None:
         return Result.failure(expected.diagnostics)
@@ -364,6 +397,10 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
             return make_record(work, token)
         case ReleaseWork():
             return make_release(work)
+        case StampWork():
+            return make_stamp(work)
+        case PromoteWork():
+            return make_promote(work, token, say)
         case _:  # pragma: no cover - mypy proves every kind is matched
             assert_never(work)
 

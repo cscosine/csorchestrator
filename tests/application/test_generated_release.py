@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -20,12 +21,13 @@ from csorchestrator.application.session import Session
 from csorchestrator.backends.github_release import GitHubReleaseCode
 from csorchestrator.backends.github_workflow import FromGit, GitHubWorkflowCode
 from csorchestrator.ci.command_line import PROGRAM, main
+from csorchestrator.domain.events import Status
 from csorchestrator.domain.profile import OnlyVariants, Profile, Selection, TagTarget
 from csorchestrator.domain.release import ReleaseCode, Where, manifest_from_data, record_from_data
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
 from csorchestrator.toolbox.cscmake import RELEASE, BuildFolders, CsCMake
-from tests.backends.test_local_release import CLANG, LINUX, _project, _workspace
+from tests.backends.test_local_release import CLANG, LINUX, _git, _project, _repository, _run, _status, _workspace
 from tests.ci.test_deployment_work import SUFFIX, made, says
 
 RELEASED = "_csw/release/libs-1.2.0"
@@ -54,8 +56,9 @@ def _runs(condition: str, entry: dict[str, str]) -> bool:
     return (entry.get(field[2], "false") != "false") is not bool(field[1])
 
 
-def _commands(job: str, variant: Variant | None) -> list[list[str]]:
-    """The ``csorchestrator-ci`` commands of a job, for a matrix entry, as bash would split them."""
+def _commands(job: str, variant: Variant | None, given: Mapping[str, str] | None = None) -> list[list[str]]:
+    """The ``csorchestrator-ci`` commands of a job, for a matrix entry, as bash would split them; ``given``: what GitHub
+    puts in place of an expression."""
     found = []
     entry = {} if variant is None else _entry(job, variant)
     for step in job.split("\n      - ")[1:]:
@@ -66,6 +69,8 @@ def _commands(job: str, variant: Variant | None) -> list[list[str]]:
         command = json.loads(line[1]) if line[1].startswith('"') else line[1]
         for name, value in entry.items():
             command = command.replace(f"${{{{ matrix.{name} }}}}", value)
+        for name, value in (given or {}).items():
+            command = command.replace(f"${{{{ {name} }}}}", value)
         block = re.search(r"EXPECTED: \|\n((?: {12}.*\n)+)", step)
         words = [block[1] if block and w == "$EXPECTED" else w for w in shlex.split(command)]
         assert words[0] == PROGRAM and "${{" not in " ".join(words)
@@ -77,7 +82,7 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
     recipe = _project(variants=(LINUX, CLANG)).recipe(csorchestrator=FromGit("next"))
     generated = _generate(tmp_path, recipe, "1.0.0.dev0")
     assert generated.value is not None, generated.diagnostics
-    build, release = generated.value.split("\n  release:\n")
+    build, release = generated.value.split("\n  publish:\n")[0].split("\n  release:\n")
     assert "pip install 'csorchestrator @ git+https://github.com/cscosine/csorchestrator.git@next'" in build
     assert "Checkout the project" not in generated.value  # neither the recipe nor the project on the runner
 
@@ -164,31 +169,62 @@ def test_what_a_workflow_with_a_release_needs(tmp_path: Path) -> None:
     assert refused.value is None and [d.code for d in refused.errors] == [GitHubReleaseCode.VARIANTS]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the job runs on Linux; the stand-in of gh is a shell script")
-@pytest.mark.parametrize(("version", "pre"), [("1.2.0", []), ("1.2.0-rc1", ["--prerelease"])])
-def test_the_release_is_published_by_its_tag(tmp_path: Path, version: str, pre: list[str]) -> None:
-    """The publish job: the artifact's files given to ``gh`` (a stand-in that writes what it is told)."""
-    project = _project(variants=(LINUX, CLANG))
-    project.version = version
-    text = _generate(tmp_path, project.recipe()).value
-    assert text is not None
-    assert f"tags:\n      - v{version}\n" in text
-    job = text.split("\n  publish:\n")[1]
-    assert f"github.ref == 'refs/tags/v{version}'" in job
-    folder = f"_csw/release/libs-{version}"
-    assert f"name: libs-{version}\n" in job and f"path: {folder}\n" in job  # what the release job uploads
-    run = re.search(r"run: (.*)$", job, re.MULTILINE)
-    assert run is not None
-    command = json.loads(run[1]) if run[1].startswith('"') else run[1]
-    (tmp_path / folder).mkdir(parents=True)
-    for name in ("a.tar.gz", "b.csOrchestratorManifest"):
-        (tmp_path / folder / name).touch()
-    gh = tmp_path / "bin/gh"
-    gh.parent.mkdir()
-    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-    gh.chmod(0o755)
-    env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}
-    said = subprocess.run(["bash", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
-    files = [f"{folder}/a.tar.gz", f"{folder}/b.csOrchestratorManifest"]
-    create = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes", ""]
-    assert said.stdout.split("\n")[:-1] == [*create, *pre, *files]
+@pytest.mark.skipif(os.name == "nt", reason="the jobs run on Linux; the stand-in of gh is a shell script")
+def test_a_candidate_published_then_promoted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The jobs ``publish`` and ``promote``, of the release the job before assembled: their commands, then ``gh`` (a
+    stand-in that writes what it is told); the repository a folder, its releases' files where GitHub has them."""
+    workspace = _workspace(tmp_path)
+    assert _status(_run(workspace, _project()))[0] is Status.SUCCESS
+    text = _generate(tmp_path, _project().recipe(csorchestrator=FromGit("next"))).value
+    assert text is not None and 'tags:\n      - "v*"\n' in text
+    publish, promote = text.split("\n  publish:\n")[1].split("\n  promote:\n")
+    assert "name: libs-1.2.0\n" in publish and f"path: {RELEASED}\n" in publish  # what the release job uploads
+    repository = tmp_path / "org/libs"
+    commit = _repository(repository)
+    runner = tmp_path / "runner"
+    shutil.copytree(workspace / "release/libs-1.2.0", runner / RELEASED)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    (bin_ / "gh").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    given = {
+        "needs.tag.outputs.version": "1.2.0-rc2",
+        "github.server_url": (tmp_path / "org").as_uri().removesuffix("/org"),
+        "github.repository": "org/libs",
+    }
+
+    def run(job: str, version: str) -> list[str]:
+        """What ``gh`` is told, after the job's own command."""
+        monkeypatch.chdir(runner)
+        (command,) = _commands(job, None, given)
+        out = io.StringIO()
+        assert main(command, out=out, err=out) == 0, out.getvalue()
+        line = re.search(r"run: (.*gh release create .*)$", job, re.MULTILINE)
+        assert line is not None
+        create = json.loads(line[1]) if line[1].startswith('"') else line[1]
+        for name, value in given.items():
+            create = create.replace(f"${{{{ {name} }}}}", value)
+        said = subprocess.run(["bash", "-c", create], cwd=runner, env=env, capture_output=True, text=True, check=True)
+        told = said.stdout.split("\n")[:-1]
+        start = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes", ""]
+        assert told[:8] == start
+        return told[8:]
+
+    pre, *files = run(publish, "1.2.0-rc2")
+    assert pre == "--prerelease" and all(Path(f).name.startswith("libs-1.2.0-rc2") for f in files)
+    asset = repository / "releases/download/v1.2.0-rc2"
+    asset.mkdir(parents=True)
+    for file in files:
+        shutil.copy(runner / file, asset)
+    for tag in ("v1.2.0-rc2", "v1.2.0"):
+        _git(repository, "tag", "-a", "-m", tag, tag, commit)
+
+    shutil.rmtree(runner / "_csw")
+    files = run(promote, "1.2.0")
+    built = {p.name: p.read_bytes() for p in (workspace / "release/libs-1.2.0").iterdir()}
+    assert sorted(Path(f).name for f in files) == sorted(built)  # the very files built, under the same names
+    manifest = "libs-1.2.0.csOrchestratorManifest"
+    assert all((runner / f).read_bytes() == built[Path(f).name] for f in files if not f.endswith(manifest))
+    data = json.loads((runner / RELEASED / manifest).read_text())
+    assert data.pop("promoted_from") == "1.2.0-rc2" and data == json.loads(built[manifest])

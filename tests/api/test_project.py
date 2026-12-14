@@ -518,3 +518,12 @@ def test_the_system_packages_of_a_repository() -> None:
     for wrong in ([], ["vim-"], "libomp-dev"):
         with pytest.raises(ProjectError, match="system"):
             core.system(apt=wrong)
+
+
+def test_the_version_is_the_final_one() -> None:
+    """A candidate is a tag: the same recipe, the same commit, for it and for the final."""
+    p = Project("libs", variants=(LINUX,), git="https://github.com/org", version="1.2.0-rc1")
+    p.repo("csCMake", ref="v1.4.0")
+    p.repo("fmt", ref="v12").build(CsCMake(RELEASE)).publish()
+    with pytest.raises(ProjectError, match="says the final version"):
+        p.steps()

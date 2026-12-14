@@ -15,13 +15,18 @@
   one section per variant. ``merge`` makes it from the records, only when every check passes; a variant built later
   (a board built locally) is merged into an existing manifest the same way.
 
+Versions: a recipe says the final one (``1.2.0``), and so does everything a build makes. A release candidate
+(``1.2.0-rc2``) and the final it becomes are the same files under another version (``stamped``); the final says the
+candidate it was (``Manifest.promoted_from``).
+
 Data only: the plain JSON data of a package, a record and a manifest (``*_data`` / ``*_from_data``; each names its
 ``schema``, the version of its format), no file read or written (the release stores). No reader of 0.1.x's
 manifests: every library is released anew on 1.0.
 """
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from typing import Any, TypeVar
 
@@ -189,11 +194,12 @@ class Record:
 @dataclass(frozen=True)
 class Manifest:
     """A release: where it is stored, what the recipe expects, and the record of each variant built (by its id, in the
-    order of ``expected.variants``)."""
+    order of ``expected.variants``). ``promoted_from``: of a final, the version of the candidate it was."""
 
     store: Where
     expected: Expected
     variants: Mapping[str, Record]
+    promoted_from: str | None = None
 
     @property
     def project(self) -> str:
@@ -214,6 +220,25 @@ class Manifest:
 
 
 _BEFORE_FINAL = ("rc", "alpha", "beta", "preview", "dev", "test")
+_CANDIDATE = re.compile(r"(?P<final>.+)-rc(?P<number>[1-9][0-9]*)")
+
+
+@dataclass(frozen=True, order=True)
+class Candidate:
+    """A release candidate: the ``number``-th of the version ``final``."""
+
+    final: str
+    number: int
+
+    @property
+    def version(self) -> str:
+        return f"{self.final}-rc{self.number}"
+
+
+def candidate_of(version: str) -> Candidate | None:
+    """The candidate ``version`` is (``1.2.0-rc2``); ``None``: it is not one."""
+    found = _CANDIDATE.fullmatch(version)
+    return Candidate(found["final"], int(found["number"])) if found is not None else None
 
 
 def release_tag(version: str) -> str:
@@ -351,6 +376,43 @@ def merge(
     if any(p.level is Level.ERROR for p in problems):
         return Result.failure(problems)
     return Result.success(manifest, problems)
+
+
+@dataclass(frozen=True)
+class Stamped:
+    """A release under another version: its manifest, and the new name of each archive, by its old one."""
+
+    manifest: Manifest
+    archives: Mapping[str, str]
+
+
+def stamped(
+    manifest: Manifest, version: str, providers: Mapping[str, str] | None = None, promoted_from: str | None = None
+) -> Stamped:
+    """The same release as ``version``: the same archives under its name, the rest of the manifest as it is but the
+    versions of ``providers`` (those that changed theirs too)."""
+    old, new = f"{manifest.project}-{manifest.version}-", f"{manifest.project}-{version}-"
+
+    def renamed(archive: str) -> str:
+        return new + archive.removeprefix(old)
+
+    variants = {
+        variant: replace(
+            record,
+            version=version,
+            packages={n: replace(p, archive=renamed(p.archive)) for n, p in record.packages.items()},
+            deployments={
+                n: tuple(replace(d, archive=renamed(d.archive)) for d in built)
+                for n, built in record.deployments.items()
+            },
+        )
+        for variant, record in manifest.variants.items()
+    }
+    expected = replace(
+        manifest.expected, version=version, providers={**manifest.expected.providers, **(providers or {})}
+    )
+    archives = {name: renamed(name) for r in manifest.variants.values() for name, _ in r.archives}
+    return Stamped(Manifest(manifest.store, expected, variants, promoted_from), archives)
 
 
 def _missing(expected: Expected, records: Mapping[str, Record], partial: bool) -> list[Diagnostic]:
@@ -540,6 +602,7 @@ def manifest_data(manifest: Manifest) -> dict[str, Any]:
     return {
         "schema": RELEASE_SCHEMA,
         "store": manifest.store.value,
+        **({"promoted_from": manifest.promoted_from} if manifest.promoted_from is not None else {}),
         **expected_data(manifest.expected),
         "variants": {variant: _variant_part(record) for variant, record in manifest.variants.items()},
     }
@@ -645,7 +708,8 @@ def manifest_from_data(data: object) -> Result[Manifest]:
             variant: _record_part(part, expected.project, expected.version, variant)
             for variant, part in _mappings(found, "variants").items()
         }
-        return Result.success(Manifest(_enum(Where, _text(found, "store")), expected, variants))
+        promoted_from = _text(found, "promoted_from") if "promoted_from" in found else None
+        return Result.success(Manifest(_enum(Where, _text(found, "store")), expected, variants, promoted_from))
     except _FormatError as bad:
         return _refused(bad)
 

@@ -9,6 +9,7 @@ import pytest
 
 from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words, work_of
 from csorchestrator.ci.deployment_work import DeploymentWork
+from csorchestrator.ci.promote_work import PromoteWork, StampWork
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
 from csorchestrator.ci.smoke_work import SmokeWork
@@ -102,12 +103,30 @@ SMOKED = SmokeWork(
 RELEASE = ReleaseWork(
     expected=EXPECTED, parts=PurePosixPath("_csw/release"), out=PurePosixPath("_csw/release/l"), where=Where.GITHUB
 )
+STAMP = StampWork(release=PurePosixPath("r/libs-1.2.0"), version="1.2.0-rc2", out=PurePosixPath("r/candidate"))
+PROMOTE = PromoteWork(
+    project="libs", version="1.2.0", repository="https://github.com/org/libs", out=PurePosixPath("r/libs-1.2.0")
+)
 
 
 @pytest.mark.parametrize(
     "work",
-    [PROVIDE, SYSTEM, PACKAGE, DEPLOYMENT, SMOKE, SMOKED, RECORD, DEPLOYED, NOTHING, EVERY_ONE_THERE, RELEASE],
-    ids=range(11),
+    [
+        PROVIDE,
+        SYSTEM,
+        PACKAGE,
+        DEPLOYMENT,
+        SMOKE,
+        SMOKED,
+        RECORD,
+        DEPLOYED,
+        NOTHING,
+        EVERY_ONE_THERE,
+        RELEASE,
+        STAMP,
+        PROMOTE,
+    ],
+    ids=range(13),
 )
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)

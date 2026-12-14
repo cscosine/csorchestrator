@@ -23,7 +23,7 @@ from csorchestrator.ci.archive import extract, file_sha256
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import Unpack, Wanted, download_folder, libs_folder, release_url, resolve
-from csorchestrator.domain.release import Manifest, manifest_file_name, manifest_from_data
+from csorchestrator.domain.release import Manifest, candidate_of, manifest_file_name, manifest_from_data
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.system import SystemPackage, packages_data, system_file
 from csorchestrator.foundation.cancel import CancellationToken
@@ -143,10 +143,16 @@ def make_provide(work: ProvideWork, token: CancellationToken, say: Callable[[str
 
 
 def _manifest(doing: _Doing, provider: str, version: str) -> Result[Manifest]:
-    """The manifest of ``provider`` ``version``, from its folder (downloaded there when it is not)."""
+    """The manifest of ``provider`` ``version``, from its folder (downloaded there when it is not). A folder of this
+    machine holds what a build made, under the final version: it is any candidate of it too."""
     folder = doing.folder(provider)
     name = manifest_file_name(provider, version)
-    if folder is None:
+    if folder is not None:
+        candidate = candidate_of(version)
+        if candidate is not None and not (folder / name).is_file():
+            version = candidate.final
+            name = manifest_file_name(provider, version)
+    else:
         folder = doing.workspace / download_folder(provider, version)
         with _DOWNLOADING:
             problem = None if (folder / name).is_file() else _download(doing, provider, version, name)

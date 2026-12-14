@@ -137,6 +137,12 @@ def test_a_release_of_github_is_downloaded_once(release: Path, tmp_path: Path) -
     assert _outcome(workspace, step)[0] is Status.SUCCESS
 
 
+def test_a_release_of_this_machine_is_any_candidate_of_its_version(release: Path, tmp_path: Path) -> None:
+    """A build makes the final version: the folder stands in for the candidate the recipe names."""
+    for version, status in (("1.2.0-rc3", Status.SUCCESS), ("1.3.0-rc1", Status.FAILED)):
+        assert _outcome(tmp_path / version, _provide(release, "fmt", version=version))[0] is status
+
+
 def test_a_release_not_published_is_said(tmp_path: Path) -> None:
     step = _provide(None, "fmt", host=tmp_path.as_uri())
     assert _outcome(tmp_path / "consumer", step)[:2] == (Status.FAILED, [ProvideCode.DOWNLOAD])

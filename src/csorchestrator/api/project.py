@@ -66,7 +66,7 @@ from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.quality import Check, can_check, workflow_variant
 from csorchestrator.domain.quality_step import QUALITY_PREFIX, QualityStep
-from csorchestrator.domain.release import expected_release, system_of
+from csorchestrator.domain.release import expected_release, is_prerelease, system_of
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.smoke import TIMEOUT, AnyAssessor, Requires, SmokeTest, combined, flat, problem_of
 from csorchestrator.domain.smoke_step import SmokeStep, smoke_id
@@ -381,7 +381,8 @@ class Project:
     """A project: its name, its variants, and its repositories (``repo``, ``self_repo``), csCMake one of them.
     ``git``: where its repositories are (``<git>/<name>.git``), unless a repository names its own ``url``.
     ``depth``: of every repository's checkout (1: the last commit; a developer's ``cs-workspace.local.toml`` can change
-    it), unless a repository names its own. ``version``: of its releases (``1.2.0-rc1``), needed to publish.
+    it), unless a repository names its own. ``version``: of its releases, the final one (``1.2.0``;
+    a release candidate is a tag, ``v1.2.0-rc1``, not a version here), needed to publish.
     ``avoid``: when a provider has no package of a variant of the project, the most compatible one is taken; how it
     may differ (``Difference``), in the order the differences are avoided, the others after in their default order:
     by default the machine's own code first (``GENERIC``), then the compiler; ``avoid=(Difference.COMPILER,)``: the
@@ -617,6 +618,11 @@ class Project:
         if self.version is None:
             names = ", ".join((*(p.repo for p in published), *(f"the deployment {d.name}" for d in deployments)))
             raise ProjectError(f"{self.name}: publishes {names} and has no version (Project(..., version=...))")
+        if is_prerelease(self.version):
+            raise ProjectError(
+                f"{self.name}: version {self.version}: a recipe says the final version, without -rc...; a release"
+                " candidate is its tag, v<version>-rc1"
+            )
         folder = f"{self.name}-{self.version}"
         if any(v.name == folder for v in self._variants):
             raise ProjectError(f"{self.name}: the release folder {folder!r} is a variant's: another name or version")

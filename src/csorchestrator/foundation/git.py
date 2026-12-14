@@ -220,6 +220,19 @@ class Git:
             return RemoteRef(name.removeprefix("refs/tags/"), RefKind.TAG, commit)
         return RemoteRef(name.removeprefix("refs/heads/"), RefKind.BRANCH, refs[name])
 
+    def ls_remote_tags(self, url: str, pattern: str) -> dict[str, str] | GitError:
+        """The tags of the remote matching ``pattern`` (``v1.2.0-rc*``), each with the commit it names (an annotated
+        one peeled)."""
+        listed = self._query(["ls-remote", url, f"refs/tags/{pattern}"])  # * matches the peeled ones too
+        if isinstance(listed, GitFailed | Stopped):
+            return listed
+        refs = {name: commit for commit, _, name in (line.partition("\t") for line in listed)}
+        return {
+            name.removeprefix("refs/tags/"): refs.get(name + "^{}", commit)
+            for name, commit in refs.items()
+            if not name.endswith("^{}")
+        }
+
     # --- a local repository ---
 
     def init(self, folder: Path) -> None | GitError:

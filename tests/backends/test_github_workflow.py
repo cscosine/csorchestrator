@@ -2,11 +2,18 @@
 matrix, Linux first, the common steps (checkouts) in each, a runner's setup where its entry says; the triggers; a
 variant GitHub cannot run is an error."""
 
-from csorchestrator.backends.github import Fragment, JobKind, RunnerNeed, matrix_field
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from csorchestrator.backends.github import TAG_JOB, Fragment, JobKind, RunnerNeed, matrix_field
 from csorchestrator.backends.github_workflow import (
     COMMON_JOB,
     JOB,
     MATRIX_VARIANT,
+    PROMOTE_JOB,
     PUBLISH_JOB,
     RELEASE_JOB,
     SETUP_MSVC,
@@ -209,21 +216,67 @@ def test_csorchestrator_installed_before_its_first_step_and_the_release_job_last
     assert what(RELEASE_JOB) == [*setup, "release"]
 
 
-def test_a_release_published_by_its_tag_only() -> None:
-    publish = Fragment(
-        step=StepKey("release"), action="run", workflow_steps=({"run": "x"},), job=JobKind.PUBLISH, tag="v1.2.0-rc1"
-    )
-    workflow = assemble("demo", [_fragment("build", LINUX), publish], Triggers(("main",), ("x.yml",))).value
+def _publishing() -> list[Fragment]:
+    def one(job: JobKind) -> Fragment:
+        return Fragment(
+            step=StepKey("release"), action="run", workflow_steps=({"run": job.value},), job=job, tag="v1.2.0"
+        )
+
+    return [_fragment("build", LINUX), one(JobKind.RELEASE), one(JobKind.PUBLISH), one(JobKind.PROMOTE)]
+
+
+def test_a_release_published_by_its_tags_only() -> None:
+    """A candidate's: built, then published; the final's: promoted, nothing built."""
+    workflow = assemble("demo", _publishing(), Triggers(("main",), ("x.yml",))).value
     assert workflow is not None
     assert workflow["on"] == {
-        "push": {"branches": ["main"], "paths": ["x.yml"], "tags": ["v1.2.0-rc1"]},
+        "push": {"branches": ["main"], "paths": ["x.yml"], "tags": ["v*"]},
         "workflow_dispatch": {},
     }
     assert workflow["permissions"] == {"contents": "read"}
     jobs = _jobs(workflow)
-    assert [job for job, what in jobs.items() if "permissions" in what] == [PUBLISH_JOB]
-    job = jobs[PUBLISH_JOB]
-    assert job["permissions"] == {"contents": "write"} and job["needs"] == [JOB]
-    assert job["if"] == "github.ref == 'refs/tags/v1.2.0-rc1'"
-    kept = assemble("demo", [_fragment("build", LINUX), publish], Triggers(release_tag=False)).value
-    assert kept is not None and kept["on"] == {"workflow_dispatch": {}} and PUBLISH_JOB not in _jobs(kept)
+    assert list(jobs) == [TAG_JOB, JOB, RELEASE_JOB, PUBLISH_JOB, PROMOTE_JOB]
+    assert [job for job, what in jobs.items() if "permissions" in what] == [PUBLISH_JOB, PROMOTE_JOB]
+    assert jobs[PUBLISH_JOB]["permissions"] == jobs[PROMOTE_JOB]["permissions"] == {"contents": "write"}
+    conditions = {job: (what.get("needs"), what.get("if")) for job, what in jobs.items()}
+    assert conditions == {
+        TAG_JOB: (None, None),
+        JOB: ([TAG_JOB], "needs.tag.outputs.kind != 'final'"),
+        RELEASE_JOB: ([JOB], None),  # skipped with the builds
+        PUBLISH_JOB: ([TAG_JOB, JOB, RELEASE_JOB], "needs.tag.outputs.kind == 'candidate'"),
+        PROMOTE_JOB: ([TAG_JOB], "needs.tag.outputs.kind == 'final'"),
+    }
+    kept = assemble("demo", _publishing(), Triggers(release_tag=False)).value
+    assert kept is not None and kept["on"] == {"workflow_dispatch": {}} and list(_jobs(kept)) == [JOB, RELEASE_JOB]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the job runs on Linux")
+@pytest.mark.parametrize(
+    ("kind", "name", "found"),
+    [
+        ("branch", "main", "build"),
+        ("branch", "v9.9.9", "build"),
+        ("tag", "v1.2.0", "final"),
+        ("tag", "v1.2.0-rc1", "candidate"),
+        ("tag", "v1.2.0-rc12", "candidate"),
+        *(("tag", f"v{wrong}", None) for wrong in ("1.3.0", "1.2.0-rc0", "1.2.0-rc", "1.2.0-rc1x", "1.2.01", "1x2.0")),
+    ],
+)
+def test_what_a_run_is_for(tmp_path: Path, kind: str, name: str, found: str | None) -> None:
+    """The check itself, as bash runs it: a wrong tag stops the run, and says the right ones."""
+    workflow = assemble("demo", _publishing()).value
+    assert workflow is not None
+    steps = _jobs(workflow)[TAG_JOB]["steps"]
+    assert isinstance(steps, list)
+    (step,) = steps
+    output = tmp_path / "output"
+    output.touch()
+    env = {**os.environ, **step["env"], "GITHUB_REF_TYPE": kind, "GITHUB_REF_NAME": name, "GITHUB_OUTPUT": str(output)}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    if found is None:
+        assert done.returncode == 1 and not output.read_text()
+        assert done.stdout == (
+            f"::error::tag {name}: the project's version is 1.2.0, its tags v1.2.0-rc1, -rc2... and v1.2.0\n"
+        )
+    else:
+        assert done.returncode == 0 and output.read_text() == f"kind={found}\nversion={name.removeprefix('v')}\n"

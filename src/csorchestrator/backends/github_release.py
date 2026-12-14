@@ -5,9 +5,13 @@ neither the recipe nor the project.
 Each variant's job makes its packages and its record, then uploads ``release/<variant>`` as an artifact named as the
 variant. The ``release`` job, after every variant's, downloads them in the same folders of its workspace, makes the
 release of them (strict: every variant and package there, no local changes) and uploads
-``release/<project>-<version>``, the manifest and the archives, as an artifact of that name. The ``publish`` job, in a
-run of the tag ``v<version>``, makes the GitHub release of that tag with those files (``gh``, of the runner's image): a
-pre-release for a version as ``1.2.0-rc1``; one already there is never changed (the job fails).
+``release/<project>-<version>``, the manifest and the archives, as an artifact of that name.
+
+A release is published by a tag. ``v<version>-rc<n>``, a candidate: the ``publish`` job, after the release's, makes
+the GitHub pre-release of that tag with those files, under the candidate's version (``csorchestrator-ci stamp``).
+``v<version>``, the final: nothing is built, the ``promote`` job makes its GitHub release from the files of the last
+candidate published on the same commit (``csorchestrator-ci promote``). Both with ``gh``, of the runner's image; a
+release already there is never changed (the job fails).
 """
 
 import json
@@ -15,10 +19,11 @@ import os
 import shlex
 from dataclasses import replace
 from enum import StrEnum
-from pathlib import PurePosixPath
+from pathlib import PurePath, PurePosixPath
 from typing import Any
 
 from csorchestrator.backends.github import (
+    THE_TAGS_VERSION,
     WORKSPACE,
     GitHubContext,
     JobKind,
@@ -29,6 +34,7 @@ from csorchestrator.backends.github import (
 )
 from csorchestrator.backends.release_steps import Places, deployment_work, package_work, record_work, release_work
 from csorchestrator.ci.command_line import PROVIDERS, Work, words
+from csorchestrator.ci.promote_work import PromoteWork, StampWork
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.system_work import SystemWork
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
@@ -39,7 +45,7 @@ from csorchestrator.domain.plan import Selected, resolve_need
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import shared, wanted_data
 from csorchestrator.domain.quality_step import QualityStep
-from csorchestrator.domain.release import Where, is_prerelease, release_tag
+from csorchestrator.domain.release import Where, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.system_step import SystemStep
@@ -52,6 +58,9 @@ PART_DAYS = "7"
 NEEDS = frozenset({RunnerNeed.CSORCHESTRATOR})
 THERE = Places(WORKSPACE.joinpath, PurePosixPath("."), Where.GITHUB)
 """A runner: the project's repository in the job's working folder, the workspace in it."""
+THIS_REPOSITORY = "${{ github.server_url }}/${{ github.repository }}"
+CANDIDATE = "candidate"
+"""The folder of a release under its candidate's version, beside the one assembled."""
 EXPECTED = "EXPECTED"
 HEADERS = "headers"
 """The matrix field of a variant that makes the headers packages: the system they are for."""
@@ -134,23 +143,37 @@ def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
     released = _upload(step.folder.name, str(work.value.out), {"overwrite": True})
     others = any(isinstance(e.step, QualityStep) for e in context.info.plan.selected)
     context.add(_download(step.variants, others), run, released, needs=NEEDS, job=JobKind.RELEASE)
-    context.add(*_publish(step, str(work.value.out)), job=JobKind.PUBLISH, tag=release_tag(step.version))
+    tag = release_tag(step.version)
+    context.add(*_publish(step, work.value.out), needs=NEEDS, job=JobKind.PUBLISH, tag=tag)
+    context.add(*_promote(step, work.value.out), needs=NEEDS, job=JobKind.PROMOTE, tag=tag)
     return Result.success(None)
 
 
-def _publish(step: ReleaseStep, folder: str) -> tuple[WorkflowStep, WorkflowStep]:
-    """The release of this run, from its artifact into the GitHub release of its tag (there once every file is)."""
-    name, tag = step.folder.name, release_tag(step.version)
-    fetch = {"name": f"Download artifact {name}", "uses": DOWNLOAD, "with": {"name": name, "path": folder}}
-    create = ["gh", "release", "create", tag, "--verify-tag", "--title", f"{step.project} {step.version}"]
-    create += ["--notes", "", *(["--prerelease"] if is_prerelease(step.version) else [])]
-    publish = {
-        "name": f"Publish release {tag}",
+def _publish(step: ReleaseStep, folder: PurePath) -> tuple[WorkflowStep, ...]:
+    """The release of this run, from its artifact, into the GitHub pre-release of its tag."""
+    name = step.folder.name
+    fetch = {"name": f"Download artifact {name}", "uses": DOWNLOAD, "with": {"name": name, "path": str(folder)}}
+    out = folder.with_name(CANDIDATE)
+    stamp = _command("Name it as its tag", StampWork(release=folder, version=THE_TAGS_VERSION, out=out))
+    return fetch, stamp, _create(step, THE_TAGS_VERSION, out, "--prerelease")
+
+
+def _promote(step: ReleaseStep, folder: PurePath) -> tuple[WorkflowStep, ...]:
+    """The final release, from its last candidate."""
+    work = PromoteWork(project=step.project, version=step.version, repository=THIS_REPOSITORY, out=folder)
+    return _command("Promote the last release candidate", work), _create(step, step.version, folder)
+
+
+def _create(step: ReleaseStep, version: str, folder: PurePath, *more: str) -> WorkflowStep:
+    """The GitHub release of the tag of ``version``, there once every file of ``folder`` is."""
+    create = ["gh", "release", "create", release_tag(version), "--verify-tag"]
+    create += ["--title", f"{step.project} {version}", "--notes", "", *more]
+    return {
+        "name": "Publish the GitHub release",
         "shell": "bash",
         "env": {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}"},
-        "run": f"{shlex.join(create)} {shlex.quote(folder)}/*",
+        "run": f"{shlex.join(create)} {shlex.quote(str(folder))}/*",
     }
-    return fetch, publish
 
 
 def _readable(data: dict[str, Any]) -> str:

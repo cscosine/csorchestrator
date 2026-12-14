@@ -35,6 +35,14 @@ def matrix_field(name: str) -> str:
     return f"${{{{ matrix.{name} }}}}"
 
 
+TAG_JOB = "tag"
+"""The first job of a workflow that publishes: what the run is for."""
+TAG_VERSION = "version"
+"""Its output: the version the tag of the run says."""
+THE_TAGS_VERSION = f"${{{{ needs.{TAG_JOB}.outputs.{TAG_VERSION} }}}}"
+"""In a step of a run of a tag: its version, checked (the recipe's, or a candidate of it)."""
+
+
 class RunnerNeed(Enum):
     """What a fragment needs on the runner before its steps, beside the plan's own steps."""
 
@@ -52,7 +60,9 @@ class JobKind(Enum):
     RELEASE = "release"
     """The one after every variant's."""
     PUBLISH = "publish"
-    """The one after the release's, only in a run of the release's tag (``Fragment.tag``); it alone can write."""
+    """The one after the release's, only in a run of a candidate's tag; it can write."""
+    PROMOTE = "promote"
+    """The only one of a run of the final release's tag (``Fragment.tag``); it can write."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,7 +78,8 @@ class Fragment:
     """Fields of the variant's matrix entry its steps read (``matrix_field``), not empty: the same steps in variants
     with other values are one step, and a step of only the variants with the field runs where it is set."""
     tag: str | None = None
-    """Of a ``JobKind.PUBLISH`` fragment: the tag it publishes; pushing it runs the workflow."""
+    """Of a ``JobKind.PUBLISH`` or ``PROMOTE`` fragment: the tag of the final release; a tag pushed runs the
+    workflow, and is this one or a candidate's of it (``<tag>-rc2``)."""
 
 
 class GitHubRun(BackendRun["GitHubContext"]):
@@ -118,7 +129,7 @@ class GitHubContext(StepContext):
         tag: str | None = None,
     ) -> None:
         """Add workflow steps for this action of this step: what they ``need`` on the runner, the ``job`` they are
-        in, the ``matrix`` fields they read, the ``tag`` they publish."""
+        in, the ``matrix`` fields they read, the ``tag`` of the release they publish."""
         self.run_state.add(
             Fragment(
                 step=self.step.key,

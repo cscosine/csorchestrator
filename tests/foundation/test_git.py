@@ -59,6 +59,14 @@ def test_ls_remote_branches_and_tags(repo: TestRepo) -> None:
     assert g.ls_remote(repo.url, repo.dev) == RemoteRef(repo.dev, RefKind.COMMIT, repo.dev)
 
 
+def test_ls_remote_tags(repo: TestRepo) -> None:
+    g = _git()
+    assert g.ls_remote_tags(repo.url, "v0*") == {"v0.0.1": repo.tagged}  # peeled, once
+    assert g.ls_remote_tags(repo.url, "light") == {"light": repo.initial}
+    assert g.ls_remote_tags(repo.url, "no*") == {}
+    assert isinstance(g.ls_remote_tags(repo.url + "x", "v*"), GitFailed)
+
+
 def test_ls_remote_of_a_missing_remote(tmp_path: Path) -> None:
     failed = _git().ls_remote(str(tmp_path / "missing.git"), "main")
     assert isinstance(failed, GitFailed) and failed.code == 128 and failed.command[:2] == ("git", "ls-remote")
