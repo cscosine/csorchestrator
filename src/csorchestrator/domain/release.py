@@ -5,6 +5,8 @@
   (name, version) and its variants (each one's platform: what a consumer's variant is matched against).
 - ``PackageBuilt``: one package as a variant's build made it (its version, configurations, archive, sha256), written
   beside its archive (``<archive's name>.csOrchestratorPackage``).
+- ``DeploymentBuilt``: one deployment as a variant's build made it, an archive per configuration; beside them,
+  ``.csOrchestratorDeployment``. In the release for who runs it: a consumer building against the release ignores it.
 - ``Record``: what one variant's build made, its part of the release manifest
   (``<project>-<version>-<variant>.csOrchestratorManifestPart``): where, when and with what it was built, the sources
   (ref, commit, local changes) and its packages. Written by the variant's build (a file of the workspace locally, an
@@ -19,13 +21,13 @@ manifests: every library is released anew on 1.0.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from typing import Any, TypeVar
 
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
-from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.package import Deployment, Package, Published
 from csorchestrator.domain.platform import (
     Architecture,
     ArchitectureVariant,
@@ -43,9 +45,13 @@ from csorchestrator.domain.system import On, OnField, SystemNeed, is_apt_name
 RELEASE_SCHEMA = "csorchestrator-release/1"
 RECORD_SCHEMA = "csorchestrator-record/1"
 PACKAGE_SCHEMA = "csorchestrator-package/1"
+DEPLOYMENT_SCHEMA = "csorchestrator-deployment/1"
 MANIFEST_SUFFIX = ".csOrchestratorManifest"
 RECORD_SUFFIX = ".csOrchestratorManifestPart"
 PACKAGE_SUFFIX = ".csOrchestratorPackage"
+DEPLOYMENT_SUFFIX = ".csOrchestratorDeployment"
+DEPLOYMENTS = "deployments"
+"""The folder of a variant's deployments, in its part of the release."""
 ARCHIVE_SUFFIX = ".tar.gz"
 E = TypeVar("E", bound=Enum)
 
@@ -58,6 +64,8 @@ class ReleaseCode(StrEnum):
     VARIANT_MISSING = "release.variant-missing"
     PACKAGE_MISSING = "release.package-missing"
     PACKAGE_UNEXPECTED = "release.package-unexpected"
+    DEPLOYMENT_MISSING = "release.deployment-missing"
+    DEPLOYMENT_UNEXPECTED = "release.deployment-unexpected"
     VERSION_DIFFERS = "release.version-differs"
     COMMIT_DIFFERS = "release.commit-differs"
     ARCHIVE_DIFFERS = "release.archive-differs"
@@ -94,7 +102,7 @@ class Expected:
     system, the variant whose build makes its headers packages (one archive per system, not per variant: a
     multi-config build installs headers per configuration, a single-config one does not), the system's first.
     ``platforms``: each variant's (a variant that is only a name has none); ``providers``: the releases it is built
-    against, by name, their version."""
+    against, by name, their version; ``deployments``: by name, the repository of each, made in every variant."""
 
     project: str
     version: str
@@ -103,6 +111,7 @@ class Expected:
     headers_from: Mapping[str, str]
     platforms: Mapping[str, Platform]
     providers: Mapping[str, str]
+    deployments: Mapping[str, str] = field(default_factory=dict)
 
     def makes(self, variant: str, package: str) -> bool:
         """Whether ``variant``'s build makes ``package``: a binaries package in every variant, a headers package in
@@ -145,6 +154,16 @@ class PackageBuilt:
 
 
 @dataclass(frozen=True)
+class DeploymentBuilt:
+    """A deployment as a variant's build made it, in one configuration: its archive (the file's name in the release)
+    and the archive's sha256."""
+
+    configuration: Configuration
+    archive: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class Record:
     """What one variant's build made, for the release ``project`` ``version``."""
 
@@ -154,10 +173,17 @@ class Record:
     built: Built
     sources: Mapping[str, Source]
     packages: Mapping[str, PackageBuilt]
+    deployments: Mapping[str, tuple[DeploymentBuilt, ...]] = field(default_factory=dict)
 
     @property
     def file_name(self) -> str:
         return record_file_name(self.project, self.version, self.variant)
+
+    @property
+    def archives(self) -> tuple[tuple[str, str], ...]:
+        """Every archive it names, with its sha256."""
+        packages = [(p.archive, p.sha256) for p in self.packages.values()]
+        return (*packages, *((d.archive, d.sha256) for built in self.deployments.values() for d in built))
 
 
 @dataclass(frozen=True)
@@ -222,16 +248,24 @@ def package_file_name(archive: str) -> str:
     return archive.removesuffix(ARCHIVE_SUFFIX) + PACKAGE_SUFFIX
 
 
+def deployment_stem(deployment: Deployment, project: str, version: str) -> str:
+    """The start of the names of a deployment's files: ``<project>-<version>-<name>``, its repository before the name
+    when it is not the project itself."""
+    name = deployment.name if deployment.repo == project else f"{deployment.repo}-{deployment.name}"
+    return f"{project}-{version}-{name}"
+
+
 def expected_release(
     project: str,
     version: str,
     published: Sequence[Published],
     variants: Sequence[Variant],
     providers: Mapping[str, str],
+    deployments: Sequence[Deployment] = (),
 ) -> Result[Expected]:
-    """The expected contents of a release of the recipe's ``published`` repositories, built in ``variants`` against
-    ``providers`` (name: version). A published repository built against one not published is an error: its consumers
-    would not find it."""
+    """The expected contents of a release of the recipe's ``published`` repositories and ``deployments``, built in
+    ``variants`` against ``providers`` (name: version). A published repository built
+    against one not published is an error: its consumers would not find it."""
     names = {p.repo for p in published}
     errors = [
         Diagnostic.error(
@@ -251,7 +285,10 @@ def expected_release(
         headers_from.setdefault(system_of(variant), variant.name)
     in_order = tuple(dict.fromkeys(v.name for v in variants))
     platforms = {v.name: v.platform for v in variants if v.platform is not None}
-    return Result.success(Expected(project, version, packages, in_order, headers_from, platforms, dict(providers)))
+    deployed = {d.name: d.repo for d in deployments}
+    return Result.success(
+        Expected(project, version, packages, in_order, headers_from, platforms, dict(providers), deployed)
+    )
 
 
 def merge(
@@ -265,10 +302,11 @@ def merge(
 ) -> Result[Manifest]:
     """The manifest of ``records`` (and of ``previous``'s, a record of a variant replacing its own), when every check
     passes: each record of this release and of an expected variant, once; every expected variant there (``partial``:
-    the missing ones a warning); every package of the recipe in every variant, and only those; a package of one
-    version and its repository of one commit across the variants; an archive of a headers package (one per system,
-    named by several variants) the same file; no local changes in a release stored on GitHub; each archive present
-    and unchanged (``sha256_of``: the sha256 of a release's file, ``None`` when missing; not given: not checked)."""
+    the missing ones a warning); every package and deployment of the recipe in every variant, and only those; a
+    package of one version and its repository of one commit across the variants; an archive of a headers package (one
+    per system, named by several variants) the same file; no local changes in a release stored on GitHub; each archive
+    present and unchanged (``sha256_of``: the sha256 of a release's file, ``None`` when missing; not given: not
+    checked)."""
     problems: list[Diagnostic] = []
     by_variant: dict[str, Record] = dict(previous.variants) if previous is not None else {}
     seen: set[str] = set()
@@ -297,6 +335,7 @@ def merge(
     ordered = {v: by_variant[v] for v in expected.variants if v in by_variant}
     problems += _missing(expected, ordered, partial)
     problems += _packages(expected, ordered)
+    problems += _deployments(expected, ordered)
     problems += _one_version(ordered)
     problems += _one_commit(ordered)
     problems += _one_archive(ordered)
@@ -333,6 +372,22 @@ def _packages(expected: Expected, records: Mapping[str, Record]) -> list[Diagnos
             Diagnostic.error(ReleaseCode.PACKAGE_UNEXPECTED, f"{variant}: a package {name}, not one this variant makes")
             for name in record.packages
             if not expected.makes(variant, name)
+        ]
+    return problems
+
+
+def _deployments(expected: Expected, records: Mapping[str, Record]) -> list[Diagnostic]:
+    problems: list[Diagnostic] = []
+    for variant, record in records.items():
+        problems += [
+            Diagnostic.error(ReleaseCode.DEPLOYMENT_MISSING, f"{variant}: no deployment {name} of {repo}")
+            for name, repo in expected.deployments.items()
+            if not record.deployments.get(name)
+        ]
+        problems += [
+            Diagnostic.error(ReleaseCode.DEPLOYMENT_UNEXPECTED, f"{variant}: a deployment {name}, not the recipe's")
+            for name in record.deployments
+            if name not in expected.deployments
         ]
     return problems
 
@@ -374,8 +429,8 @@ def _one_archive(records: Mapping[str, Record]) -> list[Diagnostic]:
     """An archive named by several variants (a headers package's, one per system) is one file: one sha256."""
     sums: dict[str, set[str]] = {}
     for record in records.values():
-        for built in record.packages.values():
-            sums.setdefault(built.archive, set()).add(built.sha256)
+        for archive, sha256 in record.archives:
+            sums.setdefault(archive, set()).add(sha256)
     return [
         Diagnostic.error(ReleaseCode.ARCHIVE_DIFFERS, f"{archive}: several variants made it, with different contents")
         for archive, found in sums.items()
@@ -400,18 +455,16 @@ def _archives(records: Mapping[str, Record], sha256_of: Callable[[str], str | No
     problems: list[Diagnostic] = []
     checked: set[str] = set()
     for record in records.values():
-        for built in record.packages.values():
-            if built.archive in checked:
+        for archive, sha256 in record.archives:
+            if archive in checked:
                 continue
-            checked.add(built.archive)
-            found = sha256_of(built.archive)
+            checked.add(archive)
+            found = sha256_of(archive)
             if found is None:
-                problems.append(Diagnostic.error(ReleaseCode.ARCHIVE_MISSING, f"{built.archive}: not in the release"))
-            elif found != built.sha256:
+                problems.append(Diagnostic.error(ReleaseCode.ARCHIVE_MISSING, f"{archive}: not in the release"))
+            elif found != sha256:
                 problems.append(
-                    Diagnostic.error(
-                        ReleaseCode.ARCHIVE_CHANGED, f"{built.archive}: its sha256 is not the one of its record"
-                    )
+                    Diagnostic.error(ReleaseCode.ARCHIVE_CHANGED, f"{archive}: its sha256 is not the one of its record")
                 )
     return problems
 
@@ -430,6 +483,21 @@ def package_from_data(data: object) -> Result[tuple[str, PackageBuilt]]:
         found = _mapping(data, "the package")
         _schema(found, PACKAGE_SCHEMA)
         return Result.success((_text(found, "repo"), _package_built(found)))
+    except _FormatError as bad:
+        return _refused(bad)
+
+
+def deployment_data(name: str, built: Sequence[DeploymentBuilt]) -> dict[str, Any]:
+    return {"schema": DEPLOYMENT_SCHEMA, "name": name, "configurations": _deployment_part(built)}
+
+
+def deployment_from_data(data: object) -> Result[tuple[str, tuple[DeploymentBuilt, ...]]]:
+    """A deployment (its name, what was built) from its plain JSON data; a wrong schema, a missing or wrong field: a
+    diagnostic."""
+    try:
+        found = _mapping(data, "the deployment")
+        _schema(found, DEPLOYMENT_SCHEMA)
+        return Result.success((_text(found, "name"), _deployment_built(_mappings(found, "configurations"))))
     except _FormatError as bad:
         return _refused(bad)
 
@@ -455,6 +523,7 @@ def expected_data(expected: Expected) -> dict[str, Any]:
         "expected_variants": list(expected.variants),
         "platforms": {variant: platform_data(platform) for variant, platform in expected.platforms.items()},
         "headers_from": dict(expected.headers_from),
+        **({"deployments": dict(expected.deployments)} if expected.deployments else {}),
     }
 
 
@@ -510,6 +579,7 @@ def _identity(record: Record) -> dict[str, Any]:
 
 def _variant_part(record: Record) -> dict[str, Any]:
     built = record.built
+    deployed = {name: _deployment_part(d) for name, d in record.deployments.items()}
     return {
         "built": {
             "where": built.where.value,
@@ -521,6 +591,7 @@ def _variant_part(record: Record) -> dict[str, Any]:
             name: {"ref": s.ref, "commit": s.commit, "changes": s.changes} for name, s in record.sources.items()
         },
         "packages": {name: _package_part(p) for name, p in record.packages.items()},
+        **({"deployments": deployed} if deployed else {}),
     }
 
 
@@ -531,6 +602,10 @@ def _package_part(built: PackageBuilt) -> dict[str, Any]:
         "archive": built.archive,
         "sha256": built.sha256,
     }
+
+
+def _deployment_part(built: Sequence[DeploymentBuilt]) -> dict[str, Any]:
+    return {d.configuration.name: {"archive": d.archive, "sha256": d.sha256} for d in built}
 
 
 class _FormatError(Exception):
@@ -584,6 +659,7 @@ def _expected_part(data: Mapping[str, Any]) -> Expected:
         _texts_by_name(data, "headers_from"),
         {variant: _platform_from(p) for variant, p in _mappings(data, "platforms").items()},
         _texts_by_name(data, "providers"),
+        _texts_by_name(data, "deployments") if "deployments" in data else {},
     )
 
 
@@ -607,6 +683,11 @@ def _record_part(data: Mapping[str, Any], project: str, version: str, variant: s
             for name, s in _mappings(data, "sources").items()
         },
         packages={name: _package_built(p) for name, p in _mappings(data, "packages").items()},
+        deployments={
+            name: _deployment_built(_mappings(deployments, name))
+            for deployments in (_mappings(data, "deployments") if "deployments" in data else {},)
+            for name in deployments
+        },
     )
 
 
@@ -617,6 +698,10 @@ def _package_built(data: Mapping[str, Any]) -> PackageBuilt:
         archive=_text(data, "archive"),
         sha256=_text(data, "sha256"),
     )
+
+
+def _deployment_built(data: Mapping[str, Mapping[str, Any]]) -> tuple[DeploymentBuilt, ...]:
+    return tuple(DeploymentBuilt(Configuration(c), _text(d, "archive"), _text(d, "sha256")) for c, d in data.items())
 
 
 def _refused(bad: _FormatError) -> Result[Any]:

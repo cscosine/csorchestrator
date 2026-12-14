@@ -7,7 +7,9 @@ import sys
 ALLOWED = {
     "csorchestrator",
     "csorchestrator.ci",
+    "csorchestrator.ci.archive",
     "csorchestrator.ci.command_line",
+    "csorchestrator.ci.deployment_work",
     "csorchestrator.ci.provide_work",
     "csorchestrator.ci.quality_work",
     "csorchestrator.ci.release_work",

@@ -27,14 +27,15 @@ from csorchestrator.backends.github import (
     matrix_field,
     on_runner,
 )
-from csorchestrator.backends.release_steps import Places, package_work, record_work, release_work
+from csorchestrator.backends.release_steps import Places, deployment_work, package_work, record_work, release_work
 from csorchestrator.ci.command_line import PROVIDERS, Work, words
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.system_work import SystemWork
+from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
-from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, release_folder
-from csorchestrator.domain.plan import Selected
+from csorchestrator.domain.packaging import DeploymentStep, PackageStep, RecordStep, ReleaseStep, release_folder
+from csorchestrator.domain.plan import Selected, resolve_need
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import shared, wanted_data
 from csorchestrator.domain.quality_step import QualityStep
@@ -54,6 +55,8 @@ THERE = Places(WORKSPACE.joinpath, PurePosixPath("."), Where.GITHUB)
 EXPECTED = "EXPECTED"
 HEADERS = "headers"
 """The matrix field of a variant that makes the headers packages: the system they are for."""
+SHORT = "short"
+"""The matrix field of a variant's short name: the build folders of a project on csCMake's short layouts."""
 SYSTEM, APT = "system_packages", "apt"
 """The matrix fields of a variant with a system step, and of the packages its own repositories need."""
 
@@ -74,12 +77,30 @@ def package_fragment(step: PackageStep, context: GitHubContext) -> Result[None]:
     return Result.success(None)
 
 
+def deployment_fragment(step: DeploymentStep, context: GitHubContext) -> Result[None]:
+    work = deployment_work(step, context.info.plan, THERE)
+    if work.value is None:
+        return Result.failure(work.diagnostics)
+    found, fields = work.value, {}
+    steps = {e.step.key: e.step for e in context.info.plan.entries}
+    key = resolve_need(step.build, step.scope, steps)
+    build = steps[key] if key is not None else None
+    if isinstance(build, CsCMakeBuild) and build.short_variant is not None:  # one step for every variant
+        parts = [matrix_field(SHORT) if part == build.short_variant else part for part in found.build.parts]
+        found, fields = replace(found, build=PurePosixPath(*parts)), {SHORT: build.short_variant}
+    context.add(_command(f"Archive deployment {step.deployment.name}", found), needs=NEEDS, matrix=fields)
+    return Result.success(None)
+
+
 def record_fragment(step: RecordStep, context: GitHubContext) -> Result[None]:
     work = record_work(step, context.info.plan, THERE)
     if work.value is None:
         return Result.failure(work.diagnostics)
     part = {"overwrite": True, "retention-days": PART_DAYS}  # a job run again replaces its own
-    record = replace(work.value, packages=None)  # those made there: one command for every variant
+    deployments = None if work.value.deployments else ()
+    record = replace(
+        work.value, packages=None, deployments=deployments
+    )  # those made there: one command for every variant
     upload = _upload(record.variant, str(record.folder), part)
     context.add(_command("Write variant manifest", record), upload, needs=NEEDS)
     return Result.success(None)

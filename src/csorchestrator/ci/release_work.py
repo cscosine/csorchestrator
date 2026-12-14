@@ -7,20 +7,18 @@ as the repository when there are several), unless given; its configurations, eac
 ``*Targets-<configuration>.cmake``; a package with none, headers only: the declared ones). Beside the archive,
 ``<archive's name>.csOrchestratorPackage``: what the record takes of it.
 
-A record: the packages' ``.csOrchestratorPackage``, the sources (commit and local changes from ``git status``; the
-ref asked, else the branch, else the tag, else the commit), how it was built.
+A record: the packages' ``.csOrchestratorPackage``, the deployments' ``.csOrchestratorDeployment``
+(``ci.deployment_work``; one made by a build and not in the release is a warning), the sources (commit and local
+changes from ``git status``; the ref asked, else the branch, else the tag, else the commit), how it was built.
 
 A release: the variants' parts merged (``release.merge``: its checks; the variants not built a warning locally, a
 partial release; on GitHub an error), then its folder made again whole: the manifest and the archives, flat.
 """
 
-import gzip
-import hashlib
 import json
 import os
 import re
 import shutil
-import tarfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,17 +26,23 @@ from enum import StrEnum
 from pathlib import Path, PurePath
 from typing import Any
 
+from csorchestrator.ci.archive import file_sha256, write_archive
+from csorchestrator.ci.deployment_work import deployments_made
 from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.release import (
+    DEPLOYMENT_SUFFIX,
+    DEPLOYMENTS,
     PACKAGE_SUFFIX,
     Built,
+    DeploymentBuilt,
     Expected,
     PackageBuilt,
     Record,
     Source,
     Where,
     archive_name,
+    deployment_from_data,
     manifest_data,
     merge,
     package_data,
@@ -71,6 +75,8 @@ class ReleaseWorkCode(StrEnum):
     CONFIGURATION = "package.configuration"
     WRITE = "package.write"
     PACKAGE_MISSING = "record.package-missing"
+    DEPLOYMENT_MISSING = "record.deployment-missing"
+    DEPLOYMENT_NOT_NAMED = "record.deployment-not-named"
     SOURCE = "record.source"
     NO_PART = "release.no-part"
 
@@ -103,7 +109,9 @@ class SourceFolder:
 @dataclass(frozen=True, kw_only=True)
 class RecordWork:
     """The record of ``variant``, of the ``packages`` in ``folder`` (``<folder>/<repo>``; ``None``: every one there,
-    the release checks none is missing), written in it; ``cscmake``: its ref (none: no csCMake build)."""
+    the release checks none is missing) and the ``deployments`` in ``<folder>/deployments`` (by name; ``None``: the
+    same), written in it; ``cscmake``: its ref (none: no csCMake build); ``deploy``: csCMake's deploy folder of the
+    variant, looked at for the deployments the recipe does not name."""
 
     project: str
     version: str
@@ -113,6 +121,8 @@ class RecordWork:
     folder: PurePath
     where: Where
     cscmake: str | None = None
+    deployments: tuple[str, ...] | None = ()
+    deploy: PurePath | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -202,40 +212,6 @@ def installed_configurations(install: Path, declared: Sequence[Configuration]) -
     return Result.success(tuple(declared))
 
 
-def _entries(folder: Path) -> list[Path]:
-    """Every file, folder and link under ``folder``, links to folders not followed, sorted by their relative path."""
-    found: list[Path] = []
-    for root, dirs, files in os.walk(folder):
-        found += [Path(root) / name for name in (*dirs, *files)]
-    return sorted(found, key=lambda p: p.relative_to(folder).as_posix())
-
-
-def write_archive(folder: Path, archive: Path) -> None:
-    """``folder``'s contents as a tar.gz, the same bytes for the same files: sorted, no times, no owners, modes
-    0755 / 0644 (executable or not), gzip without a name or a time."""
-    with (
-        archive.open("wb") as raw,
-        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as zipped,
-        tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar,
-    ):
-        for path in _entries(folder):
-            info = tar.gettarinfo(str(path), arcname=path.relative_to(folder).as_posix())
-            info.mtime = 0
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mode = 0o755 if info.isdir() or info.mode & 0o111 else 0o644
-            if info.isfile():
-                with path.open("rb") as content:
-                    tar.addfile(info, content)
-            else:
-                tar.addfile(info)
-
-
-def file_sha256(path: Path) -> str:
-    with path.open("rb") as content:
-        return hashlib.file_digest(content, "sha256").hexdigest()
-
-
 # --- a record ---
 
 
@@ -253,6 +229,9 @@ def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
         if read.value is None:
             return Result.failure(read.errors)
         packages[repo] = read.value[1]
+    deployments = _deployments(folder / DEPLOYMENTS, work)
+    if deployments.value is None:
+        return Result.failure(deployments.errors)
     git = Git(token)
     sources: dict[str, Source] = {}
     changed: list[str] = []
@@ -269,17 +248,50 @@ def make_record(work: RecordWork, token: CancellationToken) -> Result[Said]:
         csorchestrator=csorchestrator_version(),
         cscmake=work.cscmake,
     )
-    record = Record(work.project, work.version, work.variant, built, sources, packages)
+    record = Record(work.project, work.version, work.variant, built, sources, packages, deployments.value)
     file = folder / record.file_name
     try:
         folder.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(record_data(record), indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         return _error(ReleaseWorkCode.WRITE, f"cannot write {file}: {e}")
-    said = [f"{file}: {len(packages)} packages, {len(sources)} sources"]
+    deployed = f", {len(record.deployments)} deployments" if record.deployments else ""
+    said = [f"{file}: {len(packages)} packages{deployed}, {len(sources)} sources"]
     if changed:
         said.append("built with local changes: " + ", ".join(changed))
-    return Result.success(tuple(said))
+    return Result.success(tuple(said), _not_named(work, record))
+
+
+def _deployments(folder: Path, work: RecordWork) -> Result[dict[str, tuple[DeploymentBuilt, ...]]]:
+    names = work.deployments
+    if names is None:
+        names = tuple(sorted(p.parent.name for p in folder.glob("*/*" + DEPLOYMENT_SUFFIX)))
+    found: dict[str, tuple[DeploymentBuilt, ...]] = {}
+    for name in names:
+        files = sorted((folder / name).glob("*" + DEPLOYMENT_SUFFIX)) if (folder / name).is_dir() else []
+        if len(files) != 1:
+            message = f"{'no' if not files else 'several'} {DEPLOYMENT_SUFFIX} of {name} in {folder / name}"
+            hint = f"archive the deployment {name} in {work.variant} first"
+            return _error(ReleaseWorkCode.DEPLOYMENT_MISSING, message, hint)
+        read = deployment_from_data(json.loads(files[0].read_text(encoding="utf-8")))
+        if read.value is None:
+            return Result.failure(read.errors)
+        found[name] = read.value[1]
+    return Result.success(found)
+
+
+def _not_named(work: RecordWork, record: Record) -> list[Diagnostic]:
+    """A warning per deployment a build made and the recipe does not name."""
+    made = deployments_made(Path(work.deploy)) if work.deploy is not None else []
+    return [
+        Diagnostic.warning(
+            ReleaseWorkCode.DEPLOYMENT_NOT_NAMED,
+            f"{repo} makes the deployment {name}, which the recipe does not name: not in the release",
+            hint=f'name it, .deployment("{name}"), or take it out of its CMakeLists.txt',
+        )
+        for repo, name in made
+        if name not in record.deployments
+    ]
 
 
 def _made(folder: Path) -> list[str]:
@@ -325,6 +337,8 @@ def make_release(work: ReleaseWork) -> Result[Said]:
         records.append(read.value)
         for repo, built in read.value.packages.items():
             archives.setdefault(built.archive, parts / variant / repo / built.archive)
+        for name, deployed in read.value.deployments.items():
+            archives |= {d.archive: parts / variant / DEPLOYMENTS / name / d.archive for d in deployed}
     if not records:
         message = f"no variant's part of {expected.project} {expected.version} in {parts}"
         return _error(ReleaseWorkCode.NO_PART, message, "make the record of a variant first")

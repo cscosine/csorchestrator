@@ -28,11 +28,13 @@ project's repository) or when the project is compiled (a dependency on a reposit
 builder requires that no repository is in, something published by a project without a version). Publishing is
 recorded (``Recipe.published``, with the repositories each is built against) and makes, per variant, the steps of the
 variant's part of the release (``domain.packaging``), tagged ``release``: the package of each published repository
-the variant makes (``package/<name>``, after its build), then the variant's part of the release manifest, its record
+the variant makes (``package/<name>``, after its build), the archives of each deployment named
+(``Repo.deployment``, ``deployment/<name>``), then the variant's part of the release manifest, its record
 (``release-manifest``); then, common, the release made of every variant's part (``release``, in
 ``<workspace>/release/<project>-<version>``).
 """
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -44,11 +46,13 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import BUILD_PREFIX, THE_PROJECT, BuildSource, FromCheckout
-from csorchestrator.domain.package import Package, Published, Use
+from csorchestrator.domain.package import Deployment, Package, Published, Use
 from csorchestrator.domain.packaging import (
+    DEPLOYMENT_PREFIX,
     PACKAGE_PREFIX,
     RECORD_ID,
     RELEASE_ID,
+    DeploymentStep,
     PackageStep,
     RecordStep,
     ReleaseStep,
@@ -126,6 +130,10 @@ def standard_profiles() -> tuple[Profile, ...]:
     )
 
 
+_DEPLOYMENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+"""csCMake's rule (``cs_deployment``)."""
+
+
 class ProjectError(ValueError):
     """A mistake in a project's description, found before any step runs."""
 
@@ -173,6 +181,7 @@ class Repo:
         self._system: list[tuple[SystemNeed, Use]] = []
         self._published: Package | None = None
         self._version: str | None = None
+        self._deployments: list[Deployment] = []
 
     @property
     def checkout_id(self) -> str | None:
@@ -259,6 +268,18 @@ class Repo:
         self._published = package
         self._version = version
         return self
+
+    def deployment(self, name: str) -> Deployment:
+        """In the project's release, the deployment ``name`` its csCMake build makes (``cs_deployment(<name> ...)``):
+        an archive per variant and configuration it is made in (``CONFIGS``), for the machines that run it. With or
+        without ``publish``: that is for who builds against it. Its name is unique in the project."""
+        if _DEPLOYMENT_NAME.fullmatch(name) is None:
+            raise ProjectError(f"{self.name}: deployment {name!r}: a letter, then letters, digits and _ (csCMake's)")
+        other = next((d for d in self._project.deployments() if d.name == name), None)
+        if other is not None:
+            raise ProjectError(f"{self.name}: the deployment {name!r} is already one of {other.repo}")
+        self._deployments.append(Deployment(name, self.name))
+        return self._deployments[-1]
 
 
 @dataclass(frozen=True)
@@ -501,17 +522,17 @@ class Project:
         return steps
 
     def _release_steps(self) -> list[Step]:
-        published = self.published()
-        if not published:
+        published, deployments = self.published(), self.deployments()
+        if not published and not deployments:
             return []
         if self.version is None:
-            names = ", ".join(p.repo for p in published)
+            names = ", ".join((*(p.repo for p in published), *(f"the deployment {d.name}" for d in deployments)))
             raise ProjectError(f"{self.name}: publishes {names} and has no version (Project(..., version=...))")
         folder = f"{self.name}-{self.version}"
         if any(v.name == folder for v in self._variants):
             raise ProjectError(f"{self.name}: the release folder {folder!r} is a variant's: another name or version")
         providers = tuple((p.name, p.version) for p in self._providers)
-        expected = expected_release(self.name, self.version, published, self._variants, dict(providers))
+        expected = expected_release(self.name, self.version, published, self._variants, dict(providers), deployments)
         if expected.value is None:
             error = expected.errors[0]
             raise ProjectError(f"{self.name}: {error.message} ({error.hint})" if error.hint else error.message)
@@ -539,6 +560,20 @@ class Project:
                 )
                 for p in made
             ]
+            steps += [
+                DeploymentStep(
+                    id=DEPLOYMENT_PREFIX + d.name,
+                    title=f"deployment {d.name} of {d.repo}",
+                    scope=PerVariant(variant),
+                    tags=tags,
+                    project=self.name,
+                    version=self.version,
+                    deployment=d,
+                    build=by_name[d.repo].build_id,
+                    repository=by_name[d.repo].checkout_id or by_name[d.repo].build_id,
+                )
+                for d in deployments
+            ]
             steps.append(
                 RecordStep(
                     id=RECORD_ID,
@@ -550,6 +585,7 @@ class Project:
                     packages=tuple(p.repo for p in made),
                     sources=sources,
                     cscmake=cscmake,
+                    deployments=tuple(d.name for d in deployments),
                 )
             )
         steps.append(
@@ -562,6 +598,7 @@ class Project:
                 published=published,
                 variants=self._variants,
                 providers=providers,
+                deployments=deployments,
             )
         )
         return steps
@@ -569,6 +606,9 @@ class Project:
     def _in(self, folders: Sequence[PurePosixPath]) -> tuple[str, ...]:
         """The checkouts of the repositories in ``folders``."""
         return tuple(r._checkout.id for r in self._repos if r._checkout is not None and r._checkout.folder in folders)
+
+    def deployments(self) -> tuple[Deployment, ...]:
+        return tuple(d for r in self._repos for d in r._deployments)
 
     def published(self) -> tuple[Published, ...]:
         self._check()
@@ -616,6 +656,8 @@ class Project:
                 raise ProjectError(f"{repo.name}: depends on others but is not built (build())")
             if repo._published is not None and not repo.built:
                 raise ProjectError(f"{repo.name}: published but not built (build())")
+            if repo._deployments and not repo.built:
+                raise ProjectError(f"{repo.name}: a deployment, {repo._deployments[0].name}, but not built (build())")
             builder = repo._builder
             missing = [f for f in builder.requires if not self._in((f,))] if builder is not None else []
             if builder is not None and missing:

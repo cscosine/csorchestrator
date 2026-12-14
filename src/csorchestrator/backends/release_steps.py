@@ -6,11 +6,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import PurePath, PurePosixPath
 
+from csorchestrator.ci.deployment_work import DeploymentCode, DeploymentWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.key import StepKey
-from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, release_folder
+from csorchestrator.domain.packaging import DeploymentStep, PackageStep, RecordStep, ReleaseStep, release_folder
 from csorchestrator.domain.plan import Plan, resolve_need
 from csorchestrator.domain.release import Where, expected_release
 from csorchestrator.domain.result import Result
@@ -54,6 +55,27 @@ def package_work(step: PackageStep, plan: Plan, places: Places) -> Result[Packag
     )
 
 
+def deployment_work(step: DeploymentStep, plan: Plan, places: Places) -> Result[DeploymentWork]:
+    assert isinstance(step.scope, PerVariant)  # validate says so before any run
+    steps = _steps(plan)
+    found = resolve_need(step.build, step.scope, steps)
+    deploys = steps[found].deploys() if found is not None else None
+    if deploys is None or step.folder is None:  # validate_against says why
+        message = f"no build {step.build!r} to take the deployment {step.deployment.name} from"
+        return Result.failure([Diagnostic.error(DeploymentCode.NOT_BUILT, message, step=step.key)])
+    return Result.success(
+        DeploymentWork(
+            project=step.project,
+            version=step.version,
+            deployment=step.deployment,
+            part=step.scope.variant.name,
+            configurations=deploys.configurations,
+            build=places.workspace(deploys.folder),
+            out=places.workspace(step.folder),
+        )
+    )
+
+
 def record_work(step: RecordStep, plan: Plan, places: Places) -> Result[RecordWork]:
     assert isinstance(step.scope, PerVariant)  # validate says so before any run
     steps = _steps(plan)
@@ -81,12 +103,16 @@ def record_work(step: RecordStep, plan: Plan, places: Places) -> Result[RecordWo
             folder=places.workspace(release_folder(step.scope.variant)),
             where=places.where,
             cscmake=cscmake.ref if cscmake is not None else None,
+            deployments=step.deployments,
+            deploy=places.workspace(Area.DEPLOY.folder / step.scope.variant.name) if cscmake is not None else None,
         )
     )
 
 
 def release_work(step: ReleaseStep, places: Places) -> Result[ReleaseWork]:
-    expected = expected_release(step.project, step.version, step.published, step.variants, dict(step.providers))
+    expected = expected_release(
+        step.project, step.version, step.published, step.variants, dict(step.providers), step.deployments
+    )
     if expected.value is None:
         return Result.failure(replace(d, step=step.key) for d in expected.errors)
     parts, out = places.workspace(Area.RELEASE.folder), places.workspace(step.folder)

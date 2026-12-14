@@ -10,13 +10,8 @@ from pathlib import Path
 
 from csorchestrator.api.extension import BackendKind, make_backend
 from csorchestrator.api.project import Project, ProjectTag
-from csorchestrator.ci.release_work import (
-    ReleaseWorkCode,
-    file_sha256,
-    installed_configurations,
-    package_version,
-    write_archive,
-)
+from csorchestrator.ci.archive import file_sha256, write_archive
+from csorchestrator.ci.release_work import ReleaseWorkCode, installed_configurations, package_version
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished
 from csorchestrator.domain.package import Package

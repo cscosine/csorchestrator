@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from csorchestrator.api.project import Project
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.generate import generate_github
 from csorchestrator.application.session import Session
@@ -20,10 +21,12 @@ from csorchestrator.backends.github_release import GitHubReleaseCode
 from csorchestrator.backends.github_workflow import FromGit, GitHubWorkflowCode
 from csorchestrator.ci.command_line import PROGRAM, main
 from csorchestrator.domain.profile import OnlyVariants, Profile, Selection, TagTarget
-from csorchestrator.domain.release import ReleaseCode, Where, manifest_from_data
+from csorchestrator.domain.release import ReleaseCode, Where, manifest_from_data, record_from_data
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
+from csorchestrator.toolbox.cscmake import RELEASE, BuildFolders, CsCMake
 from tests.backends.test_local_release import CLANG, LINUX, _project, _workspace
+from tests.ci.test_deployment_work import SUFFIX, made, says
 
 RELEASED = "_csw/release/libs-1.2.0"
 
@@ -121,6 +124,33 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
     shutil.rmtree(merged / "_csw/release" / CLANG.name)  # strict on GitHub: every variant
     code, said = run(merged, command)
     assert code == 1 and ReleaseCode.VARIANT_MISSING in said
+
+
+def test_a_deployment_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One step for every variant, short build folders too; its archive in the record, one not named a warning."""
+    project = Project("libs", variants=(LINUX, CLANG), git="https://github.com/org", version="1.2.0")
+    project.repo("csCMake", ref="v1.4.0")
+    project.repo("fmt", ref="v12").build(CsCMake(RELEASE, folders=BuildFolders.SHORT)).deployment("app")
+    text = _generate(tmp_path, project.recipe()).value
+    assert text is not None
+    build = text.split("\n  release:\n")[0]
+    assert build.count("name: Archive deployment app") == 1
+    deployment, record = _commands(build, CLANG)
+    runner = tmp_path / "runner"
+    _workspace(runner).rename(runner / "_csw")
+    deploy = runner / "_csw/deploy" / CLANG.name / "fmt"
+    says(runner / deployment[deployment.index("--build") + 1] / "release", deploy, ("Release",))
+    made(deploy, "Release")
+    made(deploy, "Release", name="sample")
+    monkeypatch.chdir(runner)
+    out = io.StringIO()
+    assert main(deployment, out=out, err=out) == 0, out.getvalue()
+    assert main(record, out=out, err=out) == 0, out.getvalue()
+    assert "fmt makes the deployment sample, which the recipe does not name" in out.getvalue()
+    part = runner / "_csw/release" / CLANG.name
+    found = record_from_data(json.loads((part / f"libs-1.2.0-{CLANG.name}.csOrchestratorManifestPart").read_text()))
+    assert found.value is not None and list(found.value.deployments) == ["app"]
+    assert (part / "deployments/app" / f"libs-1.2.0-fmt-app-release-{CLANG.name}{SUFFIX}").is_file()
 
 
 def test_what_a_workflow_with_a_release_needs(tmp_path: Path) -> None:

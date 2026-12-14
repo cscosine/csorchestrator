@@ -38,7 +38,7 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.effects import Effect
 from csorchestrator.domain.platform import Platform
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
-from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, ActionRun, Installed, Step
+from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, ActionRun, Deploys, Installed, Step
 from csorchestrator.domain.workspace import Area
 
 PROJECT_SETUP = "csCMakeProjectSetup.json"
@@ -382,6 +382,10 @@ class CsCMakeBuild(Step):
     def installed(self) -> Installed | None:
         folder = self.install_folder
         return None if folder is None else Installed(folder, self.configurations())
+
+    def deploys(self) -> Deploys | None:
+        folder = self._folder(Area.BUILD, self.short_variant)
+        return None if folder is None else Deploys(folder, self.configurations())
 
     def claims(self) -> tuple[Claim, ...]:
         """Its build folders (each configuration's, or one for all), its install and deploy folders: the same build

@@ -5,6 +5,7 @@ generated workflow holds the whole command: the recipe is not read on the runner
     csorchestrator-ci system --variant <id> --workspace _csw --apt libomp-dev ...
     csorchestrator-ci quality --repo fmt --variant <id> --source _csw/src/fmt --checks tidy sanitize ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
+    csorchestrator-ci deployment --project libs --version 1.2.0 --repo app --name app ...
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
 
@@ -19,6 +20,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TextIO, assert_never
 
+from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.provide_work import ProvideWork, make_provide
 from csorchestrator.ci.quality_work import QualityWork, make_quality
 from csorchestrator.ci.release_work import (
@@ -34,6 +36,7 @@ from csorchestrator.ci.release_work import (
 from csorchestrator.ci.system_work import SystemWork, make_system
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
+from csorchestrator.domain.package import Deployment
 from csorchestrator.domain.providing import wanted_data, wanted_from_data
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.release import Where, expected_data, expected_from_data
@@ -42,13 +45,13 @@ from csorchestrator.foundation.cancel import CancellationToken
 
 PROGRAM = "csorchestrator-ci"
 PROVIDE, SYSTEM, QUALITY = "provide", "system", "quality"
-PACKAGE, RECORD, RELEASE = "package", "record", "release"
+PACKAGE, DEPLOYMENT, RECORD, RELEASE = "package", "deployment", "record", "release"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
 SUMMARY, ON_GITHUB = "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"
 """GitHub's environment variables: the file of the job's summary; ``true`` on a runner."""
-Work = ProvideWork | SystemWork | QualityWork | PackageWork | RecordWork | ReleaseWork
+Work = ProvideWork | SystemWork | QualityWork | PackageWork | DeploymentWork | RecordWork | ReleaseWork
 
 
 def words(work: Work) -> list[str]:
@@ -75,11 +78,22 @@ def words(work: Work) -> list[str]:
             found += ["--install", str(work.install), "--out", str(work.out)]
             if work.package_version is not None:
                 found += ["--package-version", work.package_version]
+        case DeploymentWork():
+            found = [DEPLOYMENT, "--project", work.project, "--version", work.version]
+            found += ["--repo", work.deployment.repo, "--name", work.deployment.name, "--part", work.part]
+            found += ["--configurations", *(c.name for c in work.configurations)]
+            found += ["--build", str(work.build), "--out", str(work.out)]
         case RecordWork():
             found = [RECORD, "--where", work.where.value, "--project", work.project, "--version", work.version]
             found += ["--variant", work.variant, "--folder", str(work.folder)]
             if work.packages is not None:
                 found += ["--packages", *work.packages]
+            if work.deployments is None:
+                found += ["--every-deployment"]
+            elif work.deployments:
+                found += ["--deployments", *work.deployments]
+            if work.deploy is not None:
+                found += ["--deploy", str(work.deploy)]
             if work.cscmake is not None:
                 found += ["--cscmake", work.cscmake]
             for source in work.sources:
@@ -118,22 +132,30 @@ def _parser() -> argparse.ArgumentParser:
     quality.add_argument("--clang-tidy", metavar="VERSION", help="of the check tidy, exactly this one")
     quality.add_argument("--tools", type=PurePosixPath, metavar="FOLDER", help="where to look for it before the PATH")
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
+    deployment = commands.add_parser(DEPLOYMENT, help="the archives of a deployment a build made")
     record = commands.add_parser(RECORD, help="a variant's part of the manifest, of its packages and sources")
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
-    for command in (package, record):
+    for command in (package, deployment, record):
         command.add_argument("--project", required=True)
         command.add_argument("--version", required=True, help="the release's")
     for command in (record, release):
         command.add_argument("--where", required=True, type=Where, choices=list(Where), help="where it runs")
-    package.add_argument("--repo", required=True)
-    package.add_argument("--part", required=True, help="the variant, or the system of a headers package")
-    package.add_argument("--configurations", required=True, nargs="+", metavar="NAME")
+    for command in (package, deployment):
+        command.add_argument("--repo", required=True)
+        command.add_argument("--part", required=True, help="the variant, or the system of a headers package")
+        command.add_argument("--configurations", required=True, nargs="+", metavar="NAME")
+        command.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
     package.add_argument("--install", required=True, type=PurePosixPath, metavar="FOLDER")
-    package.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
     package.add_argument("--package-version", help="the package's own (default: read from its CMake version file)")
+    deployment.add_argument("--name", required=True, help="cs_deployment's")
+    deployment.add_argument("--build", required=True, type=PurePosixPath, metavar="FOLDER")
     record.add_argument("--variant", required=True)
     record.add_argument("--folder", required=True, type=PurePosixPath, help="the variant's part: its packages")
     record.add_argument("--packages", nargs="*", metavar="REPO", help="default: every one in the folder")
+    deployed = record.add_mutually_exclusive_group()
+    deployed.add_argument("--deployments", nargs="+", default=[], metavar="NAME")
+    deployed.add_argument("--every-deployment", action="store_true", help="every one in the folder")
+    record.add_argument("--deploy", type=PurePosixPath, metavar="FOLDER", help="warn of those there and not named")
     record.add_argument("--cscmake", metavar="REF")
     record.add_argument("--source", nargs=3, action="append", default=[], metavar=("REPO", "REF", "FOLDER"))
     record.add_argument(
@@ -183,6 +205,18 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 package_version=args.package_version,
             )
         )
+    if args.command == DEPLOYMENT:
+        return Result.success(
+            DeploymentWork(
+                project=args.project,
+                version=args.version,
+                deployment=Deployment(args.name, args.repo),
+                part=args.part,
+                configurations=tuple(Configuration(c) for c in args.configurations),
+                build=args.build,
+                out=args.out,
+            )
+        )
     if args.command == RECORD:
         asked = [SourceFolder(repo, PurePosixPath(folder), ref) for repo, ref, folder in args.source]
         own = [SourceFolder(repo, PurePosixPath(folder)) for repo, folder in args.project_source]
@@ -196,6 +230,8 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 folder=args.folder,
                 where=args.where,
                 cscmake=args.cscmake,
+                deployments=None if args.every_deployment else tuple(args.deployments),
+                deploy=args.deploy,
             )
         )
     expected = expected_from_data(json.loads(args.expected))
@@ -219,6 +255,8 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
             return Result.success((), checked.diagnostics) if checked.ok else Result.failure(checked.diagnostics)
         case PackageWork():
             return make_package(work)
+        case DeploymentWork():
+            return make_deployment(work)
         case RecordWork():
             return make_record(work, token)
         case ReleaseWork():

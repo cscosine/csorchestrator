@@ -8,11 +8,12 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words, work_of
+from csorchestrator.ci.deployment_work import DeploymentWork
 from csorchestrator.ci.provide_work import ProvideWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork, ReleaseWorkCode, SourceFolder
 from csorchestrator.ci.system_work import SystemWork
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.package import Deployment, Package, Published
 from csorchestrator.domain.platform import Difference
 from csorchestrator.domain.providing import ProviderRequest, ProvidingCode, Wanted, wanted_data
 from csorchestrator.domain.release import Where, expected_release
@@ -52,7 +53,17 @@ NOTHING = RecordWork(
     folder=PurePosixPath("r"),
     where=Where.LOCAL,
 )
-EVERY_ONE_THERE = replace(RECORD, packages=None)
+EVERY_ONE_THERE = replace(RECORD, packages=None, deployments=None, deploy=PurePosixPath("_csw/deploy/v"))
+DEPLOYED = replace(RECORD, deployments=("app", "tool"))
+DEPLOYMENT = DeploymentWork(
+    project="libs",
+    version="1.2.0",
+    deployment=Deployment("app", "viewer"),
+    part=LINUX.name,
+    configurations=(Configuration("debug"), Configuration("release")),
+    build=PurePosixPath("_csw/build/a folder/viewer"),
+    out=PurePosixPath("_csw/release/v/deployments/app"),
+)
 REQUESTS = (
     ProviderRequest("tpbl", "1.0.0-rc1", ("fmt", "zstd")),
     ProviderRequest("qt", "6.11.1", variants=("qt-linux",)),
@@ -67,7 +78,11 @@ RELEASE = ReleaseWork(
 )
 
 
-@pytest.mark.parametrize("work", [PROVIDE, SYSTEM, PACKAGE, RECORD, NOTHING, EVERY_ONE_THERE, RELEASE], ids=range(7))
+@pytest.mark.parametrize(
+    "work",
+    [PROVIDE, SYSTEM, PACKAGE, DEPLOYMENT, RECORD, DEPLOYED, NOTHING, EVERY_ONE_THERE, RELEASE],
+    ids=range(9),
+)
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)
     assert program == PROGRAM and work_of(argv).value == work

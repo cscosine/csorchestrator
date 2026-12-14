@@ -20,7 +20,7 @@ from enum import StrEnum
 from pathlib import Path, PurePath, PurePosixPath
 from typing import assert_never
 
-from csorchestrator.ci.release_work import file_sha256
+from csorchestrator.ci.archive import file_sha256
 from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import Unpack, Wanted, download_folder, libs_folder, release_url, resolve

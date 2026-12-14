@@ -183,7 +183,7 @@ jobs:
         run: "csorchestrator-ci package --project smoke-github --version 0.0.0-smoke --repo fmt-eigen --part '${{ matrix.headers }}' --configurations release --install _csw/install/${{ matrix.variant }}/fmt-eigen --out _csw/release/${{ matrix.variant }}/fmt-eigen"
       - name: Write variant manifest
         shell: bash
-        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
+        run: "csorchestrator-ci record --where github --project smoke-github --version 0.0.0-smoke --variant ${{ matrix.variant }} --folder _csw/release/${{ matrix.variant }} --deploy _csw/deploy/${{ matrix.variant }} --cscmake v1.4.0-rc3 --source csCMake v1.4.0-rc3 _csw/src/csCMake --source eigen3 feature/csorchestrator-1.0 _csw/src/eigen3 --source fmt feature/csorchestrator-1.0 _csw/src/fmt --source fmt-eigen feature/csorchestrator-1.0 _csw/src/fmt-eigen"
       - name: "Upload artifact ${{ matrix.variant }}"
         uses: actions/upload-artifact@v7
         with:

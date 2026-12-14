@@ -5,14 +5,15 @@ from dataclasses import replace
 from typing import TypeVar
 
 from csorchestrator.backends.local import LocalContext
-from csorchestrator.backends.release_steps import Places, package_work, record_work, release_work
+from csorchestrator.backends.release_steps import Places, deployment_work, package_work, record_work, release_work
 from csorchestrator.ci.command_line import do
+from csorchestrator.ci.deployment_work import DeploymentWork
 from csorchestrator.ci.release_work import PackageWork, RecordWork, ReleaseWork
-from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep
+from csorchestrator.domain.packaging import DeploymentStep, PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.release import Where
 from csorchestrator.domain.result import Result
 
-W = TypeVar("W", PackageWork, RecordWork, ReleaseWork)
+W = TypeVar("W", PackageWork, DeploymentWork, RecordWork, ReleaseWork)
 
 
 def _here(context: LocalContext) -> Places:
@@ -21,6 +22,10 @@ def _here(context: LocalContext) -> Places:
 
 def run_package(step: PackageStep, context: LocalContext) -> Result[None]:
     return _run(package_work(step, context.info.plan, _here(context)), context)
+
+
+def run_deployment(step: DeploymentStep, context: LocalContext) -> Result[None]:
+    return _run(deployment_work(step, context.info.plan, _here(context)), context)
 
 
 def run_record(step: RecordStep, context: LocalContext) -> Result[None]:

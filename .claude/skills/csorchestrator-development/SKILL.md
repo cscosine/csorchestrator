@@ -100,7 +100,9 @@ foundation    file system, git, hashing, processes
 - A release (`domain.release`): `Expected` from the recipe, a `Record` per variant, `merge` into the `Manifest`.
   A variant's part, in `<workspace>/release/<variant>` (`domain.packaging`, made by the project API when something
   is published): `PackageStep` (its build's `Step.installed()` as a deterministic tar.gz, `ci.release_work`;
-  group `package`), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
+  group `package`), a `DeploymentStep` per deployment the recipe names (`Repo.deployment`, `deployment/<name>`: csCMake's
+  `cs-deployments.json` read, an archive per configuration, `ci.deployment_work`; in the manifest, ignored by the
+  consumers), `RecordStep` (`release-manifest`, the variant's record; `in_graph = False`); then `ReleaseStep`
   (`release`, common, needs every variant's part: `plan.resolve_needs`; `release/<project>-<version>`, as a GitHub
   release; in a generated workflow the job `publish` makes that release, in a run of the tag `v<version>` only). The
   providers' packages: `domain.provide_step.ProvideStep` (`provide`, one per variant, every

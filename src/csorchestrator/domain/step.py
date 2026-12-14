@@ -59,6 +59,15 @@ class Installed:
     configurations: tuple[Configuration, ...]
 
 
+@dataclass(frozen=True)
+class Deploys:
+    """Where a build says what deployments it makes: its build folder in the workspace (the one of every
+    configuration, or the folder of theirs) and its configurations."""
+
+    folder: PurePosixPath
+    configurations: tuple[Configuration, ...]
+
+
 @dataclass(frozen=True, kw_only=True)
 class Step:
     """One unit of work, identified by its ``key``: its id and its scope (the same id in two variants is two steps).
@@ -133,6 +142,10 @@ class Step:
 
     def installed(self) -> Installed | None:
         """What it installs (a build: its install folder; a package is made of it); none by default."""
+        return None
+
+    def deploys(self) -> Deploys | None:
+        """Where the deployments it makes are said (a csCMake build); none by default."""
         return None
 
     def deleted_by(self, action: Action, configurations: tuple[Configuration, ...]) -> tuple[Claim, ...] | None:

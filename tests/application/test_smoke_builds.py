@@ -2,17 +2,20 @@
 from local bare repositories into ``<workspace>/src``, each built after the one it needs."""
 
 import io
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from csorchestrator.api.project import Project
 from csorchestrator.application.cli import main
 from csorchestrator.domain.host import runnable_here
 from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.workspace import Area
 from csorchestrator.toolbox import cscmake, host_probe
+from csorchestrator.toolbox.cscmake import DEBUG, PARANOID, REL_WITH_DEB_INFO, RELEASE
 from tests.smoke import smoke_recipe
 
 pytestmark = [
@@ -61,4 +64,25 @@ def test_the_smoke_projects_build_in_the_order_of_their_needs(tmp_path: Path) ->
         assert (workspace / Area.INSTALL.folder / variant / name).is_dir()
     installed = workspace / Area.INSTALL.folder / variant / "smokeApp" / "bin" / "smokeAppd"  # csCMake: debug, "d"
     ran = subprocess.run([str(installed)], capture_output=True, text=True, check=True)
+    assert ran.stdout == "app(b(a))\n"
+
+
+def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
+    """D1: ``smokeApp`` built, its deployment archived, in the release; extracted elsewhere, it runs."""
+    remotes, project, variant = tmp_path / "remotes", tmp_path / "project", _a_variant_here()
+    project.mkdir()
+    script = [sys.executable, str(smoke_recipe.HERE / "remotes.py"), "projects", str(smoke_recipe.PROJECTS)]
+    subprocess.run([*script, str(remotes)], check=True)
+    p = Project("smoke", variants=(variant,), git=remotes.as_uri(), version="1.0.0")
+    p.repo("csCMake", ref=smoke_recipe.CSCMAKE_REF, url=smoke_recipe.CSCMAKE_URL, depth=1)
+    builder = cscmake.CsCMake(DEBUG, RELEASE, REL_WITH_DEB_INFO, PARANOID)  # every one, as the recipe's
+    a, b, app = (p.repo(name, ref="main").build(builder) for name in smoke_recipe.CHAIN)
+    b.depends_on(a)
+    app.depends_on(b).deployment("app")
+    out = io.StringIO()
+    arguments = ["--workspace", str(tmp_path / "ws"), "run", "-p", "all"]
+    assert main(arguments, recipe=p.recipe(), script=project / "smoke.py", out=out, err=out) == 0, out.getvalue()
+    stem = f"smoke-1.0.0-smokeApp-app-release-{variant.name}"
+    shutil.unpack_archive(tmp_path / "ws/release/smoke-1.0.0" / f"{stem}.tar.gz", tmp_path / "elsewhere")
+    ran = subprocess.run([tmp_path / "elsewhere" / stem / "bin/smokeApp"], capture_output=True, text=True, check=True)
     assert ran.stdout == "app(b(a))\n"

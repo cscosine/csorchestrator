@@ -10,3 +10,6 @@ cs_install_target(smokeApp COMPONENT smokeApp DEFAULT)
 
 add_test(NAME smokeAppOutput COMMAND smokeApp)
 set_tests_properties(smokeAppOutput PROPERTIES PASS_REGULAR_EXPRESSION "app\\(b\\(a\\)\\)")
+
+# the application for a machine without the build: an archive of a release (tests/application/test_smoke_builds.py)
+cs_deployment(app TARGETS smokeApp)

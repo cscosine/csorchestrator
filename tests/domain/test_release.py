@@ -5,10 +5,11 @@ import json
 from dataclasses import replace
 
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.package import Package, Published
+from csorchestrator.domain.package import Deployment, Package, Published
 from csorchestrator.domain.platform import Architecture, Compiler, Generator, Host, OsVersion
 from csorchestrator.domain.release import (
     Built,
+    DeploymentBuilt,
     Expected,
     Manifest,
     PackageBuilt,
@@ -241,3 +242,26 @@ def test_a_file_not_of_the_format() -> None:
     result = manifest_from_data(broken)
     assert _codes(result) == [ReleaseCode.DATA] and "sha256" in result.errors[0].message
     assert _codes(record_from_data([])) == [ReleaseCode.DATA]
+
+
+def test_a_deployment_in_every_variant_and_in_the_manifest() -> None:
+    expected = expected_release(
+        "tpbl", "0.2.0", PUBLISHED, (LINUX_VARIANT, ORIN_VARIANT), PROVIDERS, (Deployment("app", "viewer"),)
+    ).value
+    assert expected is not None and expected.deployments == {"app": "viewer"}
+
+    def record(variant: str) -> Record:
+        return replace(_record(variant), deployments={"app": (DeploymentBuilt(RELEASE, f"app-{variant}.zip", "s"),)})
+
+    merged = merge(expected, (record(LINUX), record(ORIN)), Where.GITHUB, sha256_of=lambda _: None)
+    assert {d.code for d in merged.errors} == {ReleaseCode.ARCHIVE_MISSING}
+    assert any(f"app-{ORIN}.zip" in d.message for d in merged.errors)  # checked as the packages' archives
+    manifest = merge(expected, (record(LINUX), record(ORIN)), Where.GITHUB).value
+    assert manifest is not None
+    assert manifest_from_data(json.loads(json.dumps(manifest_data(manifest)))).value == manifest
+
+    without = merge(expected, (record(LINUX), _record(ORIN)), Where.GITHUB)
+    assert _codes(without) == [ReleaseCode.DEPLOYMENT_MISSING] and "app of viewer" in without.errors[0].message
+    assert _codes(merge(_expected(), (record(LINUX), _record(ORIN)), Where.GITHUB)) == [
+        ReleaseCode.DEPLOYMENT_UNEXPECTED
+    ]

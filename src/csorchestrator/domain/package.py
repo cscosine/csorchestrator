@@ -1,5 +1,5 @@
 """What a project releases (plan B13): a package per published repository, said where the repository is declared
-(``Repo.publish``). Recorded in the recipe; a release (``domain.release``) expects a package of each."""
+(``Repo.publish``), and the deployments it names (``Repo.deployment``). A release (``domain.release``) expects each."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -39,3 +39,12 @@ class Published:
     depends: tuple[str, ...] = ()
     uses: tuple[tuple[str, str], ...] = ()
     system: tuple[SystemNeed, ...] = ()
+
+
+@dataclass(frozen=True)
+class Deployment:
+    """A deployment the project releases: its name (csCMake's ``cs_deployment``), the repository whose build makes it.
+    For the machines that run it: no consumer builds against it."""
+
+    name: str
+    repo: str

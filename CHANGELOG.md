@@ -558,6 +558,15 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   - On a developer's machine `all` leaves them out: `run -p quality` runs them on what is built.
   - clang-tidy is the version the project pins (`clang-tidy==<version>` in its `pyproject.toml`), from its `.venv` or
     the `PATH`; a run without it stops before anything else, with the command to install it.
+- D1, deployments in a release: `repo.deployment("app")` names a deployment of a repository's csCMake build
+  (`cs_deployment(app ...)`), released with or without a package of the repository (an application).
+  - Step `deployment/<name>` in every variant: an archive per configuration the deployment is made in (its `CONFIGS`,
+    of those built), `<project>-<version>-[<repository>-]<name>-<configuration>-<variant>`, a `.zip` on Windows, else a
+    `.tar.gz`, its files in a folder of that name. In a generated workflow: `csorchestrator-ci deployment`.
+  - The manifest lists the deployments, with their archives' sha256; a variant without one is an error. The projects
+    building against the release ignore them.
+  - One the recipe names and the build does not have is an error; one a build makes and the recipe does not name is a
+    warning.
 
 ## v0.1.5 (2026-12-02)
 

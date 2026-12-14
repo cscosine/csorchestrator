@@ -13,8 +13,15 @@ from csorchestrator.domain.cscmake_build import (
     FromCheckout,
     name_sources,
 )
-from csorchestrator.domain.package import Package, Published, Use
-from csorchestrator.domain.packaging import PackageStep, RecordStep, ReleaseStep, SourceOf
+from csorchestrator.domain.package import Deployment, Package, Published, Use
+from csorchestrator.domain.packaging import (
+    DeploymentStep,
+    PackageStep,
+    PackagingCode,
+    RecordStep,
+    ReleaseStep,
+    SourceOf,
+)
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Difference, Generator, Host, OsVersion
 from csorchestrator.domain.profile import ALL
@@ -191,6 +198,45 @@ def test_the_release_last_after_every_variants_part() -> None:
     assert release.published == p.published() and not release.in_graph
     plan = make_plan(name_sources(p.steps(), "libs"), ALL).value
     assert plan is not None and plan.entries[-1].step == release  # after both variants' parts
+
+
+def test_a_deployment_in_every_variant_before_the_record() -> None:
+    """Released without a package too: an application is for who runs it, not for who builds against it."""
+    p = _project(variants=(LINUX, MAC))
+    app = p.self_repo().build(CsCMake(RELEASE))
+    assert app.deployment("app") == Deployment("app", "libs")
+    steps = p.steps()
+    found = [s for s in steps if isinstance(s, DeploymentStep)]
+    assert [(s.id, s.scope) for s in found] == [("deployment/app", PerVariant(v)) for v in (LINUX, MAC)]
+    assert found[0].needs == ("build/libs",) and found[0].tags == {ProjectTag.RELEASE}
+    assert found[0].folder == PurePosixPath("release", LINUX.name, "deployments", "app")
+    record = next(s for s in steps if isinstance(s, RecordStep))
+    assert (record.packages, record.deployments, record.needs) == ((), ("app",), ("deployment/app",))
+    release = steps[-1]
+    assert isinstance(release, ReleaseStep) and release.deployments == (Deployment("app", "libs"),)
+    assert make_plan(name_sources(steps, "libs"), ALL).ok
+
+
+def test_the_mistakes_of_a_deployment() -> None:
+    p = _project(variants=(LINUX,))
+    app = p.repo("app", ref="main").build(CsCMake(RELEASE))
+    app.deployment("viewer")
+    with pytest.raises(ProjectError, match="tool: the deployment 'viewer' is already one of app"):
+        p.repo("tool", ref="main").deployment("viewer")
+    with pytest.raises(ProjectError, match="'my-app': a letter, then letters"):
+        app.deployment("my-app")
+    p.repo("data", ref="main").deployment("files")
+    _compiled_mistake(p, "data: a deployment, files, but not built")
+    unversioned = _project(version=None)
+    unversioned.repo("app", ref="main").build(CsCMake(RELEASE)).deployment("app")
+    _compiled_mistake(unversioned, "publishes the deployment app and has no version")
+
+
+def test_a_deployment_of_a_build_that_makes_none() -> None:
+    p = _project(variants=(LINUX,))
+    p.self_repo().build(_Script(requires=())).deployment("app")
+    plan = make_plan(name_sources(p.steps(), "libs"), ALL)
+    assert [d.code for d in plan.errors] == [PackagingCode.BUILD_DEPLOYS_NOTHING]
 
 
 def test_a_release_folder_named_as_a_variant() -> None:
