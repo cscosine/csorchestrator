@@ -100,7 +100,13 @@ def generate_github(session: Session, profile_name: str, version: str) -> Result
         if required.value is None:
             return Result.failure(required.diagnostics)
         installed = required.value
-    workflow = assemble(session.recipe.name, fragments, session.recipe.triggers, installed)
+    workflow = assemble(
+        session.recipe.name,
+        fragments,
+        session.recipe.triggers,
+        installed,
+        free_disk_space=session.recipe.free_disk_space,
+    )
     if workflow.value is None:
         return Result.failure(workflow.diagnostics)
     header = (

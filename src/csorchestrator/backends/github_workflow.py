@@ -91,6 +91,36 @@ SETUP_STEPS: Mapping[Setup, WorkflowStep] = {
 }
 
 
+FREE_DISK_LINUX = """\
+df -h /
+sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup
+sudo rm -rf /opt/hostedtoolcache/*  # the folder itself stays: Python is set up in it later
+df -h /
+"""
+FREE_DISK_MACOS = """\
+df -h /
+sudo rm -rf "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+selected=$(cd "$(xcode-select -p)/../.." && pwd -P)
+for xcode in /Applications/Xcode*.app; do
+  if [ "$(cd "$xcode" && pwd -P)" != "$selected" ]; then sudo rm -rf "$xcode"; fi
+done
+xcrun simctl delete all || true
+sudo rm -rf "$HOME/Library/Developer/CoreSimulator"
+df -h /
+"""
+FREE_DISK_STEPS: Sequence[WorkflowStep] = tuple(
+    {
+        "name": f"Free disk space ({system})",
+        "if": f"${{{{ runner.os == '{system}' }}}}",
+        "shell": "bash",
+        "run": run,
+    }
+    for system, run in (("Linux", FREE_DISK_LINUX), ("macOS", FREE_DISK_MACOS))
+)
+"""What the images have and a build does not use: the Android SDK, other languages' tools, the other Xcodes and the
+simulators. A Windows runner has the space."""
+
+
 @dataclass(frozen=True)
 class Runner:
     """Where a variant's job runs, and what sets its runner up before the plan's steps."""
@@ -200,10 +230,16 @@ class _Planned:
 
 
 def assemble(
-    name: str, fragments: Sequence[Fragment], triggers: Triggers = ON_DEMAND, installed: str = ""
+    name: str,
+    fragments: Sequence[Fragment],
+    triggers: Triggers = ON_DEMAND,
+    installed: str = "",
+    *,
+    free_disk_space: bool = False,
 ) -> Result[dict[str, object]]:
     """The workflow of ``fragments`` (a GitHub run of a plan, in its order), named ``name``; ``installed``: the
-    csorchestrator pip installs where a fragment needs it (``requirement``)."""
+    csorchestrator pip installs where a fragment needs it (``requirement``);
+    ``free_disk_space``: in the variants' jobs, before anything else."""
     variants = list(dict.fromkeys(v for f in fragments if (v := _variant(f.step)) is not None))
     building = [f for f in fragments if f.job is JobKind.BUILD]
     releasing = [f for f in fragments if f.job is JobKind.RELEASE]
@@ -226,7 +262,7 @@ def assemble(
     if not variants:
         jobs[COMMON_JOB] = {"runs-on": COMMON_RUNNER, "steps": _job_steps(common, installed)}
     if planned:
-        jobs[JOB] = _matrix_job(planned)
+        jobs[JOB] = _matrix_job(planned, FREE_DISK_STEPS if free_disk_space else ())
     if releasing:
         jobs[RELEASE_JOB] = {
             "name": "Assemble release",
@@ -268,7 +304,7 @@ def _job_steps(fragments: Sequence[Fragment], installed: str) -> list[WorkflowSt
     return steps
 
 
-def _matrix_job(planned: Sequence[_Planned]) -> dict[str, object]:
+def _matrix_job(planned: Sequence[_Planned], first: Sequence[WorkflowStep] = ()) -> dict[str, object]:
     """One job, a matrix entry per variant. The variants with the same steps are a group; the groups' steps merged
     in one list (aligned: the steps they share once, in their order), a step not in every group run only on its
     group's entries (``if``): a multi-config generator's ``configure`` and a single-config one's ``configure debug``
@@ -300,7 +336,7 @@ def _matrix_job(planned: Sequence[_Planned]) -> dict[str, object]:
         "name": MATRIX_VARIANT,
         "runs-on": MATRIX_RUNNER,
         "strategy": {"fail-fast": False, "matrix": {"include": entries}},
-        "steps": [*setup_steps, *steps],
+        "steps": [*first, *setup_steps, *steps],
     }
 
 

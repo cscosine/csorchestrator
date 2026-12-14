@@ -589,6 +589,12 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   Windows runner), `runner_env(...)` (variables on GitHub only), and `qt_gui()`, made of them. Assessors without a file of
   the project: `output_has(text)`, `file_written(name)`, `opengl(major, minor)`; `assessor=` takes one or several, all
   asked. `csorchestrator.ci.smoke` has the same checks, and `exit_code`, for an assessor of the project to call.
+- Builds by the recipe's own commands (first use: Qt): `.build(Commands(function))` (`toolbox.commands`), the function
+  giving a variant's commands, `prepare`, `configure`, `build`, `install`, `test`; in their words `{source}`, `{build}`,
+  `{install}` and `{project}` are the folders. No shell reads them; in a generated workflow a step each.
+- `p.recipe(free_disk_space=True)`: the runners of a generated workflow first delete what a build does not use (Linux,
+  macOS).
+- A version with a build level of one's own (`6.12.0-cs.1`) is published as a final release, not a pre-release.
 
 ## v0.1.5 (2026-12-02)
 

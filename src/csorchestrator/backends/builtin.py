@@ -2,6 +2,7 @@
 (a test checks it). A project's own kinds come as extensions (``api.extension``)."""
 
 from csorchestrator.backends.backend import Handlers
+from csorchestrator.backends.command_build import check_commands, commands_fragment, run_commands
 from csorchestrator.backends.github import GitHubContext
 from csorchestrator.backends.github_checkout import checkout_fragment
 from csorchestrator.backends.github_cscmake import cscmake_fragment
@@ -23,6 +24,7 @@ from csorchestrator.backends.local_release import run_deployment, run_package, r
 from csorchestrator.backends.local_system import run_system
 from csorchestrator.backends.smoke import check_smoke, run_smoke, smoke_fragment
 from csorchestrator.domain.checkout import Checkout
+from csorchestrator.domain.command_build import CommandBuild
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.packaging import DeploymentStep, PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.provide_step import ProvideStep
@@ -34,6 +36,8 @@ LOCAL: Handlers[LocalContext] = Handlers()
 LOCAL.handles(Checkout)(run_checkout)
 LOCAL.handles(CsCMakeBuild)(run_cscmake)
 LOCAL.checks(CsCMakeBuild)(check_cscmake)
+LOCAL.handles(CommandBuild)(run_commands)
+LOCAL.checks(CommandBuild)(check_commands)
 LOCAL.handles(PackageStep)(run_package)
 LOCAL.handles(DeploymentStep)(run_deployment)
 LOCAL.handles(RecordStep)(run_record)
@@ -48,6 +52,7 @@ LOCAL.checks(SmokeStep)(check_smoke)
 GITHUB: Handlers[GitHubContext] = Handlers()
 GITHUB.handles(Checkout)(checkout_fragment)
 GITHUB.handles(CsCMakeBuild)(cscmake_fragment)
+GITHUB.handles(CommandBuild)(commands_fragment)
 GITHUB.handles(PackageStep)(package_fragment)
 GITHUB.handles(DeploymentStep)(deployment_fragment)
 GITHUB.handles(RecordStep)(record_fragment)

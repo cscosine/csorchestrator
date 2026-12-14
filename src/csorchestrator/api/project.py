@@ -149,8 +149,8 @@ class ProjectError(ValueError):
 
 
 class Builder(Protocol):
-    """How a repository is built (``Repo.build``): csCMake's (``toolbox.cscmake.CsCMake``); others to come (a plain
-    CMake, Qt's configure)."""
+    """How a repository is built (``Repo.build``): csCMake's (``toolbox.cscmake.CsCMake``) or the recipe's own
+    commands (``toolbox.commands.Commands``)."""
 
     @property
     def name(self) -> str:
@@ -722,9 +722,11 @@ class Project:
         rules: Sequence[PlanRule] = (),
         triggers: Triggers = ON_DEMAND,
         csorchestrator: InstallFrom | None = None,
+        free_disk_space: bool = False,
     ) -> Recipe:
         """The recipe of the project: its steps, then ``steps`` written by hand; ``csorchestrator``: the one its
-        workflow installs (``Recipe.csorchestrator``)."""
+        workflow installs (``Recipe.csorchestrator``); ``free_disk_space``: on its runners first, for a large build
+        (``Recipe.free_disk_space``)."""
         return Recipe(
             name=self.name,
             steps=(*self.steps(), *steps),
@@ -733,6 +735,7 @@ class Project:
             rules=tuple(rules),
             triggers=triggers,
             csorchestrator=csorchestrator,
+            free_disk_space=free_disk_space,
             published=self.published(),
         )
 

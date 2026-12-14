@@ -25,5 +25,7 @@ class Recipe:
     csorchestrator: InstallFrom | None = None
     """The csorchestrator its generated workflow installs, for the steps it runs there (the release's): ``None``: the
     released one that generates it."""
+    free_disk_space: bool = False
+    """Its generated workflow first deletes what a runner's image has and a build does not use (Linux, macOS)."""
     published: tuple[Published, ...] = ()
     """The repositories the project releases (``Repo.publish``): the release store's (S6)."""

@@ -1,8 +1,7 @@
 """The csCMake build step (S2c): one csCMake project built in one variant, on the configurations a profile keeps.
 
-csCMake's, not any CMake project's: its folders, presets and source places are csCMake's layouts. A plain CMake
-build (folders and options given by the recipe) or Qt's (its own configure script) would be other kinds of step;
-the name ``CMakeBuild`` is kept for the plain one.
+csCMake's, not any CMake project's: its folders, presets and source places are csCMake's layouts. A build by the
+recipe's own commands (Qt's configure script) is ``domain.command_build``; both are a ``SourcedBuild``.
 
 Its folders are csCMake's (its layouts, plan B14), relative to the workspace::
 
@@ -146,6 +145,7 @@ BUILD_PREFIX = "build/"
 class Phase(Enum):
     """What a command does, for its name (a workflow step's)."""
 
+    PREPARE = "prepare"
     CONFIGURE = "configure"
     BUILD = "build"
     INSTALL = "install"
@@ -219,23 +219,15 @@ DELETE_INSTALL = Action(
 
 
 @dataclass(frozen=True, kw_only=True)
-class CsCMakeBuild(Step):
-    """``source``: what is built. ``presets``: per configuration, in the order they run. ``order``: the order of the
-    ``run`` commands on several configurations. ``source_name``: the source folder's name (``${sourceDirName}``),
-    named before the plan by ``name_sources``. ``short_variant``: the variant's name in the build folder, for a
-    project on a ``-short`` layout; ``None``: its id. The scope is the variant (``PerVariant``, a build variant: its
-    ``platform``)."""
+class SourcedBuild(Step):
+    """What every kind of build has: its ``source``, in one variant (the scope), and the folders named after both.
+    ``source_name``: the source folder's name (``${sourceDirName}``), named before the plan by ``name_sources``.
+    ``short_variant``: the variant's name in the build folder; ``None``: its id."""
 
     source: BuildSource
-    presets: tuple[ConfigurationPresets, ...]
-    order: BuildOrder = BuildOrder.BY_PHASE
     source_name: str | None = None
     short_variant: str | None = None
     group: str | None = Area.BUILD.value
-    default: Action = RUN
-    extras: tuple[Action, ...] = (CONFIGURE, FRESH, CLEAN, BUILD, INSTALL, TEST, DELETE_BUILD, DELETE_INSTALL, DELETE)
-
-    actions_in_order = True
 
     def __post_init__(self) -> None:
         if isinstance(self.source, FromCheckout) and self.source.step_id not in self.needs:
@@ -249,38 +241,10 @@ class CsCMakeBuild(Step):
     def platform(self) -> Platform | None:
         return self.variant.platform if self.variant is not None else None
 
-    @property
-    def multi_config(self) -> bool:
-        return self.platform is not None and self.platform.generator.multi_config
-
-    @property
-    def layout(self) -> Layout:
-        """The csCMake layout the source includes: its folders are this step's."""
-        return self.source.layout if self.short_variant is None else SHORT_LAYOUTS[self.source.layout]
-
-    def configurations(self) -> tuple[Configuration, ...]:
-        return tuple(p.configuration for p in self.presets)
-
-    def presets_of(self, configuration: Configuration) -> ConfigurationPresets:
-        return next(p for p in self.presets if p.configuration == configuration)
-
-    # --- folders (csCMake's), relative to the workspace; ``None`` while the source is not named ---
-
     def _folder(self, area: Area, variant: str | None = None) -> PurePosixPath | None:
         if self.variant is None or self.source_name is None:
             return None
         return area.folder / (variant or self.variant.name) / self.source_name
-
-    def build_folder(self, configuration: Configuration) -> PurePosixPath | None:
-        folder = self._folder(Area.BUILD, self.short_variant)
-        if folder is None or self.multi_config:
-            return folder
-        return folder / configuration.name
-
-    def build_folders(self, configurations: Sequence[Configuration]) -> tuple[PurePosixPath, ...]:
-        """The build folders of ``configurations``, each once."""
-        found = (self.build_folder(c) for c in configurations)
-        return tuple(dict.fromkeys(f for f in found if f is not None))
 
     @property
     def install_folder(self) -> PurePosixPath | None:
@@ -289,33 +253,6 @@ class CsCMakeBuild(Step):
     @property
     def deploy_folder(self) -> PurePosixPath | None:
         return self._folder(Area.DEPLOY)
-
-    # --- rules ---
-
-    def validate(self) -> tuple[Diagnostic, ...]:
-        problems: list[Diagnostic] = []
-        if self.platform is None:
-            problems.append(
-                Diagnostic.error(
-                    CsCMakeCode.VARIANT,
-                    f"{self.key.describe()!r} is not in a build variant",
-                    step=self.key,
-                    hint="its scope: PerVariant of a variant with a platform (toolbox.cscmake.variant)",
-                )
-            )
-        if not self.presets:
-            problems.append(Diagnostic.error(CsCMakeCode.PRESETS, "no configuration to build", step=self.key))
-        for presets in self.presets:
-            names = (presets.configure, presets.build, presets.install, presets.test)
-            if not all(n.strip() for n in names):
-                problems.append(
-                    Diagnostic.error(
-                        CsCMakeCode.PRESETS,
-                        f"configuration {presets.configuration.name!r}: a preset without a name",
-                        step=self.key,
-                    )
-                )
-        return tuple(problems)
 
     def validate_against(self, steps: Sequence[Step]) -> tuple[Diagnostic, ...]:
         """A checkout source: a checkout of the recipe (common or in the build's variant), in the workspace's
@@ -378,6 +315,77 @@ class CsCMakeBuild(Step):
 
     def built_from(self) -> str | None:
         return self.source.step_id if isinstance(self.source, FromCheckout) else None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CsCMakeBuild(SourcedBuild):
+    """``source``: what is built. ``presets``: per configuration, in the order they run. ``order``: the order of the
+    ``run`` commands on several configurations. ``source_name``: the source folder's name (``${sourceDirName}``),
+    named before the plan by ``name_sources``. ``short_variant``: the variant's name in the build folder, for a
+    project on a ``-short`` layout; ``None``: its id. The scope is the variant (``PerVariant``, a build variant: its
+    ``platform``)."""
+
+    presets: tuple[ConfigurationPresets, ...]
+    order: BuildOrder = BuildOrder.BY_PHASE
+    default: Action = RUN
+    extras: tuple[Action, ...] = (CONFIGURE, FRESH, CLEAN, BUILD, INSTALL, TEST, DELETE_BUILD, DELETE_INSTALL, DELETE)
+
+    actions_in_order = True
+
+    @property
+    def multi_config(self) -> bool:
+        return self.platform is not None and self.platform.generator.multi_config
+
+    @property
+    def layout(self) -> Layout:
+        """The csCMake layout the source includes: its folders are this step's."""
+        return self.source.layout if self.short_variant is None else SHORT_LAYOUTS[self.source.layout]
+
+    def configurations(self) -> tuple[Configuration, ...]:
+        return tuple(p.configuration for p in self.presets)
+
+    def presets_of(self, configuration: Configuration) -> ConfigurationPresets:
+        return next(p for p in self.presets if p.configuration == configuration)
+
+    # --- folders (csCMake's), relative to the workspace; ``None`` while the source is not named ---
+
+    def build_folder(self, configuration: Configuration) -> PurePosixPath | None:
+        folder = self._folder(Area.BUILD, self.short_variant)
+        if folder is None or self.multi_config:
+            return folder
+        return folder / configuration.name
+
+    def build_folders(self, configurations: Sequence[Configuration]) -> tuple[PurePosixPath, ...]:
+        """The build folders of ``configurations``, each once."""
+        found = (self.build_folder(c) for c in configurations)
+        return tuple(dict.fromkeys(f for f in found if f is not None))
+
+    # --- rules ---
+
+    def validate(self) -> tuple[Diagnostic, ...]:
+        problems: list[Diagnostic] = []
+        if self.platform is None:
+            problems.append(
+                Diagnostic.error(
+                    CsCMakeCode.VARIANT,
+                    f"{self.key.describe()!r} is not in a build variant",
+                    step=self.key,
+                    hint="its scope: PerVariant of a variant with a platform (toolbox.cscmake.variant)",
+                )
+            )
+        if not self.presets:
+            problems.append(Diagnostic.error(CsCMakeCode.PRESETS, "no configuration to build", step=self.key))
+        for presets in self.presets:
+            names = (presets.configure, presets.build, presets.install, presets.test)
+            if not all(n.strip() for n in names):
+                problems.append(
+                    Diagnostic.error(
+                        CsCMakeCode.PRESETS,
+                        f"configuration {presets.configuration.name!r}: a preset without a name",
+                        step=self.key,
+                    )
+                )
+        return tuple(problems)
 
     def installed(self) -> Installed | None:
         folder = self.install_folder
@@ -517,7 +525,7 @@ def name_sources(steps: Sequence[Step], project_name: str) -> tuple[Step, ...]:
     the project itself. A source that is not a checkout is left unnamed: ``validate_against`` reports it."""
     named: list[Step] = []
     for step in steps:
-        if isinstance(step, CsCMakeBuild):
+        if isinstance(step, SourcedBuild):
             name: str | None = project_name
             if isinstance(step.source, FromCheckout):
                 found = source_step(steps, step.source, step)

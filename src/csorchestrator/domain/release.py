@@ -213,14 +213,18 @@ class Manifest:
         return tuple(v for v in self.expected.variants if v not in self.variants)
 
 
+_BEFORE_FINAL = ("rc", "alpha", "beta", "preview", "dev", "test")
+
+
 def release_tag(version: str) -> str:
     """The tag of the release ``version``, in the project's repository: what its GitHub release is of."""
     return f"v{version}"
 
 
 def is_prerelease(version: str) -> bool:
-    """Whether ``version`` comes before a final one (``1.2.0-rc1``)."""
-    return "-" in version
+    """Whether ``version`` comes before a final one: ``1.2.0-rc1``, ``1.2.0-test``; not ``6.12.0-cs.1``, a build level
+    of one's own."""
+    return any(part.startswith(_BEFORE_FINAL) for part in version.split("-")[1:])
 
 
 def manifest_file_name(project: str, version: str) -> str:

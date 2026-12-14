@@ -136,6 +136,9 @@ foundation    file system, git, hashing, processes
   its check a function of `ci.smoke`: a new one is a kind in `domain.smoke.AnyAssessor`, its function, its option of
   `csorchestrator-ci smoke` and its maker in `toolbox.smoke`. Mesa for the Windows runners: `ci.mesa` (a new version with
   its sha256).
+- A build is a `SourcedBuild` (`domain.cscmake_build`): csCMake's (`CsCMakeBuild`) or the recipe's own commands
+  (`domain.command_build.CommandBuild`, the builder `toolbox.commands.Commands`, both handlers in
+  `backends.command_build`).
 - The project API (`api.project`, plan B13): `Project`, `p.repo(name, ref=, folder=)`, `.build(builder)`,
   `.depends_on(*repos)`, `.publish(Package)`, compiled to the domain's steps (`Checkout`, the builder's step) and
   mixable with steps written by hand. It knows no build tool: a `Builder` (protocol; `toolbox.cscmake.CsCMake`) makes

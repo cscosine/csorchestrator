@@ -80,7 +80,8 @@ def _step_kinds(of: type[Step]) -> set[type[Step]]:
 def test_every_builtin_step_kind_has_a_handler_in_each_backend() -> None:
     for module in pkgutil.walk_packages(csorchestrator.domain.__path__, "csorchestrator.domain."):
         importlib.import_module(module.name)
-    kinds = {k for k in _step_kinds(Step) if k.__module__.startswith("csorchestrator.")}
+    own = {k for k in _step_kinds(Step) if k.__module__.startswith("csorchestrator.")}
+    kinds = {k for k in own if not any(k in other.__bases__ for other in own)}  # not what several share
     tables: dict[str, Handlers[LocalContext] | Handlers[GitHubContext]] = {
         "local": builtin.LOCAL,
         "github": builtin.GITHUB,
