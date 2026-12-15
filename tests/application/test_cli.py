@@ -294,6 +294,30 @@ def test_the_runs_of_the_workspace(run: Cli, monkeypatch: pytest.MonkeyPatch) ->
     assert run("runs", "clean") == ExitCode.OK and "2 run(s) deleted" in run.out.getvalue()
 
 
+def test_the_report_of_a_run(run: Cli) -> None:
+    file = run.project / "reports" / "run.md"
+    assert run("run", "-p", "faults", "--markdown", str(file)) == ExitCode.FAILED
+    assert f"wrote {file}" in run.out.getvalue()
+    report = file.read_text(encoding="utf-8")
+    assert report.startswith("# smoke: failed\n") and "### fault/fail: failed" in report
+    assert "failed on purpose (`smoke.fail`)" in report
+    assert run("runs", "show", "--markdown") == ExitCode.OK and run.out.getvalue() == report  # of a saved run too
+    assert run("runs", "show", "--markdown", "--log") == ExitCode.INVALID
+
+
+def test_a_report_that_cannot_be_written(run: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert run("run", "-p", "happy", "--markdown", str(run.project)) == ExitCode.INVALID
+    assert "a folder, not a file" in run.err.getvalue() and not run.workspace.joinpath(".csorchestrator/runs").exists()
+    assert run("run", "-p", "happy", "--markdown", str(run.script / "run.md")) == ExitCode.INVALID  # under a file
+
+    def full(path: Path, text: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cli, "write_text_atomic", full)
+    assert run("run", "-p", "happy", "--markdown", str(run.project / "run.md")) == ExitCode.FAILED
+    assert "is not written: No space left" in run.err.getvalue()
+
+
 def test_the_runs_do_not_load_the_recipe(run: Cli) -> None:
     run.script.write_text("raise SystemExit('not loaded')", encoding="utf-8")
     assert run("runs", "clean", "--yes") == ExitCode.OK

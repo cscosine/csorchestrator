@@ -47,6 +47,8 @@ class RecordedStep:
     number: int  # the step's position in the plan
     action_number: int | None  # the action's position in the step; none for a skipped or reused step
     label: str
+    step_id: str
+    variant: str | None  # none for a common step
     outcome: StepOutcome
     action: str | None  # none for a skipped or reused step
     configurations: tuple[str, ...] = ()  # what the action ran on; none for a step without configurations
@@ -60,6 +62,8 @@ class RecordedStep:
 @dataclass(frozen=True, kw_only=True)
 class RecordedRun:
     run_id: str
+    project: str | None = None  # the recipe's name
+    version: str | None = None  # the version it releases
     folder: Path
     profile: str
     started: str
@@ -100,6 +104,8 @@ def _run(folder: Path, data: dict[str, Any]) -> RecordedRun:
             number=s[RecordKey.NUMBER],
             action_number=s.get(RecordKey.ACTION_NUMBER),
             label=s[RecordKey.STEP][RecordKey.LABEL],
+            step_id=s[RecordKey.STEP].get(RecordKey.ID, s[RecordKey.STEP][RecordKey.LABEL]),
+            variant=s[RecordKey.STEP].get(RecordKey.VARIANT),
             outcome=StepOutcome(s[RecordKey.STATUS]),
             action=s.get(RecordKey.ACTION),
             configurations=tuple(s.get(RecordKey.CONFIGURATIONS, ())),
@@ -113,6 +119,8 @@ def _run(folder: Path, data: dict[str, Any]) -> RecordedRun:
     )
     return RecordedRun(
         run_id=data[RecordKey.RUN_ID],
+        project=data.get(RecordKey.PROJECT),
+        version=data.get(RecordKey.VERSION),
         folder=folder,
         profile=data[RecordKey.PROFILE],
         started=data[RecordKey.STARTED],

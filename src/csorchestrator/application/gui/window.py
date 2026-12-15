@@ -145,6 +145,11 @@ class MainWindow(QMainWindow):
         self.home_action.setToolTip(presentation.MOVE_WORKSPACE_TIP)
         self.home_action.triggered.connect(lambda _=False: self._show(self.vm.move_workspace(None)))
         self.workspace_menu.setToolTipsVisible(True)
+        self.report_menu = file_menu.addMenu(presentation.REPORT)  # the toolbar's too
+        self.copy_report = self.report_menu.addAction(presentation.COPY_MARKDOWN)
+        self.copy_report.triggered.connect(lambda _=False: self._copy_report())
+        self.save_report = self.report_menu.addAction(presentation.SAVE_MARKDOWN)
+        self.save_report.triggered.connect(lambda _=False: self._save_report())
         bar = QToolBar("run")
         bar.setMovable(False)
         self.addToolBar(bar)
@@ -215,6 +220,12 @@ class MainWindow(QMainWindow):
         self.shown.currentIndexChanged.connect(self._shown_changed)
         bar.addWidget(QLabel(f"  {presentation.SHOW} "))
         bar.addWidget(self.shown)
+        self.report_button = QToolButton()
+        self.report_button.setText(presentation.REPORT)
+        self.report_button.setToolTip(presentation.REPORT_TIP)
+        self.report_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.report_button.setMenu(self.report_menu)
+        bar.addWidget(self.report_button)
         self._build_variants()
         self._build_providers()
 
@@ -638,6 +649,8 @@ class MainWindow(QMainWindow):
         self.run_button.setEnabled(idle)
         self.clean_button.setEnabled(idle)
         self.choices_button.setEnabled(idle)
+        self.report_button.setEnabled(state.reportable)
+        self.report_menu.setEnabled(state.reportable)
         self.profile.setEnabled(idle)
         self.profile_button.setEnabled(idle)
         self._draw_variants()
@@ -932,6 +945,27 @@ class MainWindow(QMainWindow):
     def _copy_path(self, path: Path) -> None:
         QApplication.clipboard().setText(str(path))
         self.statusBar().showMessage(presentation.copied(path), 5000)
+
+    def _copy_report(self) -> None:
+        made = self.vm.report()
+        if made.value is None:
+            self._show(Refused(made.diagnostics))
+            return
+        QApplication.clipboard().setText(made.value)
+        self.statusBar().showMessage(presentation.REPORT_COPIED, 5000)
+
+    def _save_report(self) -> None:
+        name = presentation.report_file(self.session.recipe.name, self.vm.state().run)
+        path = self.ask_report_file(Path.home() / name)
+        if path is not None:
+            self._show(self.vm.save_report(path))
+
+    def ask_report_file(self, proposed: Path) -> Path | None:
+        """Where the report goes; ``None``: cancelled. (A method: the tests answer it.)"""
+        file, _ = QFileDialog.getSaveFileName(
+            self, presentation.SAVE_MARKDOWN_TITLE, str(proposed), presentation.MARKDOWN_FILES
+        )
+        return Path(file) if file else None
 
     def _draw_log(self) -> None:
         self.log.clear()

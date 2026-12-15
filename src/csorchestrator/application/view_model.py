@@ -46,6 +46,7 @@ from csorchestrator.application.checkouts import (
     describe_state,
 )
 from csorchestrator.application.graph import Graph, dependency_graph
+from csorchestrator.application.report import markdown
 from csorchestrator.application.session import Session, destructive_actions
 from csorchestrator.application.variant_names import short_variant_names
 from csorchestrator.domain.checkout import Checkout, CheckoutChoice, CheckoutMode, chosen_by
@@ -97,6 +98,7 @@ from csorchestrator.engine.move_workspace import MovePlan, apply_move, place_of,
 from csorchestrator.engine.move_workspace import Place as WorkspacePlace
 from csorchestrator.engine.profiles import LOCAL_FILE, Available, find_profile
 from csorchestrator.engine.run_record import FROM_RECIPE, RunState, StepOutcome
+from csorchestrator.foundation.files import write_text_atomic
 from csorchestrator.foundation.process import start_detached
 from csorchestrator.toolbox.opener import Tool, launch_for
 
@@ -235,6 +237,8 @@ class ViewCode(StrEnum):
     RUN_UNKNOWN = "view.run.unknown"
     STEP_NOT_IN_RECIPE = "view.step.not-in-recipe"
     NOT_A_CHECKOUT = "view.not-a-checkout"
+    NO_REPORT = "view.report.none"
+    REPORT_NOT_WRITTEN = "view.report.not-written"
     PATH_RELATIVE = "view.path.relative"
     PATH_SHARED = "view.path.shared"
     OPTION_UNKNOWN = "view.option.unknown"
@@ -460,6 +464,11 @@ class ViewState:
     @property
     def read_only(self) -> bool:
         return self.viewing is not None
+
+    @property
+    def reportable(self) -> bool:
+        """The run shown has a report (``RunViewModel.report``): a past one, or the live one once it has ended."""
+        return self.run.run_id is not None and not self.run.phase.active
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1256,6 +1265,28 @@ class RunViewModel:
             self._pending.everything = True
         self._notify()
         return Done(f"run {found.value.run_id}, read only")
+
+    def report(self) -> Result[str]:
+        """The run shown as Markdown (``application.report``)."""
+        state = self.state()
+        if not state.reportable:
+            return Result.failure([Diagnostic.error(ViewCode.NO_REPORT, "no finished run is shown")])
+        found = self._session.history.find(state.run.run_id)
+        if found.value is None:
+            return Result.failure(found.diagnostics)
+        return Result.success(markdown(found.value))
+
+    def save_report(self, path: Path) -> Request:
+        """Write the report of the run shown to ``path``."""
+        made = self.report()
+        if made.value is None:
+            return Refused(made.diagnostics)
+        try:
+            write_text_atomic(path, made.value)
+        except OSError as e:
+            said = f"the report {path} is not written: {e.strerror or e}"
+            return Refused((Diagnostic.error(ViewCode.REPORT_NOT_WRITTEN, said),))
+        return Done(f"wrote {path}")
 
     def stop(self) -> None:
         """Stop the run: its commands are killed, the remaining steps skipped. Nothing to do without a run."""

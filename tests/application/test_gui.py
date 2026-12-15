@@ -238,6 +238,37 @@ def test_a_past_run_read_only(qt: QApplication, tmp_path: Path) -> None:
     window.close()
 
 
+def test_the_report_of_the_run_shown(qt: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    window = MainWindow(smoke_session(tmp_path))
+    answers = Answers(monkeypatch)
+    assert not window.report_button.isEnabled() and not window.report_menu.isEnabled()
+    file_menu = window.menuBar().actions()[0].menu()
+    assert isinstance(file_menu, QMenu) and window.report_menu.menuAction() in file_menu.actions()
+    window._copy_report()
+    assert len(answers.warnings) == 1
+    window.profile.setCurrentText("happy")
+    window.run_button.click()
+    _until(qt, lambda: window.vm.state().run.phase is RunPhase.SUCCESS)
+    assert window.report_button.isEnabled() and window.report_menu.isEnabled()
+    window.copy_report.trigger()
+    assert QApplication.clipboard().text().startswith("# smoke: succeeded\n")
+
+    proposed: list[Path] = []
+    file: Path | None = None
+
+    def ask(self: MainWindow, path: Path) -> Path | None:
+        proposed.append(path)
+        return file
+
+    monkeypatch.setattr(MainWindow, "ask_report_file", ask)
+    window.save_report.trigger()  # cancelled
+    file = tmp_path / "run.md"
+    window.save_report.trigger()
+    assert proposed[0].name == f"smoke-{window.vm.state().run.run_id}.md"
+    assert file.read_text(encoding="utf-8") == QApplication.clipboard().text()
+    window.close()
+
+
 def test_closing_stops_a_run(qt: QApplication, tmp_path: Path) -> None:
     window = MainWindow(smoke_session(tmp_path))
     window.run_button.click()

@@ -49,6 +49,7 @@ def test_a_run_read_back(tmp_path: Path) -> None:
         (4, None, StepOutcome.SKIPPED),
     ]
     clone, reused, failed, skipped = run.steps
+    assert clone.step_id == "c1" and clone.variant is None and run.project is None and run.version is None
     assert clone.log is not None and clone.log.read_text(encoding="utf-8") == "cloning r\n"
     assert reused.by == "c1" and skipped.reason == "earlier-failure" and failed.log is None
     assert [(d.level, d.code) for d in failed.diagnostics] == [(Level.ERROR, "fake.fail")]

@@ -38,6 +38,7 @@ from csorchestrator.application.generate import (
 from csorchestrator.application.graph import dependency_graph, layer_lines, mermaid
 from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
 from csorchestrator.application.presentation import variants_here_lines
+from csorchestrator.application.report import markdown
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
 from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
@@ -52,6 +53,7 @@ from csorchestrator.engine.guard import internal_error, write_bug_report
 from csorchestrator.engine.history import KEEP, RecordedDiagnostic, RecordedRun, RecordedStep, RunHistory
 from csorchestrator.engine.move_workspace import apply_move, place_of, plan_move
 from csorchestrator.engine.run_record import StepOutcome
+from csorchestrator.foundation.files import write_text_atomic
 from csorchestrator.foundation.version import csorchestrator_version
 from csorchestrator.toolbox import host_probe
 
@@ -105,6 +107,9 @@ def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitC
     if destructive and not args.yes and not confirm("destructive: " + ", ".join(destructive) + ". Go on?"):
         print("nothing done: destructive actions not confirmed (--yes to confirm)", file=console.err)
         return ExitCode.INVALID
+    report: Path | None = args.markdown
+    if report is not None and not _report_folder(report, console.err):  # told before the run, not after it
+        return ExitCode.INVALID
     origins = console.session.origins(plan.profile, _mode(args))
     running = console.session.start(plan, [ConsoleSink(console.out, console.err)], origins=origins)
     try:
@@ -114,9 +119,39 @@ def _run(console: _Console, args: argparse.Namespace, confirm: Confirm) -> ExitC
         print("stopping: the running command and its processes are killed, the rest skipped", file=console.err)
         running.stop()
     outcome = running.join()
-    return {Status.SUCCESS: ExitCode.OK, Status.FAILED: ExitCode.FAILED, Status.INTERRUPTED: ExitCode.INTERRUPTED}[
+    code = {Status.SUCCESS: ExitCode.OK, Status.FAILED: ExitCode.FAILED, Status.INTERRUPTED: ExitCode.INTERRUPTED}[
         outcome.status
     ]
+    if report is not None and not _write_report(console, running.run_id, report) and code is ExitCode.OK:
+        return ExitCode.FAILED
+    return code
+
+
+def _report_folder(file: Path, err: TextIO) -> bool:
+    """The folder of the report, made when missing; whether the report can go there."""
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"error: --markdown {file}: {e.strerror or e}", file=err)
+        return False
+    if file.is_dir():
+        print(f"error: --markdown {file}: a folder, not a file", file=err)
+        return False
+    return True
+
+
+def _write_report(console: _Console, run_id: str, file: Path) -> bool:
+    found = console.session.history.find(run_id)
+    console.report(found.diagnostics)
+    if found.value is None:
+        return False
+    try:
+        write_text_atomic(file, markdown(found.value))
+    except OSError as e:
+        print(f"error: the report {file} is not written: {e.strerror or e}", file=console.err)
+        return False
+    print(f"wrote {file}", file=console.out, flush=True)
+    return True
 
 
 _MARKS = {Selected: "+", Skipped: "-", Reused: "="}
@@ -328,7 +363,10 @@ def _runs(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, c
             if found.value is None:
                 print("\n".join(diagnostic_lines(found.diagnostics)), file=err)
                 return ExitCode.INVALID
-            print("\n".join(_show(found.value, args.log)), file=out, flush=True)
+            if args.markdown:
+                print(markdown(found.value), end="", file=out, flush=True)
+            else:
+                print("\n".join(_show(found.value, args.log)), file=out, flush=True)
         case "clean":
             if not args.yes and not confirm(f"delete every run in {history.root}?"):
                 print("nothing deleted (--yes to confirm)", file=err)
@@ -340,7 +378,7 @@ def _runs(workspace: Path, args: argparse.Namespace, out: TextIO, err: TextIO, c
                 print("\n".join(diagnostic_lines(listed.diagnostics)), file=err)
             runs = listed.value or ()
             lines = [f"{r.run_id}  {r.profile:<16} {r.state.value:<11} {_duration(r.duration_s)}" for r in runs]
-            lines.append(f"{len(runs)} run(s) in {history.root}; runs show [ID] [--log]")
+            lines.append(f"{len(runs)} run(s) in {history.root}; runs show [ID] [--log | --markdown]")
             print("\n".join(lines), file=out, flush=True)
     return ExitCode.OK
 
@@ -444,6 +482,9 @@ def _parser() -> argparse.ArgumentParser:
         " (default: every variant that runs on this host)"
     )
     run.add_argument("--variant", action="append", metavar="NAME|COMPILER", help=variant_help)
+    run.add_argument(
+        "--markdown", type=Path, metavar="FILE", help="write the run's report here when it ends (Markdown)"
+    )
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
     describe.add_argument(MODE_OPTION, choices=modes, help=mode_help)
@@ -510,7 +551,11 @@ def _parser() -> argparse.ArgumentParser:
     runs_commands = runs.add_subparsers(dest="runs_command")
     show = runs_commands.add_parser("show", help="what a run did (the last one by default)")
     show.add_argument("id", nargs="?", help="the run id, or a unique start of it")
-    show.add_argument("--log", action="store_true", help="also the output of each step")
+    shown_as = show.add_mutually_exclusive_group()
+    shown_as.add_argument("--log", action="store_true", help="also the output of each step")
+    shown_as.add_argument(
+        "--markdown", action="store_true", help="its report in Markdown: what failed first, then the steps"
+    )
     clean = runs_commands.add_parser("clean", help="delete every run")
     clean.add_argument("--yes", action="store_true", help="without asking")
     return parser

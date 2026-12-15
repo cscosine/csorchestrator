@@ -307,6 +307,29 @@ def test_a_past_run_is_shown_read_only(ui: Ui) -> None:
     assert isinstance(unknown, Refused) and _codes(unknown.diagnostics) == ["history.run.unknown"]
 
 
+def test_the_report_of_the_run_shown(ui: Ui, tmp_path: Path) -> None:
+    none = ui.vm.save_report(tmp_path / "none.md")
+    assert (
+        not ui.vm.state().reportable and isinstance(none, Refused) and _codes(none.diagnostics) == ["view.report.none"]
+    )
+    first = ui.vm.run("faults")
+    assert not ui.vm.state().reportable  # running
+    assert ui.finish(first) is RunPhase.FAILED and isinstance(first, Started) and ui.vm.state().reportable
+    assert ui.finish(ui.vm.run("happy")) is RunPhase.SUCCESS
+    live = ui.vm.report().value
+    assert live is not None and live.startswith("# smoke: succeeded\n") and "| build | debug | run |" in live
+    ui.vm.view(first.run_id)
+    file = tmp_path / "run.md"
+    assert ui.vm.save_report(file) == Done(f"wrote {file}")
+    assert file.read_text(encoding="utf-8").startswith("# smoke: failed\n")
+    refused = ui.vm.save_report(tmp_path)  # a folder
+    assert isinstance(refused, Refused) and _codes(refused.diagnostics) == ["view.report.not-written"]
+    ui.vm.view(None)
+    assert isinstance(ui.vm.clean_history(), Confirm)
+    ui.workspace.joinpath(".csorchestrator", "runs").rename(tmp_path / "moved")
+    assert _codes(ui.vm.report().diagnostics) == ["history.none"]
+
+
 def test_a_past_run_keeps_the_live_one_going(ui: Ui) -> None:
     first = ui.vm.run("faults")
     assert ui.finish(first) is RunPhase.FAILED and isinstance(first, Started)

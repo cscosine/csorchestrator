@@ -621,6 +621,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - `depends_on(contrib, use=Use.SOURCE)`: a build that reads the sources of another repository, one without a build of
   its own (OpenCV's extra modules, `opencv_contrib`). Its checkout is there first, in the graph and in the manifest's
   sources; the consumers need nothing of it.
+- The report of a run in Markdown, to paste in an issue or a message: the result, what failed first with its errors,
+  hints and the last 30 lines of its output, the warnings, the table of the steps. `run --markdown FILE` writes it when
+  the run ends, however it ends; `runs show [ID] --markdown` prints that of a saved run; in the GUI, the Report menu,
+  in File and beside the run picker: "Copy as Markdown", "Save as Markdown…", for the run shown.
 
 ## v0.1.5 (2026-12-02)
 

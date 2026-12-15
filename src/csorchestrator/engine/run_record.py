@@ -49,6 +49,8 @@ class RecordKey(StrEnum):
     """The keys of ``record.json``: written here, read back by ``engine.history``."""
 
     RUN_ID = "run_id"
+    PROJECT = "project"
+    VERSION = "version"
     PROFILE = "profile"
     STARTED = "started"
     STATE = "state"
@@ -71,6 +73,7 @@ class RecordKey(StrEnum):
     ID = "id"
     SCOPE = "scope"
     LABEL = "label"
+    VARIANT = "variant"
     # a diagnostic
     LEVEL = "level"
     CODE = "code"
@@ -119,7 +122,13 @@ def log_name(numbering: Numbering, number: int, action_number: int, step: StepKe
 
 
 def _step(key: StepKey) -> dict[str, Any]:
-    return {RecordKey.ID: key.id, RecordKey.SCOPE: key.scope.describe(), RecordKey.LABEL: key.describe()}
+    step: dict[str, Any] = {
+        RecordKey.ID: key.id,
+        RecordKey.SCOPE: key.scope.describe(),
+        RecordKey.LABEL: key.describe(),
+    }
+    variants = ", ".join(sorted(v.name for v in key.scope.variants()))
+    return step | ({RecordKey.VARIANT: variants} if variants else {})
 
 
 def _diagnostic(d: Diagnostic) -> dict[str, Any]:
@@ -135,10 +144,19 @@ def _diagnostic(d: Diagnostic) -> dict[str, Any]:
 class RunRecordSink:
     """A sink: writes the run folder of each run it sees."""
 
-    def __init__(self, workspace: Path, origins: Mapping[str, Mapping[str, str]] | None = None) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        origins: Mapping[str, Mapping[str, str]] | None = None,
+        *,
+        project: str | None = None,
+        version: str | None = None,
+    ) -> None:
         """``origins``: per step id, where each of its settings comes from (``profile mine``); absent: the
-        recipe."""
+        recipe. ``project``, ``version``: the recipe's name, the version it releases (none: it releases nothing)."""
         self.workspace = workspace
+        self.project = project
+        self.version = version
         self.origins = origins or {}
         self.folder: Path | None = None
         self._record: dict[str, Any] = {}
@@ -176,6 +194,8 @@ class RunRecordSink:
                 self._numbering = Numbering.of(plan)
                 self._record = {
                     RecordKey.RUN_ID: run_id,
+                    RecordKey.PROJECT: self.project,
+                    RecordKey.VERSION: self.version,
                     RecordKey.PROFILE: plan.profile.name,
                     RecordKey.STARTED: datetime.now(UTC).isoformat(timespec="seconds"),
                     RecordKey.STATE: RunState.RUNNING.value,

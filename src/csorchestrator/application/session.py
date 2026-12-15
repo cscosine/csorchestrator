@@ -16,6 +16,7 @@ from csorchestrator.domain.configuration import describe_configurations
 from csorchestrator.domain.cscmake_build import name_sources
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.host import HostPlatform, HostVerdict, OffByDefault, Unrunnable, runnable_here
+from csorchestrator.domain.packaging import ReleaseStep
 from csorchestrator.domain.plan import Plan, SkipReason, make_plan
 from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import Profile
@@ -102,6 +103,11 @@ class Session:
     def own(self, name: str) -> bool:
         """A profile of the developer's file: it can be overwritten, renamed and deleted."""
         return any(a.profile.name == name and a.origin is ProfileOrigin.LOCAL for a in self.available)
+
+    @property
+    def version(self) -> str | None:
+        """The version the recipe releases; ``None``: it releases nothing."""
+        return next((s.version for s in self.recipe.steps if isinstance(s, ReleaseStep)), None)
 
     @property
     def history(self) -> RunHistory:
@@ -264,7 +270,7 @@ class Session:
         bus = EventBus()
         named = {i: {k: o.where for k, o in values.items()} for i, values in (origins or {}).items()}
         bus.subscribe(
-            RunRecordSink(self.workspace, named)
+            RunRecordSink(self.workspace, named, project=self.recipe.name, version=self.version)
         )  # first: at the end of the run, the others can read its record
         for sink in sinks:
             bus.subscribe(sink)

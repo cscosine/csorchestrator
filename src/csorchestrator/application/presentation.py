@@ -820,6 +820,13 @@ CHOICES = "Choices"
 CHOICES_TIP = "the choices of every checkout"
 SHOW = "show"
 LIVE_RUN = "live run"
+REPORT = "Report"
+REPORT_TIP = "the run shown as Markdown, to paste in an issue or a message: what failed first, then its steps"
+COPY_MARKDOWN = "Copy as Markdown"
+SAVE_MARKDOWN = "Save as Markdown…"
+SAVE_MARKDOWN_TITLE = "Save the run's report"
+MARKDOWN_FILES = "Markdown (*.md)"
+REPORT_COPIED = "copied: the run's report"
 PROBLEMS = "Problems"
 SELECT_A_STEP = "select a step"
 RETRY = "Retry"
@@ -914,6 +921,11 @@ def retry_tip(rows: Sequence[StepRow]) -> str:
 def run_choice(run: RecordedRun) -> str:
     """A past run in the run picker."""
     return f"{run.run_id[:19]}  {run.profile}  {run.state.value}"
+
+
+def report_file(project: str, run: RunView) -> str:
+    """The name proposed for the saved report of ``run``."""
+    return f"{project}-{run.run_id}.md"
 
 
 def problems_title(found: Sequence[Problem]) -> str:
