@@ -272,7 +272,9 @@ class Repo:
     def depends_on(self, *items: "Repo | Provided", use: Use = Use.BUILD) -> "Repo":
         """Its builds need theirs (the same variant): built after them, against their install; or packages of a
         provider (``tpl["fmt"]``): its builds after they are there. ``use``: to be built against (its consumers need
-        them too), only to build it (``Use.BUILD_ONLY``), or for its tests only (``Use.TEST``). One call per use."""
+        them too), only to build it (``Use.BUILD_ONLY``), or for its tests only (``Use.TEST``); ``Use.SOURCE``: its
+        builds read the sources of a repository (its checkout, in ``<workspace>/src/<name>``), built or not. One call
+        per use."""
         for item in items:
             if isinstance(item, Provided):
                 self._depends_on_provided(item, use)
@@ -282,6 +284,10 @@ class Repo:
                 raise ProjectError(f"{self.name}: depends on {repo.name}, a repository of another project")
             if repo is self:
                 raise ProjectError(f"{self.name}: depends on itself")
+            if use is Use.SOURCE and repo.checkout_id is None:
+                raise ProjectError(
+                    f"{self.name}: depends on the sources of {repo.name}, the project itself: no checkout"
+                )
             said = self._uses.get(id(repo))
             if said is not None and said is not use:
                 raise ProjectError(f"{self.name}: depends on {repo.name} for {said.value} and for {use.value}")
@@ -292,6 +298,8 @@ class Repo:
 
     def _depends_on_provided(self, provided: "Provided", use: Use) -> None:
         provider = provided.provider
+        if use is Use.SOURCE:
+            raise ProjectError(f"{self.name}: depends on the sources of {provider.name}, a provider: it has packages")
         if provider._project is not self._project:
             raise ProjectError(f"{self.name}: depends on {provider.name}, a provider of another project")
         for package in provided.packages:
@@ -310,11 +318,18 @@ class Repo:
         (``Use.BUILD_ONLY``, ``Use.TEST``). One call per use and condition."""
         if isinstance(apt, str) or not apt:
             raise ProjectError(f"{self.name}: system(apt=[...]): a list of packages")
+        if use is Use.SOURCE:
+            raise ProjectError(f"{self.name}: system(use=Use.SOURCE): packages have no sources here")
         wrong = [name for name in apt if not is_apt_name(name)]
         if wrong:
             raise ProjectError(f"{self.name}: system: {wrong[0]!r} is not a name of an apt package")
         self._system.append((SystemNeed(tuple(dict.fromkeys(apt)), when), use))
         return self
+
+    def _needs(self) -> tuple[str, ...]:
+        """The steps its builds need of the repositories it depends on: their builds, or the checkout of sources."""
+        needs = (d.checkout_id if self._uses[id(d)] is Use.SOURCE else d.build_id for d in self._depends_on)
+        return tuple(n for n in needs if n is not None)
 
     def _uses_of(self, use: Use) -> tuple[tuple[str, str], ...]:
         """The providers' packages it depends on for ``use``: ``(provider, package)``."""
@@ -489,7 +504,7 @@ class Project:
                     *self._in(repo._builder.requires),
                     *((PROVIDE_ID,) if repo._provided else ()),
                     *((SYSTEM_ID,) if variant in systems else ()),
-                    *(d.build_id for d in repo._depends_on),
+                    *repo._needs(),
                 ),
                 tags=frozenset({ProjectTag.BUILD}),
             )
@@ -751,9 +766,12 @@ class Project:
 
     def _check(self) -> None:
         for repo in self._repos:
-            unbuilt = [d.name for d in repo._depends_on if not d.built]
+            unbuilt = [d.name for d in repo._depends_on if not d.built and repo._uses[id(d)] is not Use.SOURCE]
             if unbuilt:
-                raise ProjectError(f"{repo.name}: depends on {', '.join(unbuilt)}, not built (build())")
+                raise ProjectError(
+                    f"{repo.name}: depends on {', '.join(unbuilt)}, not built (build()); its sources"
+                    " only: use=Use.SOURCE"
+                )
             if not repo.built and (repo._depends_on or repo._provided or repo._system):
                 raise ProjectError(f"{repo.name}: depends on others but is not built (build())")
             if repo._published is not None and not repo.built:

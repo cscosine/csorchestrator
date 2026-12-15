@@ -618,6 +618,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `p.recipe(retry=Retry(times=5, every=Every.HOURS_2))`; `retry=None` turns it off (a file left there is reported);
   `Retry(also=(WatchedWorkflow(name="CI", file="ci.yml", gate="ci-ok"),))` covers workflows written by hand too
   (`csorchestrator.backends.github_retry`). GitHub reads it from the default branch only.
+- `depends_on(contrib, use=Use.SOURCE)`: a build that reads the sources of another repository, one without a build of
+  its own (OpenCV's extra modules, `opencv_contrib`). Its checkout is there first, in the graph and in the manifest's
+  sources; the consumers need nothing of it.
 
 ## v0.1.5 (2026-12-02)
 

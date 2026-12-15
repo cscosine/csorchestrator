@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import pytest
 
 from csorchestrator.api.project import Project, ProjectError, ProjectTag, StandardProfile, standard_profiles
+from csorchestrator.application.graph import dependency_graph
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import (
     THE_PROJECT,
@@ -497,6 +498,32 @@ def test_a_repository_using_a_provider_is_built() -> None:
     p = _project()
     p.repo("app", ref="main").depends_on(p.provider("tpbl", version="1.0.0")["fmt"])
     _compiled_mistake(p, "app: depends on others but is not built")
+
+
+def test_the_sources_of_a_repository_not_built() -> None:
+    """OpenCV's extra modules: the checkout before the builds that read it, in the record of every variant, nothing for
+    the consumers."""
+    p = _project()
+    contrib = p.repo("opencv_contrib", ref="v5")
+    p.repo("opencv", ref="v5").build(CsCMake(RELEASE)).depends_on(contrib, use=Use.SOURCE).publish()
+    steps = p.steps()
+    assert make_plan(name_sources(steps, "libs"), ALL).ok
+    assert {b.needs for b in _builds(steps)} == {("opencv", "csCMake", "opencv_contrib")}
+    assert "opencv_contrib" in dependency_graph(steps).needs["opencv"]
+    assert p.published()[0].depends == ()
+    records = [s for s in steps if isinstance(s, RecordStep)]
+    assert records and all("opencv_contrib" in [source.repo for source in r.sources] for r in records)
+
+
+def test_sources_are_a_repositorys_checkout() -> None:
+    p = _project()
+    core = p.repo("core", ref="v1").build(CsCMake(RELEASE))
+    with pytest.raises(ProjectError, match="the project itself"):
+        core.depends_on(p.self_repo(), use=Use.SOURCE)
+    with pytest.raises(ProjectError, match="a provider"):
+        core.depends_on(p.provider("tpbl", version="1.0.0")["fmt"], use=Use.SOURCE)
+    with pytest.raises(ProjectError, match="packages have no sources"):
+        core.system(apt=["gperf"], use=Use.SOURCE)
 
 
 def test_the_system_packages_of_a_repository() -> None:

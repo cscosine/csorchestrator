@@ -26,6 +26,9 @@ class Use(Enum):
     """To build it, a tool or a library inside it: its consumers do not."""
     TEST = "test"
     """For its tests only: its consumers do not (not in its package's ``depends``; it need not be published)."""
+    SOURCE = "source"
+    """A repository whose sources its build reads (OpenCV's extra modules): there first, built or not; its consumers do
+    not need it."""
 
 
 @dataclass(frozen=True)
