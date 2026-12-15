@@ -4,6 +4,7 @@ own step kinds; the project API (``api.project``) builds it from repositories an
 from dataclasses import dataclass
 
 from csorchestrator.api.extension import Extension
+from csorchestrator.backends.github_retry import RETRIED, Retry
 from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.package import Published
 from csorchestrator.domain.plan import PlanRule
@@ -22,6 +23,9 @@ class Recipe:
     rules: tuple[PlanRule, ...] = ()
     triggers: Triggers = ON_DEMAND
     """When its generated GitHub workflow runs (``generate github``): on demand only by default."""
+    retry: Retry | None = RETRIED
+    """The workflow written beside the generated one, which runs again the jobs GitHub had no runner for; ``None``: no
+    such workflow."""
     csorchestrator: InstallFrom | None = None
     """The csorchestrator its generated workflow installs, for the steps it runs there (the release's): ``None``: the
     released one that generates it."""

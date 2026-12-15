@@ -27,7 +27,14 @@ from typing import TextIO, assert_never
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.application.builds import build_states
 from csorchestrator.application.checkouts import checkout_states, checkout_view, describe_state
-from csorchestrator.application.generate import Target, generate_github, workflow_path
+from csorchestrator.application.generate import (
+    Target,
+    generate_github,
+    generate_retry,
+    is_generated,
+    retry_path,
+    workflow_path,
+)
 from csorchestrator.application.graph import dependency_graph, layer_lines, mermaid
 from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
 from csorchestrator.application.presentation import variants_here_lines
@@ -197,8 +204,10 @@ def _describe(console: _Console, args: argparse.Namespace) -> ExitCode:
 
 
 def _generate(console: _Console, args: argparse.Namespace) -> ExitCode:
-    """The workflow of a profile: written to the project's ``.github/workflows`` (or ``--output``)."""
-    generated = generate_github(console.session, args.profile, csorchestrator_version())
+    """The workflow of a profile, written to the project's ``.github/workflows`` (or ``--output``), and the retry one
+    beside it (not on the standard output: one file there)."""
+    version = csorchestrator_version()
+    generated = generate_github(console.session, args.profile, version)
     console.report(generated.diagnostics)
     if generated.value is None:
         return ExitCode.INVALID
@@ -206,17 +215,36 @@ def _generate(console: _Console, args: argparse.Namespace) -> ExitCode:
         console.out.write(generated.value)
         return ExitCode.OK
     path = Path(args.output) if args.output else console.session.project / workflow_path(console.session)
+    beside = retry_path(path)
+    files = [(path, generated.value)]
+    current = True
+    retry = generate_retry(console.session, args.profile, version, path.name)
+    if retry is None:
+        if beside.is_file() and is_generated(beside.read_text(encoding="utf-8")):
+            print(f"{beside}: the recipe has no retry workflow any more, delete it", file=console.err)
+            current = False
+    else:
+        console.report(retry.diagnostics)
+        if retry.value is None:
+            return ExitCode.INVALID
+        files.append((beside, retry.value))
+    for file, text in files:
+        current = _write_generated(console, file, text, check=args.check) and current
+    return ExitCode.OK if current or not args.check else ExitCode.CHANGED
+
+
+def _write_generated(console: _Console, path: Path, text: str, *, check: bool) -> bool:
+    """Write ``text`` where it differs; whether the file was up to date."""
     before = path.read_text(encoding="utf-8") if path.is_file() else None
-    if before == generated.value:
+    if before == text:
         print(f"{path} is up to date", file=console.out)
-        return ExitCode.OK
+        return True
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(generated.value, encoding="utf-8", newline="\n")
+    path.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {path}", file=console.out)
-    if args.check:  # a pre-commit hook: the file changed, the commit stops for it to be added
+    if check:  # a pre-commit hook: the file changed, the commit stops for it to be added
         print(f"{path} was out of date: written anew, add it", file=console.err)
-        return ExitCode.CHANGED
-    return ExitCode.OK
+    return False
 
 
 def _status(console: _Console) -> ExitCode:
@@ -434,16 +462,17 @@ def _parser() -> argparse.ArgumentParser:
         help="with --graph: leave out the repositories that depend on none and that none depends on",
     )
     commands.add_parser("status", help="every checkout as it is on disk (no network)")
-    generate = commands.add_parser("generate", help="a CI workflow of a profile, from the recipe (offline)")
+    generate = commands.add_parser("generate", help="the CI workflow of a profile, and its retry one (offline)")
     generate.add_argument("target", choices=[t.value for t in Target], help="github: a GitHub Actions workflow")
     generate.add_argument("-p", "--profile", default=ALL.name, help=f"the profile it runs (default: {ALL.name})")
     generate.add_argument(
         "-o",
         "--output",
-        help="the file to write, - for the standard output (default: .github/workflows/<recipe>.yml in the project)",
+        help="the workflow's file, the retry one beside it as <file>-retry.yml; -: the workflow alone, on the standard"
+        " output (default: .github/workflows/<recipe>.yml in the project)",
     )
     generate.add_argument(
-        "--check", action="store_true", help=f"exit {ExitCode.CHANGED.value} when the file was out of date (a hook)"
+        "--check", action="store_true", help=f"exit {ExitCode.CHANGED.value} when a file was out of date (a hook)"
     )
     clean_area = commands.add_parser("clean", help="delete an area of the workspace: the plan first, then asked")
     clean_area.add_argument(

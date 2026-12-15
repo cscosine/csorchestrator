@@ -117,6 +117,9 @@ foundation    file system, git, hashing, processes
   into `downloads/` (`foundation.download`), every archive checked, then unpacked into `libs/<variant>/<package>`. The
   workflow step (`backends.github_release.provide_fragment`) is one for every variant, what each takes in its
   `CSORCHESTRATOR_PROVIDERS`.
+- The retry workflow (`backends.github_retry`, `Recipe.retry`): written by `generate github` beside the workflow,
+  plain bash and `gh`; its test runs the script against a stand-in of `gh`. This repository's own,
+  `smoke-github-retry.yml`, comes from the GitHub smoke's recipe and covers `ci.yml` too (`Retry.also`).
 - The system's packages (`domain.system`, apt only): `Repo.system(apt=, when=, use=)` as `SystemNeed`; its condition `On`
   is data, matched against the consumer's variant; with `Use.BUILD` in the manifest (`PackageSpec.system`). `resolve`
   collects those of the packages taken (`Resolution.system`). The step `system` (`domain.system_step`, Linux only) is the

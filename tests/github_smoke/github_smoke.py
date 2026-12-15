@@ -16,6 +16,7 @@ this repository's own ``csorchestrator-ci``::
 
 from csorchestrator.api.project import Project
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.backends.github_retry import Retry, WatchedWorkflow
 from csorchestrator.backends.github_workflow import FromTheProject, Triggers
 from csorchestrator.domain.package import Package
 from csorchestrator.domain.platform import Architecture, Compiler, CompilerVersion, Generator, Host, OsVersion
@@ -54,6 +55,9 @@ TRIGGERS = Triggers(
     schedule="35 19 * * 0",  # Sunday 20:35 CET, after csorchestrator's own weekly CI (20:15)
 )
 
+RETRY = Retry(also=(WatchedWorkflow(name="CI", file="ci.yml", gate="ci-ok"),))
+"""``smoke-github-retry.yml`` is the repository's: its CI, written by hand, has the same macOS runners."""
+
 
 def create_recipe() -> Recipe:
     p = Project("smoke-github", variants=VARIANTS, git=GIT, depth=1, version=VERSION)
@@ -61,4 +65,4 @@ def create_recipe() -> Recipe:
     eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
-    return p.recipe(triggers=TRIGGERS, csorchestrator=FromTheProject())
+    return p.recipe(triggers=TRIGGERS, retry=RETRY, csorchestrator=FromTheProject())

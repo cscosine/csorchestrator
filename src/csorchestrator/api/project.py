@@ -43,6 +43,7 @@ from typing import Protocol
 
 from csorchestrator.api.extension import Extension
 from csorchestrator.api.recipe import Recipe
+from csorchestrator.backends.github_retry import RETRIED, Retry
 from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.cscmake_build import BUILD_PREFIX, THE_PROJECT, BuildSource, FromCheckout
@@ -727,11 +728,13 @@ class Project:
         extensions: Sequence[Extension] = (),
         rules: Sequence[PlanRule] = (),
         triggers: Triggers = ON_DEMAND,
+        retry: Retry | None = RETRIED,
         csorchestrator: InstallFrom | None = None,
         free_disk_space: bool = False,
     ) -> Recipe:
-        """The recipe of the project: its steps, then ``steps`` written by hand; ``csorchestrator``: the one its
-        workflow installs (``Recipe.csorchestrator``); ``free_disk_space``: on its runners first, for a large build
+        """The recipe of the project: its steps, then ``steps`` written by hand; ``retry``: the workflow
+        that runs again the jobs GitHub had no runner for (``Recipe.retry``); ``csorchestrator``: the one its workflow
+        installs (``Recipe.csorchestrator``); ``free_disk_space``: on its runners first, for a large build
         (``Recipe.free_disk_space``)."""
         return Recipe(
             name=self.name,
@@ -740,6 +743,7 @@ class Project:
             extensions=tuple(extensions),
             rules=tuple(rules),
             triggers=triggers,
+            retry=retry,
             csorchestrator=csorchestrator,
             free_disk_space=free_disk_space,
             published=self.published(),
