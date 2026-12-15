@@ -26,6 +26,7 @@ from typing import Any, assert_never
 from csorchestrator.ci.archive import extract
 from csorchestrator.ci.mesa import GALLIUM, OPENGL, fetch
 from csorchestrator.ci.smoke import SmokeRun, file_written, opengl, output_has
+from csorchestrator.ci.software_work import this_host
 from csorchestrator.ci.system_work import install, install_command, installed, missing
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.platform import Host
@@ -102,10 +103,6 @@ class _Ready:
     checks: tuple[tuple[AnyAssessor, Check], ...]
     screen: tuple[str, ...]
     mesa: Path | None
-
-
-def this_host() -> Host:
-    return {"win32": Host.WINDOWS, "darwin": Host.MACOS}.get(sys.platform, Host.LINUX)
 
 
 def make_smoke(work: SmokeWork, token: CancellationToken, say: Say) -> Result[None]:

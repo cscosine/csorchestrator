@@ -31,7 +31,7 @@ from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.scope import COMMON, PerVariant, Variant
 from csorchestrator.domain.step import Step
-from csorchestrator.domain.system import On, SystemNeed
+from csorchestrator.domain.system import On, Scripts, SystemNeed, SystemSoftware
 from csorchestrator.domain.system_step import SystemStep
 from csorchestrator.toolbox import cscmake
 from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
@@ -534,17 +534,34 @@ def test_the_system_packages_of_a_repository() -> None:
     core.system(apt=["libomp-dev"], when=On(compiler=Compiler.CLANG)).system(apt=["gperf"], use=Use.BUILD_ONLY)
     core.system(apt=["xvfb"], use=Use.TEST)
     by_variant = {s.variant: s for s in p.steps() if isinstance(s, SystemStep)}
-    names = {v: [n.name for n in s.own] for v, s in by_variant.items()}
+    names = {v: [n.name for n in s.own.apt] for v, s in by_variant.items()}
     assert names == {LINUX: ["gperf", "xvfb"], clang: ["libomp-dev", "gperf", "xvfb"]}
     needs = {b.scope: b.needs for b in _builds(p.steps())}
     assert "system" in needs[PerVariant(clang)] and "system" not in needs[PerVariant(MAC)]
     assert p.published()[0].system == (SystemNeed(("libomp-dev",), On(compiler=Compiler.CLANG)),)
     core.depends_on(p.provider("tpbl", version="1.0.0")["fmt"], use=Use.BUILD_ONLY)
     assert p.published()[0].uses == ()
-    assert [s.id for s in p.steps()][:3] == ["system", "system", "csCMake"]  # before the checkouts
+    assert [s.id for s in p.steps()][:4] == ["system", "system", "system", "csCMake"]  # before the checkouts
+    # with a provider in every variant: what its packages need is in its manifest
     for wrong in ([], ["vim-"], "libomp-dev"):
         with pytest.raises(ProjectError, match="system"):
             core.system(apt=wrong)
+
+
+def test_the_software_of_a_repository() -> None:
+    """In every variant of a system it has scripts for, in the order said, and released as it is written."""
+    cuda = SystemSoftware("CUDA", "13.3.1", linux=Scripts("true", "x"), windows=Scripts("exit 0", "y"))
+    cudnn = SystemSoftware("cuDNN", "9.24.0", linux=Scripts("true", "x"))
+    p = _project(variants=(LINUX, MAC))
+    opencv = p.repo("opencv", ref="main").build(CsCMake(RELEASE)).publish().system(software=[cuda, cudnn])
+    (step,) = [s for s in p.steps() if isinstance(s, SystemStep)]
+    assert step.variant == LINUX and [s.title for s in step.own.software] == ["CUDA 13.3.1", "cuDNN 9.24.0"]
+    assert {s.by for s in step.own.software} == {"opencv"}
+    assert p.published()[0].system == (SystemNeed(software=(cuda, cudnn)),)
+    none, empty = SystemSoftware("CUDA", "13.3.1"), SystemSoftware("CUDA", "1", linux=Scripts("", "x"))
+    for wrong in ([], cuda, [none], [empty], [SystemSoftware("a b", "1", linux=Scripts("x", "y"))]):
+        with pytest.raises(ProjectError, match="system"):
+            opencv.system(software=wrong)  # type: ignore[arg-type]
 
 
 def test_the_version_is_the_final_one() -> None:

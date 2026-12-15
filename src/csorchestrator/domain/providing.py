@@ -32,7 +32,7 @@ from csorchestrator.domain.platform import Difference, most_compatible
 from csorchestrator.domain.release import Manifest, PackageBuilt, platform_data, platform_from_data, release_tag
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
-from csorchestrator.domain.system import SystemPackage, each_once, needed_by
+from csorchestrator.domain.system import Needed, needed_by
 from csorchestrator.domain.workspace import Area
 
 THE_RECIPE = "the recipe"
@@ -224,7 +224,7 @@ class Resolution:
 
     providers: tuple[Picked, ...]
     packages: tuple[Unpack, ...]
-    system: tuple[SystemPackage, ...] = ()
+    system: Needed = Needed()
 
 
 ReadManifest = Callable[[str, str], Result[Manifest]]
@@ -260,7 +260,7 @@ class _Chain:
         self._manifests: dict[str, Manifest] = {}  # those read with a variant fitting
         self._owner: dict[str, str] = {}  # package: its provider
         self._packages: list[Unpack] = []
-        self._system: list[SystemPackage] = []
+        self._system = Needed()
         self._notes: list[Diagnostic] = []  # the variants not the consumer's own
 
     def resolve(self) -> Result[Resolution]:
@@ -283,7 +283,7 @@ class _Chain:
         ]
         if self._problems:
             return Result.failure(self._problems)
-        resolution = Resolution(tuple(self._picked.values()), tuple(self._packages), each_once(self._system))
+        resolution = Resolution(tuple(self._picked.values()), tuple(self._packages), self._system)
         return Result.success(resolution, [*self._notes, *warnings])
 
     def _error(self, code: ProvidingCode, message: str, hint: str | None = None) -> None:

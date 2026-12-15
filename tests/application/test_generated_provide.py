@@ -39,7 +39,7 @@ def test_the_packages_of_a_generated_workflow(release: Path, tmp_path: Path, mon
         "Set up Python",
         "Install csorchestrator (next)",
         "Download packages of libs 1.2.0",  # before the builds that use them
-        "Install system packages",
+        "Install what the builds need of the system",
         "core: configure debug (single-config)",
         "core: build debug",
         "core: install debug",

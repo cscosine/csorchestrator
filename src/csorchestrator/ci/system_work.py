@@ -1,20 +1,31 @@
-"""The packages of the system a variant needs, from plain values: on a developer's machine looked for (``missing``, the
-system step of ``backends.local_system``), on a runner installed (``csorchestrator-ci system``)."""
+"""What a variant needs of the system, from plain values: on a developer's machine looked for (the system step of
+``backends.local_system``), on a runner installed (``csorchestrator-ci system``): the packages here, the
+software with its own scripts in ``ci.software_work``."""
 
 import json
 import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePath
-from typing import assert_never
+from typing import Any, assert_never
 
+from csorchestrator.ci.software_work import clashes, install_software
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.system import SystemPackage, each_once, packages_from_data, system_file
+from csorchestrator.domain.system import (
+    Needed,
+    NeededSoftware,
+    SystemPackage,
+    each_once,
+    needed_from_data,
+    needed_software_data,
+    needed_software_from_data,
+    system_file,
+)
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.process import Exited, Stopped, run_process
 from csorchestrator.foundation.stream import Stream
@@ -34,26 +45,48 @@ class SystemCode(StrEnum):
 
 @dataclass(frozen=True, kw_only=True)
 class SystemWork:
-    """The packages ``apt`` of the project and those of its providers in ``workspace``, for ``variant``."""
+    """The packages ``apt`` and the ``software`` of the project, and what its providers in ``workspace`` need, for
+    ``variant``."""
 
     variant: str
     workspace: PurePath
     apt: tuple[str, ...] = ()
+    software: tuple[NeededSoftware, ...] = ()
 
 
-def of_providers(workspace: Path, variant: str) -> Result[tuple[SystemPackage, ...]]:
-    """What the providers' packages of ``variant`` need (``csorchestrator-ci provide`` wrote it); no file: none."""
+def of_providers(workspace: Path, variant: str) -> Result[Needed]:
+    """What the providers' packages of ``variant`` need (``csorchestrator-ci provide`` wrote it); no file: nothing."""
     file = workspace / system_file(variant)
     if not file.is_file():
-        return Result.success(())
+        return Result.success(Needed())
     try:
-        packages = packages_from_data(json.loads(file.read_text(encoding="utf-8")))
+        needed = needed_from_data(json.loads(file.read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        packages = None
-    if packages is None:
+        needed = None
+    if needed is None:
         message = f"cannot read what the providers' packages need of the system: {file}"
         return Result.failure([Diagnostic.error(SystemCode.DATA, message, hint="run the providers' step again")])
-    return Result.success(packages)
+    return Result.success(needed)
+
+
+def software_data(needed: Mapping[str, Sequence[NeededSoftware]]) -> list[dict[str, Any]]:
+    """The project's own software of each variant, as plain JSON data: each once, with the variants it is for."""
+    variants: dict[NeededSoftware, list[str]] = {}
+    for variant, software in needed.items():
+        for found in software:
+            variants.setdefault(found, []).append(variant)
+    return [{"variants": names, **needed_software_data(found)} for found, names in variants.items()]
+
+
+def software_of(data: Any, variant: str) -> Result[tuple[NeededSoftware, ...]]:
+    """That of ``variant``, from ``software_data``."""
+    try:
+        found = [needed_software_from_data(entry) for entry in data if variant in entry["variants"]]
+    except (KeyError, TypeError):
+        found = [None]
+    if None in found:
+        return Result.failure([Diagnostic.error(SystemCode.DATA, "not the software a project needs, with its scripts")])
+    return Result.success(tuple(f for f in found if f is not None))
 
 
 def installed() -> frozenset[str] | None:
@@ -88,18 +121,24 @@ def missing(packages: Sequence[SystemPackage], there: frozenset[str]) -> tuple[S
 
 
 def make_system(work: SystemWork, token: CancellationToken, say: Callable[[str], object]) -> Result[None]:
-    """On a runner: what is not there installed, with ``sudo``."""
+    """On a runner: what is not there installed. The providers' software first: the project's own may be built on it."""
     chain = of_providers(Path(work.workspace), work.variant)
     if chain.value is None:
         return Result.failure(chain.errors)
-    packages = each_once((*(SystemPackage(name, THE_PROJECT) for name in work.apt), *chain.value))
+    needed = Needed(tuple(SystemPackage(name, THE_PROJECT) for name in work.apt)) + chain.value
+    needed += Needed(software=work.software)
+    problems = clashes(needed)
+    if problems:
+        return Result.failure(problems)
+    packages = needed.apt
     wanted = missing(packages, installed() or frozenset()) if packages else ()
     for package in packages:
         say(f"{package.describe()}: {'to install' if package in wanted else 'there'}")
     if not wanted:
         say("no system package to install")
-        return Result.success(None)
-    return install(wanted, token, say)
+    elif not (done := install(wanted, token, say)).ok:
+        return done
+    return install_software(needed.software, token, say)
 
 
 def install(wanted: Sequence[SystemPackage], token: CancellationToken, say: Callable[[str], object]) -> Result[None]:

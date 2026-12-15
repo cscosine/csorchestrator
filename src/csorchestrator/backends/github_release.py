@@ -33,10 +33,10 @@ from csorchestrator.backends.github import (
     on_runner,
 )
 from csorchestrator.backends.release_steps import Places, deployment_work, package_work, record_work, release_work
-from csorchestrator.ci.command_line import PROVIDERS, Work, words
+from csorchestrator.ci.command_line import PROVIDERS, SOFTWARE, Work, words
 from csorchestrator.ci.promote_work import PromoteWork, StampWork
 from csorchestrator.ci.provide_work import ProvideWork
-from csorchestrator.ci.system_work import SystemWork
+from csorchestrator.ci.system_work import SystemWork, software_data
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.package import Package
@@ -235,11 +235,15 @@ def system_fragment(step: SystemStep, context: GitHubContext) -> Result[None]:
 
 
 def _install_system(step: SystemStep, context: GitHubContext) -> None:
-    """One step for every Linux variant: the packages of its own repositories in its matrix entry."""
+    """One step for every variant: the packages of its own repositories in its matrix entry; their software, each with
+    the variants it is for, in the step's environment."""
     assert step.variant is not None
     command = shlex.join(words(SystemWork(variant=step.variant.name, workspace=WORKSPACE)))
-    if any(isinstance(e.step, SystemStep) and e.step.own for e in context.info.plan.entries):
+    steps = [e.step for e in context.info.plan.entries if isinstance(e.step, SystemStep)]
+    if any(s.own.apt for s in steps):
         command += f" --apt {matrix_field(APT)}"  # not quoted: several names, or none
-    own = " ".join(dict.fromkeys(p.name for p in step.own))
-    run = {"name": "Install system packages", "shell": "bash", "run": command}
+    own = " ".join(dict.fromkeys(p.name for p in step.own.apt))
+    software = software_data({s.variant.name: s.own.software for s in steps if s.variant is not None})
+    env = {"env": {SOFTWARE: json.dumps(software, indent=2) + "\n"}} if software else {}
+    run = {"name": "Install what the builds need of the system", "shell": "bash", **env, "run": command}
     context.add(run, needs=NEEDS, matrix={SYSTEM: "true", **({APT: own} if own else {})})

@@ -23,7 +23,7 @@ from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.release import manifest_data, manifest_file_name
 from csorchestrator.domain.scope import PerVariant, Variant
-from csorchestrator.domain.system import On, SystemNeed, SystemPackage, system_file
+from csorchestrator.domain.system import Needed, On, SystemNeed, SystemPackage, system_file
 from csorchestrator.domain.system_step import SystemStep
 from csorchestrator.toolbox.cscmake import DEBUG, CsCMake
 from tests.application.test_generated_release import _generate
@@ -62,7 +62,7 @@ def _needs(workspace: Path, variant: Variant, text: str) -> None:
 
 
 def _step(variant: Variant, *own: SystemPackage) -> SystemStep:
-    return SystemStep(id="system", scope=PerVariant(variant), own=own)
+    return SystemStep(id="system", scope=PerVariant(variant), own=Needed(own))
 
 
 @POSIX
@@ -102,7 +102,7 @@ def test_what_is_there_or_not_needed(tmp_path: Path, monkeypatch: pytest.MonkeyP
     events = _execute(tmp_path / "ws", (_step(LINUX), _step(CLANG, OMP)), ALL)
     assert isinstance(events[-1], RunFinished) and events[-1].status is Status.SUCCESS
     lines = [e.line for e in events if isinstance(e, StepOutput)]
-    assert lines == ["no system package needed", "libomp-dev (csCore): there"]
+    assert lines == ["nothing needed of the system", "libomp-dev (csCore): there"]
 
 
 @POSIX
@@ -146,7 +146,11 @@ def test_the_step_of_a_generated_workflow(tmp_path: Path) -> None:
     core.system(apt=["libomp-dev", "g++"], when=On(compiler=Compiler.CLANG))
     generated = _generate(tmp_path, p.recipe(csorchestrator=FromGit("next")), "1.0.0.dev0")
     assert generated.value is not None, generated.diagnostics
-    (step,) = [s for s in generated.value.split("\n      - ") if s.startswith("name: Install system packages")]
+    (step,) = [
+        s
+        for s in generated.value.split("\n      - ")
+        if s.startswith("name: Install what the builds need of the system")
+    ]
     assert "if:" not in step
     command = "csorchestrator-ci system --variant ${{ matrix.variant }} --workspace _csw --apt ${{ matrix.apt }}"
     assert command in step

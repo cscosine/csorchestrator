@@ -17,6 +17,7 @@ ALLOWED = {
     "csorchestrator.ci.release_work",
     "csorchestrator.ci.smoke",
     "csorchestrator.ci.smoke_work",
+    "csorchestrator.ci.software_work",
     "csorchestrator.ci.system_work",
     "csorchestrator.domain",
     "csorchestrator.domain.configuration",

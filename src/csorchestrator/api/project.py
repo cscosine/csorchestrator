@@ -72,7 +72,7 @@ from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.smoke import TIMEOUT, AnyAssessor, Requires, SmokeTest, combined, flat, problem_of
 from csorchestrator.domain.smoke_step import SmokeStep, smoke_id
 from csorchestrator.domain.step import Step
-from csorchestrator.domain.system import ANY, On, SystemNeed, each_once, is_apt_name, needed_by
+from csorchestrator.domain.system import ANY, Needed, On, SystemNeed, SystemSoftware, is_apt_name, needed_by
 from csorchestrator.domain.system_step import SYSTEM_ID, SystemStep
 from csorchestrator.domain.workspace import CSCMAKE, Area
 from csorchestrator.foundation.git import web_url
@@ -310,20 +310,32 @@ class Repo:
                 )
             self._provided.setdefault((provider.name, package), use)
 
-    def system(self, *, apt: Sequence[str], when: On = ANY, use: Use = Use.BUILD) -> "Repo":
-        """Packages of Ubuntu its builds need (``apt``, their exact names), there before the builds: installed on a
-        runner; looked for on a developer's machine before anything else runs, the command to install what is missing
-        said. ``when``: for the builds it matches only, ``On(compiler=Compiler.CLANG)``. ``use``: its consumers need
-        them too (the default: a library it links, what it runs with), recorded in the release; or not
-        (``Use.BUILD_ONLY``, ``Use.TEST``). One call per use and condition."""
-        if isinstance(apt, str) or not apt:
-            raise ProjectError(f"{self.name}: system(apt=[...]): a list of packages")
+    def system(
+        self,
+        *,
+        apt: Sequence[str] = (),
+        software: Sequence[SystemSoftware] = (),
+        when: On = ANY,
+        use: Use = Use.BUILD,
+    ) -> "Repo":
+        """What its builds need of the system, there before them: packages of Ubuntu (``apt``, their exact names), and
+        ``software`` with the project's own scripts, in the order it is installed (``SystemSoftware``: for what no
+        package manager gives at the version needed). Installed on a runner; looked for on a developer's machine
+        before anything else runs, the command to install what is missing said. ``when``: for the builds it matches
+        only, ``On(compiler=Compiler.CLANG)``. ``use``: its consumers need it too (the default: a library it links,
+        what it runs with), recorded in the release; or not (``Use.BUILD_ONLY``, ``Use.TEST``). One call per use and
+        condition."""
+        if isinstance(apt, str) or isinstance(software, SystemSoftware) or not (apt or software):
+            raise ProjectError(f"{self.name}: system(apt=[...], software=[...]): a list of packages, or of software")
         if use is Use.SOURCE:
             raise ProjectError(f"{self.name}: system(use=Use.SOURCE): packages have no sources here")
         wrong = [name for name in apt if not is_apt_name(name)]
         if wrong:
             raise ProjectError(f"{self.name}: system: {wrong[0]!r} is not a name of an apt package")
-        self._system.append((SystemNeed(tuple(dict.fromkeys(apt)), when), use))
+        problem = next((found for s in software if (found := s.problem()) is not None), None)
+        if problem is not None:
+            raise ProjectError(f"{self.name}: system: {problem}")
+        self._system.append((SystemNeed(tuple(dict.fromkeys(apt)), when, tuple(software)), use))
         return self
 
     def _needs(self) -> tuple[str, ...]:
@@ -606,20 +618,19 @@ class Project:
         return steps
 
     def _system_steps(self) -> list[SystemStep]:
-        """Per Linux variant, what the repositories need of the system for it; a project with providers has the step
-        anyway: what their packages need is in their manifests."""
+        """Per variant, what the repositories need of the system for it; a project with providers has the step anyway:
+        what their packages need is in their manifests."""
         steps = []
         for variant in self._variants:
-            own = each_once(
-                p for r in self._repos for p in needed_by((need for need, _ in r._system), variant.platform, r.name)
-            )
-            linux = variant.platform is not None and variant.platform.host is Host.LINUX
-            if not own and not (self._providers and linux):
+            own = Needed()
+            for repo in self._repos:
+                own += needed_by((need for need, _ in repo._system), variant.platform, repo.name)
+            if not own and not self._providers:
                 continue
             steps.append(
                 SystemStep(
                     id=SYSTEM_ID,
-                    title="system packages",
+                    title="what the system has",
                     scope=PerVariant(variant),
                     tags=frozenset({ProjectTag.PROVIDE}),
                     own=own,

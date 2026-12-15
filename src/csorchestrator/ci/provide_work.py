@@ -25,7 +25,7 @@ from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import Unpack, Wanted, download_folder, libs_folder, release_url, resolve
 from csorchestrator.domain.release import Manifest, candidate_of, manifest_file_name, manifest_from_data
 from csorchestrator.domain.result import Result
-from csorchestrator.domain.system import SystemPackage, packages_data, system_file
+from csorchestrator.domain.system import Needed, needed_data, system_file
 from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.download import Downloaded, DownloadFailed, NotThere, download
 from csorchestrator.foundation.process import Stopped
@@ -75,9 +75,7 @@ _DOWNLOADING = threading.Lock()
 """The variants' steps run at the same time and share the downloads (a manifest, the headers): one at a time."""
 
 
-def system_needs(
-    work: ProvideWork, token: CancellationToken, say: Callable[[str], object]
-) -> Result[tuple[SystemPackage, ...]]:
+def system_needs(work: ProvideWork, token: CancellationToken, say: Callable[[str], object]) -> Result[Needed]:
     """What the packages of ``work`` need of the system: from the manifests alone, no archive downloaded."""
     doing = _Doing(work, token, say)
     resolved = resolve(work.wanted, lambda name, version: _manifest(doing, name, version))
@@ -136,7 +134,7 @@ def make_provide(work: ProvideWork, token: CancellationToken, say: Callable[[str
     file = doing.workspace / system_file(work.wanted.variant.name)
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(json.dumps(packages_data(chain.system), indent=2) + "\n", encoding="utf-8")
+        file.write_text(json.dumps(needed_data(chain.system), indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         return Result.failure([Diagnostic.error(ProvideCode.WRITE, f"cannot write {file}: {e}")])
     return Result.success(None, warnings)

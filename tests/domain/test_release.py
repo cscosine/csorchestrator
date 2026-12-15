@@ -29,7 +29,7 @@ from csorchestrator.domain.release import (
     record_data,
     record_from_data,
 )
-from csorchestrator.domain.system import On, SystemNeed
+from csorchestrator.domain.system import On, Scripts, SystemNeed, SystemSoftware, needed_by
 from csorchestrator.toolbox import cscmake
 
 LINUX_VARIANT = cscmake.variant(
@@ -214,14 +214,51 @@ def test_the_builds_something_is_for() -> None:
         (compiler, version)
         for compiler in (Compiler.GCC, Compiler.CLANG)
         for version in (OsVersion.UBUNTU_22_04, OsVersion.UBUNTU_24_04, OsVersion.UBUNTU_26_04)
-        if SystemNeed(("x",), both).applies(
-            cscmake.variant(Host.LINUX, version, Architecture.X64, compiler, Generator.NINJA).platform
+        if needed_by(
+            [SystemNeed(("x",), both)],
+            cscmake.variant(Host.LINUX, version, Architecture.X64, compiler, Generator.NINJA).platform,
+            "app",
         )
     }
     assert found == {(Compiler.CLANG, v) for v in old_or_new}
     assert On(compiler=Compiler.CLANG) == On(compiler=(Compiler.CLANG,))
     mac = cscmake.variant(Host.MACOS, OsVersion.MACOS_15, Architecture.ARM64, Compiler.APPLE_CLANG, Generator.XCODE)
-    assert not SystemNeed(("x",)).applies(mac.platform)  # apt is Ubuntu's
+    assert not needed_by([SystemNeed(("x",))], mac.platform, "app")  # apt is Ubuntu's
+
+
+CUDA = SystemSoftware(
+    "CUDA", "13.3.1", linux=Scripts("a=1\n\ntest $a = 1\n", "sudo x"), windows=Scripts("Test-Path x", "y")
+)
+
+
+def test_the_software_a_package_needs_is_in_the_manifest() -> None:
+    """Its scripts as lines, of every system; one this csorchestrator cannot run is refused."""
+    needs = (SystemNeed(("g++",), software=(CUDA,)), SystemNeed(when=On(compiler=Compiler.CLANG), software=(CUDA,)))
+    core = Published("core", Package.BINARIES, system=needs)
+    expected = expected_release("fw", "1.0.0", (core,), (LINUX_VARIANT,), {}).value
+    assert expected is not None
+    data = json.loads(json.dumps(expected_data(expected)))
+    first, second = data["packages"]["core"]["system"]
+    assert first["apt"] == ["g++"] and "apt" not in second
+    (said,) = first["software"]
+    assert said["scripts"]["linux"] == {"check": ["a=1", "", "test $a = 1"], "install": ["sudo x"]}
+    read = expected_from_data(data).value
+    assert read is not None and [n.when for n in read.packages["core"].system] == [n.when for n in needs]
+    assert expected_data(read) == expected_data(expected)
+    mistakes: tuple[dict[str, object], ...] = (
+        {"name": "../x"},
+        {"version": "1 2"},
+        {"scripts": {}},
+        {"scripts": {"linux": {"check": ["x"]}}},
+        {"scripts": {"linux": {"check": "x", "install": "y"}}},
+        {"scripts": {"linux": {"check": [" "], "install": ["y"]}}},
+        {"scripts": {"beos": {"check": ["x"], "install": ["y"]}}},
+    )
+    for wrong in mistakes:
+        data["packages"]["core"]["system"] = [{"software": [{**said, **wrong}]}]
+        assert _codes(expected_from_data(data)) == [ReleaseCode.DATA], wrong
+    data["packages"]["core"]["system"] = [{"software": "CUDA"}]
+    assert _codes(expected_from_data(data)) == [ReleaseCode.DATA]
 
 
 def test_a_packages_file_beside_its_archive() -> None:

@@ -45,7 +45,15 @@ from csorchestrator.domain.platform import (
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
-from csorchestrator.domain.system import On, OnField, SystemNeed, is_apt_name
+from csorchestrator.domain.system import (
+    On,
+    OnField,
+    SystemNeed,
+    SystemSoftware,
+    is_apt_name,
+    scripts_data,
+    scripts_from_data,
+)
 
 RELEASE_SCHEMA = "csorchestrator-release/1"
 RECORD_SCHEMA = "csorchestrator-record/1"
@@ -595,7 +603,16 @@ def expected_data(expected: Expected) -> dict[str, Any]:
 
 def _need_data(need: SystemNeed) -> dict[str, Any]:
     when = {field.value: [v.value for v in values] for field, values in need.when.values().items()}
-    return {"apt": list(need.apt), **({"when": when} if when else {})}
+    return {
+        **({"apt": list(need.apt)} if need.apt or not need.software else {}),
+        **({"software": [_software_data(s) for s in need.software]} if need.software else {}),
+        **({"when": when} if when else {}),
+    }
+
+
+def _software_data(software: SystemSoftware) -> dict[str, Any]:
+    on = {host.value: scripts_data(scripts) for host in Host if (scripts := software.on(host)) is not None}
+    return {"name": software.name, "version": software.version, "scripts": on}
 
 
 def manifest_data(manifest: Manifest) -> dict[str, Any]:
@@ -828,12 +845,36 @@ def _system(data: Mapping[str, Any]) -> tuple[SystemNeed, ...]:
         raise _FormatError("system is not a list")
     needs = []
     for need in (_mapping(n, "a system need") for n in value):
-        apt = _texts(need, "apt")
+        software = need.get("software", [])
+        if not isinstance(software, list):
+            raise _FormatError("system: software is not a list")
+        apt = _texts(need, "apt") if "apt" in need or not software else ()
         wrong = next((name for name in apt if not is_apt_name(name)), None)
         if wrong is not None:
             raise _FormatError(f"system: {wrong!r} is not a name of an apt package")
-        needs.append(SystemNeed(apt, _on(_mapping(need.get("when", {}), "when"))))
+        when = _on(_mapping(need.get("when", {}), "when"))
+        needs.append(SystemNeed(apt, when, tuple(_software(_mapping(s, "a software")) for s in software)))
     return tuple(needs)
+
+
+def _software(data: Mapping[str, Any]) -> SystemSoftware:
+    found = {}
+    for host, scripts in _mappings(data, "scripts").items():
+        read = scripts_from_data(scripts)
+        if read is None:
+            raise _FormatError(f"system: scripts.{host}: not a check and an install, each a list of lines")
+        found[_enum(Host, host)] = read
+    software = SystemSoftware(
+        _text(data, "name"),
+        _text(data, "version"),
+        linux=found.get(Host.LINUX),
+        windows=found.get(Host.WINDOWS),
+        macos=found.get(Host.MACOS),
+    )
+    problem = software.problem()
+    if problem is not None:
+        raise _FormatError(f"system: {problem}")
+    return software
 
 
 def _on(when: Mapping[str, Any]) -> On:

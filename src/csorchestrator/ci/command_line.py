@@ -2,7 +2,7 @@
 generated workflow holds the whole command: the recipe is not read on the runner.
 
     csorchestrator-ci provide --variant <id> --workspace _csw --providers <JSON>
-    csorchestrator-ci system --variant <id> --workspace _csw --apt libomp-dev ...
+    csorchestrator-ci system --variant <id> --workspace _csw --apt libomp-dev ... --software <JSON>
     csorchestrator-ci quality --repo fmt --variant <id> --source _csw/src/fmt --checks tidy sanitize ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci deployment --project libs --version 1.2.0 --repo app --name app ...
@@ -38,7 +38,7 @@ from csorchestrator.ci.release_work import (
     make_release,
 )
 from csorchestrator.ci.smoke_work import SmokeWork, make_smoke
-from csorchestrator.ci.system_work import SystemWork, make_system
+from csorchestrator.ci.system_work import SystemWork, make_system, software_data, software_of
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.package import Deployment
@@ -57,6 +57,8 @@ SMOKE, COMMAND, ANY = "smoke", "--", "any"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
+SOFTWARE = "CSORCHESTRATOR_SOFTWARE"
+"""As ``PROVIDERS``, for ``--software``."""
 SUMMARY, ON_GITHUB = "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS"
 """GitHub's environment variables: the file of the job's summary; ``true`` on a runner."""
 Work = (
@@ -83,6 +85,8 @@ def words(work: Work) -> list[str]:
             found = [SYSTEM, "--variant", work.variant, "--workspace", str(work.workspace)]
             if work.apt:
                 found += ["--apt", *work.apt]
+            if work.software:
+                found += ["--software", json.dumps(software_data({work.variant: work.software}))]
         case QualityWork():
             found = [QUALITY, "--repo", work.repo, "--variant", work.variant]
             found += ["--source", str(work.source), "--build", str(work.build)]
@@ -173,10 +177,12 @@ def _parser() -> argparse.ArgumentParser:
     provide.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
     said = f"what each variant takes (default: {PROVIDERS} of the environment)"
     provide.add_argument("--providers", default=os.environ.get(PROVIDERS), metavar="JSON", help=said)
-    system = commands.add_parser(SYSTEM, help="install the system packages of a variant, its providers' too (sudo)")
+    system = commands.add_parser(SYSTEM, help="install what a variant needs of the system, its providers' too (sudo)")
     system.add_argument("--variant", required=True)
     system.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
     system.add_argument("--apt", nargs="*", default=[], metavar="PACKAGE", help="the project's own")
+    said = f"the project's own software, with its scripts (default: {SOFTWARE} of the environment, or none)"
+    system.add_argument("--software", default=os.environ.get(SOFTWARE), metavar="JSON", help=said)
     quality = commands.add_parser(QUALITY, help="the quality checks of a built repository")
     quality.add_argument("--repo", required=True)
     quality.add_argument("--variant", required=True)
@@ -306,7 +312,12 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
             return Result.failure(wanted.diagnostics)
         return Result.success(ProvideWork(wanted=wanted.value, workspace=args.workspace))
     if args.command == SYSTEM:
-        return Result.success(SystemWork(variant=args.variant, workspace=args.workspace, apt=tuple(args.apt)))
+        software = software_of(json.loads(args.software) if args.software else [], args.variant)
+        if software.value is None:
+            return Result.failure(software.diagnostics)
+        return Result.success(
+            SystemWork(variant=args.variant, workspace=args.workspace, apt=tuple(args.apt), software=software.value)
+        )
     if args.command == QUALITY:
         return Result.success(
             QualityWork(

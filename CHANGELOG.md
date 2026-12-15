@@ -625,6 +625,17 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   hints and the last 30 lines of its output, the warnings, the table of the steps. `run --markdown FILE` writes it when
   the run ends, however it ends; `runs show [ID] --markdown` prints that of a saved run; in the GUI, the Report menu,
   in File and beside the run picker: "Copy as Markdown", "Save as Markdown…", for the run shown.
+- Software of the system no package manager gives at the version needed (CUDA), with the project's own scripts:
+  `repo.system(software=[SystemSoftware("CUDA", "13.3.1", linux=Scripts(check=..., install=...), windows=Scripts(...))])`
+  (`csorchestrator.domain.system`), with `when=` and `use=` as for `apt`. Bash on Linux and macOS, PowerShell on Windows.
+  The check ends with 0 when that very version is there, and its last line says what it found.
+  - On a runner: checked, installed when it is not there, checked again; tried three times, as downloads fail.
+  - On a developer's machine: only checked, before anything else runs. What is missing is said with what was found, and
+    the install script is written in `<workspace>/.csorchestrator/system/`, with the command to run it.
+  - In the release's manifest, so its consumers check and install the same. Two versions of one software in a build are
+    an error. Releases made before are read as they are.
+  - The step `system` is in every variant of a project with providers, Windows and macOS too; in a generated workflow it
+    is `Install what the builds need of the system`: regenerate the workflow.
 
 ## v0.1.5 (2026-12-02)
 

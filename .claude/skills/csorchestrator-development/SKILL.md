@@ -120,13 +120,16 @@ foundation    file system, git, hashing, processes
 - The retry workflow (`backends.github_retry`, `Recipe.retry`): written by `generate github` beside the workflow,
   plain bash and `gh`; its test runs the script against a stand-in of `gh`. This repository's own,
   `smoke-github-retry.yml`, comes from the GitHub smoke's recipe and covers `ci.yml` too (`Retry.also`).
-- The system's packages (`domain.system`, apt only): `Repo.system(apt=, when=, use=)` as `SystemNeed`; its condition `On`
-  is data, matched against the consumer's variant; with `Use.BUILD` in the manifest (`PackageSpec.system`). `resolve`
-  collects those of the packages taken (`Resolution.system`). The step `system` (`domain.system_step`, Linux only) is the
-  first of the plan: locally it looks and never installs (`backends.local_system`; the providers' manifests only,
-  `provide_work.system_needs`; one command for every variant of the run). On a runner `csorchestrator-ci provide` writes
-  them in `libs/<variant>/.csOrchestratorSystem` and `csorchestrator-ci system` (`ci.system_work`), right after, installs
-  them.
+- What a build needs of the system (`domain.system`): `Repo.system(apt=, software=, when=, use=)` as `SystemNeed`; its
+  condition `On` is data, matched against the consumer's variant; with `Use.BUILD` in the manifest
+  (`PackageSpec.system`). `needed_by` makes it a `Needed` for one platform, `resolve` adds up those of the packages taken
+  (`Resolution.system`). The step `system` (`domain.system_step`) is the first of the plan: locally it looks and never
+  installs (`backends.local_system`; the providers' manifests only, `provide_work.system_needs`; every variant of the
+  run at once). On a runner `csorchestrator-ci provide` writes what the providers need in
+  `libs/<variant>/.csOrchestratorSystem` and `csorchestrator-ci system` (`ci.system_work`), right after, installs it.
+  `SystemSoftware` is for what apt does not have at the version needed: two scripts of the project per system, a check and
+  an install (`ci.software_work`: the check again is what says the install worked; tried again with waits).
+  csorchestrator knows no software by name: CUDA's scripts are in the recipe of the project that needs it.
 - The quality checks (`domain.quality`: `Check`, csCMake's presets of each, the variants that can): asked of the builder
   (`Builder.checks`), compiled to a `QualityStep` per repository in every variant that can, `in_workflow` in the one a
   generated workflow checks. The kind is `on_request`: `AllSteps` leaves it out, `Profile.for_workflow` puts it back.

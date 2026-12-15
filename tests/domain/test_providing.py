@@ -21,7 +21,14 @@ from csorchestrator.domain.providing import (
 from csorchestrator.domain.release import Built, Manifest, PackageBuilt, Record, Where, expected_release
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.scope import Variant
-from csorchestrator.domain.system import On, SystemNeed, SystemPackage
+from csorchestrator.domain.system import (
+    NeededSoftware,
+    On,
+    Scripts,
+    SystemNeed,
+    SystemPackage,
+    SystemSoftware,
+)
 from csorchestrator.toolbox import cscmake
 
 GCC = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
@@ -180,12 +187,27 @@ def test_what_the_packages_taken_need_of_the_system() -> None:
     fw = _manifest("fw", "0.1.0", (core, vis), (GCC,), {"qt": "6.11.1"})
     request = ProviderRequest("fw", "0.1.0", ("vis",))
     clang = _resolved(_step(request), fw, qt).system  # built with gcc, used with clang
-    assert clang == (
+    assert clang.apt == (
         SystemPackage("libomp-dev", "core of fw 0.1.0"),
         SystemPackage("libxcb-cursor0", "qt6 of qt 6.11.1"),
     )
     gcc = _resolved(_step(request, variant=GCC), fw, qt).system
-    assert [p.describe() for p in gcc] == ["libxcb-cursor0 (qt6 of qt 6.11.1)", "libomp-dev (qt6 of qt 6.11.1)"]
+    assert [p.describe() for p in gcc.apt] == ["libxcb-cursor0 (qt6 of qt 6.11.1)", "libomp-dev (qt6 of qt 6.11.1)"]
+
+
+def test_the_software_the_packages_taken_need() -> None:
+    """Through the chain too, with the scripts of the consumer's system."""
+    linux = Scripts("true", "x")
+    cuda = SystemSoftware("CUDA", "13.3.1", linux=linux, windows=Scripts("exit 0", "y"))
+    other = SystemSoftware("tool", "1", windows=Scripts("exit 0", "y"))
+    qt = _manifest(
+        "qt", "6.11.1", (Published("qt6", Package.BINARIES, system=(SystemNeed(software=(cuda, other)),)),), (GCC,)
+    )
+    core = Published("core", Package.BINARIES)
+    vis = Published("vis", Package.BINARIES, ("core",), (("qt", "qt6"),))
+    fw = _manifest("fw", "0.1.0", (core, vis), (GCC,), {"qt": "6.11.1"})
+    needed = _resolved(_step(ProviderRequest("fw", "0.1.0", ("vis",))), fw, qt).system
+    assert needed.software == (NeededSoftware("CUDA", "13.3.1", Host.LINUX, linux, "qt6 of qt 6.11.1"),)
 
 
 def test_one_package_name_in_two_providers() -> None:
