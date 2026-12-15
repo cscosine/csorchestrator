@@ -614,8 +614,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   workflow beside the first, `<name>-retry.yml`, and `--check` checks both (`-o FILE`: `FILE` and `FILE-retry`; `-o -`:
   the workflow alone). When a run ends, and by a timer, it starts again the failed runs of the last two days where jobs
   had no runner and nothing else failed; what passed is kept. Never a run with a real failure, one cancelled by someone,
-  or one with a newer run. On by default, 3 times at most, the timer every 30 minutes:
-  `p.recipe(retry=Retry(times=5, every=Every.MINUTES_15))`; `retry=None` turns it off (a file left there is reported);
+  or one with a newer run. On by default, 3 times at most, the timer every hour:
+  `p.recipe(retry=Retry(times=5, every=Every.HOURS_2))`; `retry=None` turns it off (a file left there is reported);
   `Retry(also=(WatchedWorkflow(name="CI", file="ci.yml", gate="ci-ok"),))` covers workflows written by hand too
   (`csorchestrator.backends.github_retry`). GitHub reads it from the default branch only.
 

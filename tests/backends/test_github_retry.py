@@ -174,14 +174,18 @@ def test_what_it_watches_and_when() -> None:
         "workflow_dispatch": {},
     }
     assert workflow["permissions"] == {"actions": "write", "checks": "read"}
+    by_default = retry_workflow(Retry(), DEMO).value
+    assert by_default is not None and "'cron': '7 * * * *'" in str(by_default["on"])  # every hour
     env = _step(Retry(times=5))["env"]
     assert isinstance(env, dict) and env["RETRIES"] == "5" and env["WORKFLOWS"] == "demo.yml"
 
 
 @pytest.mark.parametrize("every", Every)
 def test_the_timer_keeps_away_from_the_busy_minutes(every: Every) -> None:
-    minutes = [int(m) for m in every.cron().split()[0].split(",")]
-    assert len(minutes) == 60 // every.value and not {0, 30} & set(minutes)
+    first, hours, *rest = every.cron().split()
+    minutes = [int(m) for m in first.split(",")]
+    assert len(minutes) == max(60 // every.value, 1) and not {0, 30} & set(minutes)
+    assert hours == ("*/2" if every is Every.HOURS_2 else "*") and rest == ["*", "*", "*"]
     assert all(b - a == every.value for a, b in zip(minutes, minutes[1:], strict=False))
 
 

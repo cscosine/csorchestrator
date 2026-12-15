@@ -34,7 +34,8 @@ class GitHubRetryCode(StrEnum):
 
 
 class Every(Enum):
-    """How often the timer looks, in minutes: the parts of an hour a GitHub cron can say, five minutes at least."""
+    """How often the timer looks, in minutes: what a GitHub cron can say evenly, five minutes at least. The end of a run
+    is what starts a retry; the timer is for one that was missed."""
 
     MINUTES_5 = 5
     MINUTES_10 = 10
@@ -42,10 +43,12 @@ class Every(Enum):
     MINUTES_20 = 20
     MINUTES_30 = 30
     HOUR = 60
+    HOURS_2 = 120
 
     def cron(self) -> str:
-        minutes = range(_MINUTE % self.value, _HOUR, self.value)
-        return f"{','.join(str(m) for m in minutes)} * * * *"
+        minutes = ",".join(str(m) for m in range(_MINUTE % self.value, _HOUR, self.value))
+        hours = "*" if self.value <= _HOUR else f"*/{self.value // _HOUR}"
+        return f"{minutes} {hours} * * *"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,7 +69,7 @@ class Retry:
     the repository's workflows written by hand it covers, beside the generated one."""
 
     times: int = 3
-    every: Every = Every.MINUTES_30
+    every: Every = Every.HOUR
     also: tuple[WatchedWorkflow, ...] = ()
 
 
