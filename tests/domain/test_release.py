@@ -3,6 +3,7 @@ its checks, the plain JSON data of each."""
 
 import json
 from dataclasses import replace
+from typing import Any
 
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.package import Deployment, Package, Published
@@ -302,3 +303,64 @@ def test_a_deployment_in_every_variant_and_in_the_manifest() -> None:
     assert _codes(merge(_expected(), (record(LINUX), _record(ORIN)), Where.GITHUB)) == [
         ReleaseCode.DEPLOYMENT_UNEXPECTED
     ]
+
+
+def _newer() -> dict[str, Any]:
+    """The data of a release of two variants, the first (it makes the headers of its system) on an Ubuntu not known
+    here."""
+    manifest = merge(_expected(), (_record(LINUX), _record(ORIN)), Where.GITHUB).value
+    assert manifest is not None
+    data: dict[str, Any] = json.loads(json.dumps(manifest_data(manifest)))
+    data["platforms"][LINUX]["os_version"] = "ubuntu28.04"
+    return data
+
+
+def test_a_variant_of_a_platform_not_known_here() -> None:
+    """The others are read; its record stays (the headers are its), with no platform: none of ours is matched to it."""
+    data = _newer()
+    read = manifest_from_data(data).value
+    assert read is not None and read.not_known == (f"{LINUX} (ubuntu28.04)",)
+    assert list(read.expected.platforms) == [ORIN] and list(read.variants) == [LINUX, ORIN]
+    assert read.expected.headers_from["linux"] == LINUX
+    data["platforms"][LINUX]["os_version"] = 28  # wrong, not new
+    assert _codes(manifest_from_data(data)) == [ReleaseCode.DATA]
+
+
+def test_a_condition_on_a_platform_not_known_here() -> None:
+    """It holds for no build here; one on other platforms too still holds for those."""
+    data = _newer()
+    scripts = {"check": ["x"], "install": ["y"]}
+    data["packages"]["fmt"]["system"] = [
+        {"apt": ["only-there"], "when": {"os_version": ["ubuntu28.04"]}},
+        {"brew": ["only-there"], "when": {"os_version": ["ubuntu28.04"]}},
+        {"apt": ["both"], "when": {"os_version": ["ubuntu24.04", "ubuntu28.04"]}},
+        {"software": [{"name": "A", "version": "1", "scripts": {"beos": scripts}}]},
+        {"software": [{"name": "B", "version": "1", "scripts": {"beos": scripts, "linux": scripts}}]},
+    ]
+    read = manifest_from_data(data).value
+    assert read is not None
+    both, software = read.expected.packages["fmt"].system
+    assert both == SystemNeed(("both",), On(os_version=OsVersion.UBUNTU_24_04))
+    assert [s.name for s in software.software] == ["B"] and software.software[0].linux is not None
+    assert read.not_known[1:] == (*["what fmt needs on ubuntu28.04"] * 3, *["what fmt needs on beos"] * 2)
+
+
+def test_a_kind_of_system_need_not_known_is_refused() -> None:
+    """Ignored, it would be missing and nothing would say it."""
+    data = _newer()
+    for need in ({"apt": ["libomp-dev"], "brew": ["libomp"]}, {"brew": ["libomp"]}):
+        data["packages"]["fmt"]["system"] = [need]
+        (problem,) = manifest_from_data(data).errors
+        assert problem.code == ReleaseCode.DATA
+        assert "fmt needs something this csorchestrator does not know, 'brew'" in problem.message
+        assert problem.message.endswith("update csorchestrator")
+
+
+def test_the_address_of_a_source() -> None:
+    """Not in the releases made before it was recorded."""
+    record = replace(_record(LINUX), sources={"qt6": Source("v6", "4b1e9c7", url="https://github.com/qt/qt5")})
+    data = json.loads(json.dumps(record_data(record)))
+    assert data["sources"]["qt6"]["url"] == "https://github.com/qt/qt5" and record_from_data(data).value == record
+    del data["sources"]["qt6"]["url"]
+    before = record_from_data(data).value
+    assert before is not None and before.sources["qt6"] == Source("v6", "4b1e9c7")

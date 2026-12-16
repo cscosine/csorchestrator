@@ -639,6 +639,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - On GitHub, the page of a run says what it released: a table in the summary of the job that assembles the release, or
   promotes it, with the packages (version, ref and commit, configurations, where built), the deployments, the providers
   and the variants. A smoke test that fails says why in its own job's summary. The workflows do not change.
+- A release made by a newer csorchestrator is read as far as it goes: a variant of a platform not known here (a new
+  Ubuntu) is left out, the others are used; before, the whole release was refused. A kind of system need not known here is
+  an error that says to update csorchestrator; before, it was ignored.
+- The manifest says where each source comes from (`url`): `qt6` is `https://github.com/qt/qt5`.
 - Fixed: the generated workflow of a project built in place (`self_repo`) looked for its build and install in a folder
   named as the one it was generated in, a worktree's for example, not as the repository: regenerate the workflow.
 

@@ -45,6 +45,7 @@ from csorchestrator.foundation.process import Stopped
 class PromoteCode(StrEnum):
     NO_RELEASE = "promote.no-release"
     MANIFEST = "promote.manifest"
+    NEWER = "promote.newer"
     NOT_A_CANDIDATE = "promote.not-a-candidate"
     TAGS = "promote.tags"
     NO_CANDIDATE = "promote.no-candidate"
@@ -85,6 +86,12 @@ def _error(code: PromoteCode, message: str, hint: str | None = None) -> Result[A
     return Result.failure([Diagnostic.error(code, message, hint=hint)])
 
 
+def _newer(manifest: Manifest) -> Result[Any]:
+    """Written again by this csorchestrator, the manifest would lose what it does not know."""
+    message = f"{manifest.project} {manifest.version} was made by a newer csorchestrator, not known here: "
+    return _error(PromoteCode.NEWER, message + ", ".join(manifest.not_known), "use the csorchestrator that made it")
+
+
 # --- stamp ---
 
 
@@ -96,6 +103,8 @@ def make_stamp(work: StampWork) -> Result[Said]:
     read = _read(files[0])
     if read.value is None:
         return Result.failure(read.errors)
+    if read.value.not_known:
+        return _newer(read.value)
     candidate = candidate_of(work.version)
     if candidate is None or candidate.final != read.value.version:
         message = f"{work.version} is not a candidate of {read.value.project} {read.value.version}"
@@ -125,6 +134,8 @@ def make_promote(
         if promoted.value is None:
             return Result.failure(promoted.errors)
         manifest = promoted.value
+        if manifest.not_known:
+            return _newer(manifest)
         say(f"promoting {work.project} {manifest.version} to {work.version}")
         providers = _providers(doing, manifest, out)
         if providers.value is None:

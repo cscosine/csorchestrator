@@ -162,5 +162,10 @@ def test_a_release_as_its_candidate(tmp_path: Path) -> None:
     ]
     for wrong in ("1.3.0-rc1", "1.2.0"):
         assert [d.code for d in make_stamp(replace(work, version=wrong)).errors] == [PromoteCode.NOT_A_CANDIDATE]
+    made = tmp_path / "made/libs-1.2.0.csOrchestratorManifest"
+    data = json.loads(made.read_text())
+    data["platforms"] = {"linux": {"os_version": "ubuntu28.04"}}  # of a newer one: written again, it would be lost
+    made.write_text(json.dumps(data))
+    assert [d.code for d in make_stamp(work).errors] == [PromoteCode.NEWER]
     nothing = make_stamp(replace(work, release=tmp_path))
     assert [d.code for d in nothing.errors] == [PromoteCode.NO_RELEASE]

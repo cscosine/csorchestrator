@@ -22,6 +22,12 @@ candidate it was (``Manifest.promoted_from``).
 Data only: the plain JSON data of a package, a record and a manifest (``*_data`` / ``*_from_data``; each names its
 ``schema``, the version of its format), no file read or written (the release stores). No reader of 0.1.x's
 manifests: every library is released anew on 1.0.
+
+A manifest made by a newer csorchestrator is read as far as it goes (``manifest_from_data``): a variant of a platform
+not known here (a new Ubuntu) has no platform, so none of this recipe's is matched to it; a condition (``when``) on
+such a platform holds for no build here. Both are named in ``Manifest.not_known``: what writes a manifest again refuses
+it. A field not known is ignored, but in what a package needs of the system: an error, the need would be missing in
+silence.
 """
 
 import re
@@ -148,11 +154,13 @@ class Built:
 
 @dataclass(frozen=True)
 class Source:
-    """A repository as built: the ref asked, the commit, whether it had local changes (a local build only)."""
+    """A repository as built: the ref asked, the commit, whether it had local changes (a local build only), its address
+    over the web (``None``: a local one, or a release made before it was recorded)."""
 
     ref: str
     commit: str
     changes: bool = False
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -202,12 +210,14 @@ class Record:
 @dataclass(frozen=True)
 class Manifest:
     """A release: where it is stored, what the recipe expects, and the record of each variant built (by its id, in the
-    order of ``expected.variants``). ``promoted_from``: of a final, the version of the candidate it was."""
+    order of ``expected.variants``). ``promoted_from``: of a final, the version of the candidate it was. ``not_known``:
+    what of it, read from a file, this csorchestrator does not know and left out."""
 
     store: Where
     expected: Expected
     variants: Mapping[str, Record]
     promoted_from: str | None = None
+    not_known: tuple[str, ...] = ()
 
     @property
     def project(self) -> str:
@@ -672,7 +682,13 @@ def _variant_part(record: Record) -> dict[str, Any]:
             "cscmake": built.cscmake,
         },
         "sources": {
-            name: {"ref": s.ref, "commit": s.commit, "changes": s.changes} for name, s in record.sources.items()
+            name: {
+                "ref": s.ref,
+                "commit": s.commit,
+                "changes": s.changes,
+                **({"url": s.url} if s.url is not None else {}),
+            }
+            for name, s in record.sources.items()
         },
         "packages": {name: _package_part(p) for name, p in record.packages.items()},
         **({"deployments": deployed} if deployed else {}),
@@ -716,24 +732,97 @@ def expected_from_data(data: object) -> Result[Expected]:
 
 
 def manifest_from_data(data: object) -> Result[Manifest]:
-    """A manifest from its plain JSON data; a wrong schema, a missing or wrong field: a diagnostic."""
+    """A manifest from its plain JSON data, a newer csorchestrator's too (``Manifest.not_known``); a wrong schema, a
+    missing or wrong field: a diagnostic."""
     try:
         found = _mapping(data, "the manifest")
         _schema(found, RELEASE_SCHEMA)
+        found, not_known = _known(found)
         expected = _expected_part(found)
         variants = {
             variant: _record_part(part, expected.project, expected.version, variant)
             for variant, part in _mappings(found, "variants").items()
         }
         promoted_from = _text(found, "promoted_from") if "promoted_from" in found else None
-        return Result.success(Manifest(_enum(Where, _text(found, "store")), expected, variants, promoted_from))
+        store = _enum(Where, _text(found, "store"))
+        return Result.success(Manifest(store, expected, variants, promoted_from, not_known))
     except _FormatError as bad:
         return _refused(bad)
 
 
+_PLATFORM_FIELDS: Mapping[str, type[Enum]] = {
+    "host": Host,
+    "os_version": OsVersion,
+    "architecture": Architecture,
+    "architecture_variant": ArchitectureVariant,
+    "compiler": Compiler,
+    "compiler_version": CompilerVersion,
+    "generator": Generator,
+}
+
+
+def _is_new(field: str, value: object) -> bool:
+    """A value of a platform's ``field`` that a newer csorchestrator has and this one has not (one that is not a text is
+    wrong, not new)."""
+    return isinstance(value, str) and value not in {member.value for member in _PLATFORM_FIELDS[field]}
+
+
+def _known(data: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """A manifest's data without the platforms not known here, and what was left out: the platform of a variant (its
+    record stays: the headers its system's variants share may be its), the values of a condition, a need whose condition
+    has none left, a software's scripts of another system."""
+    left_out: list[str] = []
+    platforms = {}
+    for variant, platform in _mappings(data, "platforms").items():
+        new = [str(platform[f]) for f in _PLATFORM_FIELDS if _is_new(f, platform.get(f))]
+        if new:
+            left_out.append(f"{variant} ({', '.join(new)})")
+        else:
+            platforms[variant] = platform
+    packages: dict[str, Any] = {}
+    for name, spec in _mappings(data, "packages").items():
+        needs = spec.get("system")
+        if isinstance(needs, list):
+            known = [_known_need(_mapping(n, "a system need"), name, left_out) for n in needs]
+            spec = {**spec, "system": [n for n in known if n is not None]}
+        packages[name] = spec
+    return {**data, "platforms": platforms, "packages": packages}, tuple(left_out)
+
+
+def _known_need(need: Mapping[str, Any], package: str, left_out: list[str]) -> Mapping[str, Any] | None:
+    """``need`` with what is known here; ``None``: it is for no build here."""
+    when = dict(_mapping(need.get("when", {}), "when"))
+    for key, values in when.items():
+        if key not in _PLATFORM_FIELDS or not isinstance(values, list):
+            continue  # an error when it is read
+        new = [v for v in values if _is_new(key, v)]
+        if new:
+            left_out.append(f"what {package} needs on {', '.join(new)}")
+            when[key] = [v for v in values if v not in new]
+            if not when[key]:
+                return None
+    known = {**need, **({"when": when} if when else {})}
+    software = need.get("software")
+    if isinstance(software, list):
+        kept = []
+        for one in (_mapping(s, "a software") for s in software):
+            scripts = _mappings(one, "scripts")
+            new = [host for host in scripts if _is_new("host", host)]
+            if new:
+                left_out.append(f"what {package} needs on {', '.join(new)}")
+            if len(new) < len(scripts) or not scripts:
+                kept.append({**one, "scripts": {h: s for h, s in scripts.items() if h not in new}})
+        if not kept and software and not need.get("apt"):
+            return None
+        known["software"] = kept
+    return known
+
+
 def _expected_part(data: Mapping[str, Any]) -> Expected:
     packages = {
-        name: PackageSpec(_enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec), _system(spec))
+        name: PackageSpec(
+            _enum(Package, _text(spec, "kind")), _texts(spec, "depends"), _uses(spec), _system(name, spec)
+        )
         for name, spec in _mappings(data, "packages").items()
     }
     return Expected(
@@ -764,7 +853,9 @@ def _record_part(data: Mapping[str, Any], project: str, version: str, variant: s
             cscmake=cscmake,
         ),
         sources={
-            name: Source(_text(s, "ref"), _text(s, "commit"), _flag(s, "changes"))
+            name: Source(
+                _text(s, "ref"), _text(s, "commit"), _flag(s, "changes"), _text(s, "url") if "url" in s else None
+            )
             for name, s in _mappings(data, "sources").items()
         },
         packages={name: _package_built(p) for name, p in _mappings(data, "packages").items()},
@@ -838,13 +929,23 @@ def _uses(data: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     return tuple((_text(u, "provider"), _text(u, "package")) for u in found)
 
 
-def _system(data: Mapping[str, Any]) -> tuple[SystemNeed, ...]:
-    """What a package needs of the system; none: not said."""
+_NEED_FIELDS = frozenset({"apt", "software", "when"})
+
+
+def _system(package: str, data: Mapping[str, Any]) -> tuple[SystemNeed, ...]:
+    """What ``package`` needs of the system; none: not said. A kind of need not known is refused, not ignored: it would
+    be missing, and nothing would say it."""
     value = data.get("system", [])
     if not isinstance(value, list):
         raise _FormatError("system is not a list")
     needs = []
     for need in (_mapping(n, "a system need") for n in value):
+        unknown = [field for field in need if field not in _NEED_FIELDS]
+        if unknown:
+            raise _FormatError(
+                f"system: {package} needs something this csorchestrator does not know, {unknown[0]!r} (a newer one made"
+                " this release): update csorchestrator"
+            )
         software = need.get("software", [])
         if not isinstance(software, list):
             raise _FormatError("system: software is not a list")

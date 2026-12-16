@@ -98,6 +98,8 @@ foundation    file system, git, hashing, processes
   (`name_sources`, in `Session.steps`). What a backend checks before the run is a kind's check
   (`Handlers.checks`, given `Places`).
 - A release (`domain.release`): `Expected` from the recipe, a `Record` per variant, `merge` into the `Manifest`.
+  A consumer reads a newer csorchestrator's as far as it goes (`Manifest.not_known`): an addition to the format must
+  leave the published csorchestrators able to read it, or change its `schema`.
   A variant's part, in `<workspace>/release/<variant>` (`domain.packaging`, made by the project API when something
   is published): `PackageStep` (its build's `Step.installed()` as a deterministic tar.gz, `ci.release_work`;
   group `package`), a `DeploymentStep` per deployment the recipe names (`Repo.deployment`, `deployment/<name>`: csCMake's

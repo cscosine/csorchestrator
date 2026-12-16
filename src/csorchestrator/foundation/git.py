@@ -141,6 +141,13 @@ def web_url(url: str) -> str:
     return f"https://{found.host}/{found.path}" if found.host else Path(found.path).as_uri()
 
 
+def public_url(url: str) -> str | None:
+    """The address over the web to write for others: HTTPS, no user, no token; ``None``: a repository of this
+    machine."""
+    found = normalise_url(url)
+    return f"https://{found.host}/{found.path}" if found.host else None
+
+
 def is_commit_id(ref: str) -> bool:
     """A full commit id (40 hex digits): resolved without asking the remote."""
     return bool(_SHA.match(ref))

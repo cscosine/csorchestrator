@@ -143,6 +143,7 @@ def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
         "fmt": _repository(workspace / "src/fmt"),
     }
     (workspace / "src/fmt/new.cpp").write_text("// not committed\n")
+    _git(workspace / "src/fmt", "remote", "add", "origin", "git@github.com:org/fmt.git")
     _installed(workspace)
     events = _run(workspace, _project())
     assert _status(events) == (Status.SUCCESS, [])
@@ -160,6 +161,7 @@ def test_the_packages_and_the_record_of_a_variant(tmp_path: Path) -> None:
         "eigen3": ("v5", commits["eigen3"], False),
         "fmt": ("v12", commits["fmt"], True),
     }
+    assert {n: s.url for n, s in record.sources.items() if s.url} == {"fmt": "https://github.com/org/fmt"}
     fmt, eigen = record.packages["fmt"], record.packages["eigen3"]
     assert (fmt.version, fmt.configurations) == ("12.1.0", (DEBUG, RELEASE))
     assert fmt.archive == f"libs-1.2.0-fmt-12.1.0-{LINUX.name}.tar.gz"

@@ -55,7 +55,7 @@ from csorchestrator.domain.release import (
 )
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.cancel import CancellationToken
-from csorchestrator.foundation.git import Git, GitFailed, RepoState
+from csorchestrator.foundation.git import Git, GitFailed, RepoState, public_url
 from csorchestrator.foundation.process import Stopped
 from csorchestrator.foundation.version import csorchestrator_version
 
@@ -313,7 +313,9 @@ def _source(source: SourceFolder, git: Git) -> Result[tuple[Source, tuple[str, .
         why = state.describe() if isinstance(state, GitFailed) else "stopped" if isinstance(state, Stopped) else "none"
         return _error(ReleaseWorkCode.SOURCE, f"{source.repo}: the commit of {folder} is not known: {why}")
     ref = source.ref or state.branch or _tag(git, folder, state.commit) or state.commit
-    return Result.success((Source(ref, state.commit, state.dirty), state.changes))
+    remote = git.remote_url(folder)
+    url = public_url(remote) if isinstance(remote, str) else None
+    return Result.success((Source(ref, state.commit, state.dirty, url), state.changes))
 
 
 def _tag(git: Git, folder: Path, commit: str) -> str | None:

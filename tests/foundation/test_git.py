@@ -16,6 +16,7 @@ from csorchestrator.foundation.git import (
     is_commit_id,
     normalise_url,
     parse_status,
+    public_url,
     web_url,
 )
 from csorchestrator.foundation.process import Exited, Stopped
@@ -246,3 +247,10 @@ def test_the_web_address_of_a_repository(tmp_path: Path) -> None:
         assert web_url(ssh) == "https://github.com/me"
     assert web_url("https://github.com/me/") == "https://github.com/me"
     assert web_url(str(tmp_path)) == tmp_path.resolve().as_uri() == web_url(tmp_path.resolve().as_uri())
+
+
+def test_the_address_written_for_others(tmp_path: Path) -> None:
+    """No token, no folder of this machine."""
+    for url in ("git@github.com:me/fmt.git", "https://me:secret@github.com/me/fmt.git", "https://github.com/me/fmt"):
+        assert public_url(url) == "https://github.com/me/fmt"
+    assert public_url(str(tmp_path)) is None and public_url(tmp_path.as_uri()) is None
