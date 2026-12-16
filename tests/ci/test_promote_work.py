@@ -84,7 +84,7 @@ def github(tmp_path: Path) -> _GitHub:
 def _promote(github: _GitHub, out: Path) -> tuple[Manifest | None, list[tuple[str, str, str | None]]]:
     """The final 1.2.0 of ``libs``: its manifest, or the problems (code, message, hint)."""
     work = PromoteWork(project="libs", version="1.2.0", repository=(github.folder / "libs").as_uri(), out=out)
-    done = make_promote(work, CancellationToken(), lambda _: None)
+    done = make_promote(work, CancellationToken(), lambda _: None, out.with_name("summary.md"))
     if done.value is None:
         return None, [(d.code, d.message, d.hint) for d in done.errors]
     return manifest_from_data(json.loads((out / "libs-1.2.0.csOrchestratorManifest").read_text())).value, []
@@ -103,6 +103,7 @@ def test_the_last_candidate_published_on_the_commit(github: _GitHub, tmp_path: P
     names = ["libs-1.2.0-app-debug-linux.tar.gz", "libs-1.2.0-fmt-12.1.0-linux.tar.gz"]
     assert sorted(p.name for p in out.iterdir()) == [*names, "libs-1.2.0.csOrchestratorManifest"]
     assert dict(manifest.variants["linux"].archives) == {name: file_sha256(out / name) for name in names}
+    assert "Promoted from 1.2.0-rc10." in (tmp_path / "summary.md").read_text()
 
 
 def test_no_candidate_to_promote(github: _GitHub, tmp_path: Path) -> None:

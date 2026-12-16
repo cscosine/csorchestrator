@@ -14,6 +14,7 @@ from enum import StrEnum
 from pathlib import Path, PurePath
 from typing import assert_never
 
+from csorchestrator.ci.summary import add
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.quality import CHECKS_FILE, Check, commands
 from csorchestrator.domain.result import Result
@@ -124,8 +125,7 @@ def make_quality(
     for line in text.splitlines():
         say(line)
     if summary is not None:
-        with summary.open("a", encoding="utf-8") as file:
-            file.write(text + "\n")
+        add(summary, text)
     errors = any(d.code is QualityCode.FAILED for d in problems)
     return Result.failure(problems) if errors else Result.success(None, problems)
 

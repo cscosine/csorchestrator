@@ -38,6 +38,7 @@ from csorchestrator.ci.release_work import (
     make_release,
 )
 from csorchestrator.ci.smoke_work import SmokeWork, make_smoke
+from csorchestrator.ci.summary import add, smoke_failed_text
 from csorchestrator.ci.system_work import SystemWork, make_system, software_data, software_of
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
@@ -386,6 +387,8 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
 
 def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Result[Said]:
     """``say``: the lines of a long piece of work, as they come; the others' are in the result."""
+    said = os.environ.get(SUMMARY)
+    summary = Path(said) if said else None
     match work:
         case ProvideWork():
             done = make_provide(work, token, say)
@@ -394,11 +397,12 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
             installed = make_system(work, token, say)
             return Result.success((), installed.diagnostics) if installed.ok else Result.failure(installed.diagnostics)
         case QualityWork():
-            summary = os.environ.get(SUMMARY)
-            checked = make_quality(work, token, say, Path(summary) if summary else None)
+            checked = make_quality(work, token, say, summary)
             return Result.success((), checked.diagnostics) if checked.ok else Result.failure(checked.diagnostics)
         case SmokeWork():
             tried = make_smoke(work, token, say)
+            if summary is not None and not tried.ok:
+                add(summary, smoke_failed_text(work.deployment, tried.errors))
             return Result.success((), tried.diagnostics) if tried.ok else Result.failure(tried.diagnostics)
         case PackageWork():
             return make_package(work)
@@ -407,11 +411,11 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
         case RecordWork():
             return make_record(work, token)
         case ReleaseWork():
-            return make_release(work)
+            return make_release(work, summary)
         case StampWork():
             return make_stamp(work)
         case PromoteWork():
-            return make_promote(work, token, say)
+            return make_promote(work, token, say, summary)
         case _:  # pragma: no cover - mypy proves every kind is matched
             assert_never(work)
 

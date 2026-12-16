@@ -192,6 +192,7 @@ foundation    file system, git, hashing, processes
 - csorchestrator's own work in a release is the layer `ci` (user, 2026-12-13: the workflow independent of the recipe,
   the runner's code minimal): `ci.release_work` does it on plain values (`PackageWork`, `RecordWork`, `ReleaseWork`),
   `ci.promote_work` gives a release another version (`StampWork`, `PromoteWork`),
+  `ci.summary` is what a job's summary on GitHub says (Markdown, from the manifest: no option of a command),
   `ci.command_line` is `csorchestrator-ci` (`words` writes a command, `work_of` reads it). `backends.release_steps`
   makes the work of a step of a plan: `backends.local_release` does it, `backends.github_release` writes its command.
   Nothing of a recipe, a plan or the engine in `ci`: `tests/ci/test_isolation.py` lists every module it loads, one

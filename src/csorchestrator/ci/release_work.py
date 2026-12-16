@@ -28,6 +28,7 @@ from typing import Any
 
 from csorchestrator.ci.archive import file_sha256, write_archive
 from csorchestrator.ci.deployment_work import deployments_made
+from csorchestrator.ci.summary import add, release_text
 from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.release import (
@@ -323,7 +324,8 @@ def _tag(git: Git, folder: Path, commit: str) -> str | None:
 # --- a release ---
 
 
-def make_release(work: ReleaseWork) -> Result[Said]:
+def make_release(work: ReleaseWork, summary: Path | None = None) -> Result[Said]:
+    """``summary``: a Markdown file what the release holds is added to (a job's summary on GitHub)."""
     expected, parts, out = work.expected, Path(work.parts), Path(work.out)
     records: list[Record] = []
     archives: dict[str, Path] = {}  # by name: where a variant's part has it
@@ -360,6 +362,8 @@ def make_release(work: ReleaseWork) -> Result[Said]:
         (out / merged.value.file_name).write_text(data, encoding="utf-8")
     except OSError as e:
         return _error(ReleaseWorkCode.WRITE, f"cannot write the release in {out}: {e}")
+    if summary is not None:
+        add(summary, release_text(merged.value))
     partial = " (a partial release)" if merged.value.missing else ""
     return Result.success(
         (

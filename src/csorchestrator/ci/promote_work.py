@@ -20,6 +20,7 @@ from typing import Any, assert_never
 
 from csorchestrator.ci.archive import file_sha256
 from csorchestrator.ci.release_work import Said
+from csorchestrator.ci.summary import add, release_text
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import release_url
 from csorchestrator.domain.release import (
@@ -113,7 +114,10 @@ def make_stamp(work: StampWork) -> Result[Said]:
 # --- promote ---
 
 
-def make_promote(work: PromoteWork, token: CancellationToken, say: Callable[[str], object]) -> Result[Said]:
+def make_promote(
+    work: PromoteWork, token: CancellationToken, say: Callable[[str], object], summary: Path | None = None
+) -> Result[Said]:
+    """``summary``: as ``make_release``'s."""
     doing, out = _Doing(work, token, say), Path(work.out)
     try:
         _made_again(out)
@@ -138,6 +142,8 @@ def make_promote(work: PromoteWork, token: CancellationToken, say: Callable[[str
         _write(found.manifest, out)
     except OSError as e:
         return _error(PromoteCode.WRITE, f"cannot write the release in {out}: {e}")
+    if summary is not None:
+        add(summary, release_text(found.manifest))
     return Result.success(
         (
             f"{out}: {found.manifest.file_name}, {len(found.archives)} archives, promoted from {manifest.version}",

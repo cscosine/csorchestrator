@@ -20,7 +20,7 @@ from csorchestrator.application.generate import generate_github
 from csorchestrator.application.session import Session
 from csorchestrator.backends.github_release import GitHubReleaseCode
 from csorchestrator.backends.github_workflow import FromGit, GitHubWorkflowCode
-from csorchestrator.ci.command_line import PROGRAM, main
+from csorchestrator.ci.command_line import PROGRAM, SUMMARY, main
 from csorchestrator.domain.events import Status
 from csorchestrator.domain.profile import OnlyVariants, Profile, Selection, TagTarget
 from csorchestrator.domain.release import ReleaseCode, Where, manifest_from_data, record_from_data
@@ -109,8 +109,12 @@ def test_the_release_of_a_generated_workflow(tmp_path: Path, monkeypatch: pytest
     assert build.count("name: Write variant manifest") == 1  # the packages made there, whichever the variant
     assert build.count("name: Package eigen3 (headers)") == 1 and _entry(build, LINUX)["headers"] == "linux"
     (command,) = _commands(release, None)
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv(SUMMARY, str(summary))
     code, said = run(merged, command)
     assert code == 0, said
+    assert summary.read_text().startswith("## libs 1.2.0\n")  # on the page of the run
+    monkeypatch.delenv(SUMMARY)
     data = json.loads((merged / RELEASED / "libs-1.2.0.csOrchestratorManifest").read_text())
     manifest = manifest_from_data(data).value
     assert manifest is not None and manifest.store is Where.GITHUB and not manifest.missing

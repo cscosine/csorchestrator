@@ -22,7 +22,7 @@ from csorchestrator.application.session import Session
 from csorchestrator.backends.smoke import smoke_work
 from csorchestrator.ci import mesa
 from csorchestrator.ci import smoke_work as smoke
-from csorchestrator.ci.command_line import main, words
+from csorchestrator.ci.command_line import SUMMARY, main, words
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.smoke_work import SmokeCode, SmokeWork, clean_environment, make_smoke, system_requirements
 from csorchestrator.domain.configuration import Configuration
@@ -552,6 +552,12 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
         said = shlex.split(line.replace("${{ matrix.variant }}", LINUX.name))[1:]
         assert main(said, out=out, err=out) == 0, out.getvalue()
     assert "assessed: solved" in out.getvalue() and "/a b" in out.getvalue()
+
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv(SUMMARY, str(summary))
+    assert main(said, out=out, err=out) == 0 and not summary.exists()  # one that passes says nothing
+    assert main([w.replace("--env=N=42", "--env=N=41") for w in said], out=out, err=out) == 1
+    assert summary.read_text().startswith("### ❌ Smoke test of app\n\n```text\napp (")
 
     os.remove(project / "tests/assess.py")
     refused = generate_github(session, "all", "1.0.0")

@@ -636,6 +636,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
     an error. Releases made before are read as they are.
   - The step `system` is in every variant of a project with providers, Windows and macOS too; in a generated workflow it
     is `Install what the builds need of the system`: regenerate the workflow.
+- On GitHub, the page of a run says what it released: a table in the summary of the job that assembles the release, or
+  promotes it, with the packages (version, ref and commit, configurations, where built), the deployments, the providers
+  and the variants. A smoke test that fails says why in its own job's summary. The workflows do not change.
 
 ## v0.1.5 (2026-12-02)
 
