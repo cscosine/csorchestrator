@@ -61,6 +61,8 @@ THERE = Places(WORKSPACE.joinpath, PurePosixPath("."), Where.GITHUB)
 THIS_REPOSITORY = "${{ github.server_url }}/${{ github.repository }}"
 CANDIDATE = "candidate"
 """The folder of a release under its candidate's version, beside the one assembled."""
+NOTES = "notes.md"
+"""The notes of the GitHub release, beside its folder."""
 EXPECTED = "EXPECTED"
 HEADERS = "headers"
 """The matrix field of a variant that makes the headers packages: the system they are for."""
@@ -154,20 +156,28 @@ def _publish(step: ReleaseStep, folder: PurePath) -> tuple[WorkflowStep, ...]:
     name = step.folder.name
     fetch = {"name": f"Download artifact {name}", "uses": DOWNLOAD, "with": {"name": name, "path": str(folder)}}
     out = folder.with_name(CANDIDATE)
-    stamp = _command("Name it as its tag", StampWork(release=folder, version=THE_TAGS_VERSION, out=out))
+    stamp = _command(
+        "Name it as its tag", StampWork(release=folder, version=THE_TAGS_VERSION, out=out, notes=out.with_name(NOTES))
+    )
     return fetch, stamp, _create(step, THE_TAGS_VERSION, out, "--prerelease")
 
 
 def _promote(step: ReleaseStep, folder: PurePath) -> tuple[WorkflowStep, ...]:
     """The final release, from its last candidate."""
-    work = PromoteWork(project=step.project, version=step.version, repository=THIS_REPOSITORY, out=folder)
+    work = PromoteWork(
+        project=step.project,
+        version=step.version,
+        repository=THIS_REPOSITORY,
+        out=folder,
+        notes=folder.with_name(NOTES),
+    )
     return _command("Promote the last release candidate", work), _create(step, step.version, folder)
 
 
 def _create(step: ReleaseStep, version: str, folder: PurePath, *more: str) -> WorkflowStep:
     """The GitHub release of the tag of ``version``, there once every file of ``folder`` is."""
     create = ["gh", "release", "create", release_tag(version), "--verify-tag"]
-    create += ["--title", f"{step.project} {version}", "--notes", "", *more]
+    create += ["--title", f"{step.project} {version}", "--notes-file", str(folder.with_name(NOTES)), *more]
     return {
         "name": "Publish the GitHub release",
         "shell": "bash",

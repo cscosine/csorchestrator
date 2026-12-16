@@ -107,6 +107,7 @@ STAMP = StampWork(release=PurePosixPath("r/libs-1.2.0"), version="1.2.0-rc2", ou
 PROMOTE = PromoteWork(
     project="libs", version="1.2.0", repository="https://github.com/org/libs", out=PurePosixPath("r/libs-1.2.0")
 )
+NOTES = PurePosixPath("r/notes.md")
 
 
 @pytest.mark.parametrize(
@@ -123,10 +124,12 @@ PROMOTE = PromoteWork(
         NOTHING,
         EVERY_ONE_THERE,
         RELEASE,
+        replace(STAMP, notes=NOTES),
+        replace(PROMOTE, notes=NOTES),
         STAMP,
         PROMOTE,
     ],
-    ids=range(13),
+    ids=range(15),
 )
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)

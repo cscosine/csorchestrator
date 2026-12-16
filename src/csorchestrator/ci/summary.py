@@ -1,7 +1,7 @@
 """What a piece of work adds to the summary of its job, on the page of the run on GitHub (Markdown): a release, what it
 holds (its manifest, merged: one version and one commit of a package, a binaries package and a deployment in every
 variant); a smoke test that failed, why. One that passed says nothing: a release is made once every variant's job
-passed, its smoke tests too."""
+passed, its smoke tests too. What a release holds is in the notes of the GitHub release too (``release_notes``)."""
 
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -22,9 +22,15 @@ def add(summary: Path, text: str) -> None:
 
 
 def release_text(manifest: Manifest) -> str:
-    """The packages, the deployments, the providers and the variants of a release; it ends with a newline."""
+    """What a release holds, under its name (``release_notes``)."""
+    return f"## {manifest.project} {manifest.version}\n\n{release_notes(manifest)}"
+
+
+def release_notes(manifest: Manifest) -> str:
+    """The packages, the deployments, the providers and the variants of a release, for its page on GitHub (its name is
+    the page's title); it ends with a newline."""
     expected, records = manifest.expected, manifest.variants
-    blocks = [f"## {manifest.project} {manifest.version}"]
+    blocks = []
     if manifest.promoted_from is not None:
         blocks.append(f"Promoted from {manifest.promoted_from}.")
     every = f"every variant ({len(records)})"

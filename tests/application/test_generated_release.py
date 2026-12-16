@@ -223,8 +223,12 @@ def test_a_candidate_published_then_promoted(tmp_path: Path, monkeypatch: pytest
             create = create.replace(f"${{{{ {name} }}}}", value)
         said = subprocess.run(["bash", "-c", create], cwd=runner, env=env, capture_output=True, text=True, check=True)
         told = said.stdout.split("\n")[:-1]
-        start = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes", ""]
-        assert told[:8] == start
+        start = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes-file"]
+        assert told[:7] == start
+        notes = (runner / told[7]).read_text(encoding="utf-8")
+        assert (
+            notes.startswith("Promoted from 1.2.0-rc2." if version == "1.2.0" else "| Package |") and "| fmt |" in notes
+        )
         return told[8:]
 
     pre, *files = run(publish, "1.2.0-rc2")

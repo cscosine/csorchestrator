@@ -20,7 +20,7 @@ from typing import Any, assert_never
 
 from csorchestrator.ci.archive import file_sha256
 from csorchestrator.ci.release_work import Said
-from csorchestrator.ci.summary import add, release_text
+from csorchestrator.ci.summary import add, release_notes, release_text
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import release_url
 from csorchestrator.domain.release import (
@@ -58,21 +58,25 @@ class PromoteCode(StrEnum):
 
 @dataclass(frozen=True, kw_only=True)
 class StampWork:
-    """The release in the folder ``release``, as ``version``, a candidate of its own, in ``out``."""
+    """The release in the folder ``release``, as ``version``, a candidate of its own, in ``out``; ``notes``: the file
+    its notes are written to (Markdown), outside of ``out``, whose files are all the release's."""
 
     release: PurePath
     version: str
     out: PurePath
+    notes: PurePath | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
 class PromoteWork:
-    """The final release ``project`` ``version`` of ``repository`` (its URL; the providers' beside it), in ``out``."""
+    """The final release ``project`` ``version`` of ``repository`` (its URL; the providers' beside it), in ``out``;
+    ``notes``: as ``StampWork``'s."""
 
     project: str
     version: str
     repository: str
     out: PurePath
+    notes: PurePath | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,11 @@ def _newer(manifest: Manifest) -> Result[Any]:
     """Written again by this csorchestrator, the manifest would lose what it does not know."""
     message = f"{manifest.project} {manifest.version} was made by a newer csorchestrator, not known here: "
     return _error(PromoteCode.NEWER, message + ", ".join(manifest.not_known), "use the csorchestrator that made it")
+
+
+def _write_notes(manifest: Manifest, file: PurePath | None) -> None:
+    if file is not None:
+        Path(file).write_text(release_notes(manifest), encoding="utf-8", newline="\n")
 
 
 # --- stamp ---
@@ -115,6 +124,7 @@ def make_stamp(work: StampWork) -> Result[Said]:
         for old, new in found.archives.items():
             shutil.copyfile(release / old, out / new)
         _write(found.manifest, out)
+        _write_notes(found.manifest, work.notes)
     except OSError as e:
         return _error(PromoteCode.WRITE, f"cannot write the release in {out}: {e}")
     return Result.success((f"{out}: {found.manifest.file_name}, {len(found.archives)} archives",))
@@ -151,6 +161,7 @@ def make_promote(
             if file_sha256(out / new) != sums[old]:
                 return _error(PromoteCode.ARCHIVE, f"{url} is not the archive of its manifest (its sha256 differs)")
         _write(found.manifest, out)
+        _write_notes(found.manifest, work.notes)
     except OSError as e:
         return _error(PromoteCode.WRITE, f"cannot write the release in {out}: {e}")
     if summary is not None:

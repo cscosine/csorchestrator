@@ -23,7 +23,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, TextIO, assert_never
 
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
@@ -163,12 +163,17 @@ def words(work: Work) -> list[str]:
             found += ["--expected", json.dumps(expected_data(work.expected))]
         case StampWork():
             found = [STAMP, "--release", str(work.release), "--version", work.version, "--out", str(work.out)]
+            found += _notes(work.notes)
         case PromoteWork():
             found = [PROMOTE, "--project", work.project, "--version", work.version]
-            found += ["--repository", work.repository, "--out", str(work.out)]
+            found += ["--repository", work.repository, "--out", str(work.out), *_notes(work.notes)]
         case _:  # pragma: no cover - mypy proves every kind is matched
             assert_never(work)
     return [PROGRAM, *found]
+
+
+def _notes(file: PurePath | None) -> list[str]:
+    return ["--notes", str(file)] if file is not None else []
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -221,6 +226,8 @@ def _parser() -> argparse.ArgumentParser:
     release = commands.add_parser(RELEASE, help="the manifest and the archives, of the variants' parts")
     stamp = commands.add_parser(STAMP, help="an assembled release, as a candidate of its version")
     promote = commands.add_parser(PROMOTE, help="a final release, from the last candidate published on its commit")
+    for command in (stamp, promote):
+        command.add_argument("--notes", type=PurePosixPath, metavar="FILE", help="write the release's notes here")
     for command in (package, deployment, record, promote):
         command.add_argument("--project", required=True)
         command.add_argument("--version", required=True, help="the release's")
@@ -379,10 +386,17 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
             )
         )
     if args.command == STAMP:
-        return Result.success(StampWork(release=args.release, version=args.version, out=args.out))
+        work = StampWork(release=args.release, version=args.version, out=args.out, notes=args.notes)
+        return Result.success(work)
     if args.command == PROMOTE:
         return Result.success(
-            PromoteWork(project=args.project, version=args.version, repository=args.repository, out=args.out)
+            PromoteWork(
+                project=args.project,
+                version=args.version,
+                repository=args.repository,
+                out=args.out,
+                notes=args.notes,
+            )
         )
     expected = expected_from_data(json.loads(args.expected))
     if expected.value is None:
