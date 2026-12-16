@@ -77,6 +77,8 @@ csorchestrator gui                     # or tui
 csorchestrator generate github         # its workflow
 ```
 
+How to build, work on a library, write a recipe and make a release: the [user guide](docs/user-guide.md).
+
 What stays as it is in every 1.x, a release only adding to it (`tests/api/snapshots/public_api.txt`): the names of
 `csorchestrator.api` and of its helpers `cscmake`, `commands` and `smoke`. What may change in any version:
 

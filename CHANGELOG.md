@@ -659,6 +659,7 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `and the repository exists.`
 - Fixed: the generated workflow of a project built in place (`self_repo`) looked for its build and install in a folder
   named as the one it was generated in, a worktree's for example, not as the repository: regenerate the workflow.
+- A [user guide](docs/user-guide.md): build a project, work on one of its libraries, write a recipe, make a release.
 
 ## v0.1.5 (2026-12-02)
 
