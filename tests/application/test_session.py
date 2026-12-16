@@ -93,8 +93,10 @@ def _variants_session(tmp_path: Path, host: HostPlatform | None = UBUNTU) -> Ses
     return session
 
 
-def _skipped(session: Session, words: tuple[str, ...] = ()) -> dict[str, SkipReason]:
-    chosen = session.choose_variants(words).value if words else None
+def _skipped(
+    session: Session, names: tuple[str, ...] = (), compilers: tuple[Compiler, ...] = ()
+) -> dict[str, SkipReason]:
+    chosen = session.choose_variants(names, compilers).value if names or compilers else None
     plan = session.plan("all", variants=chosen).value
     assert plan is not None
     return {e.step.key.describe(): e.decision.reason for e in plan.entries if isinstance(e.decision, Skipped)}
@@ -104,22 +106,25 @@ def test_a_run_builds_the_variants_of_this_host(tmp_path: Path) -> None:
     session = _variants_session(tmp_path)
     assert session.verdicts() == {GCC: None, CLANG: None, WINDOWS: Unrunnable.HOST}
     assert _skipped(session) == {f"build [{WINDOWS.name}]": SkipReason.NOT_HERE}
-    assert _skipped(session, ("clang",)) == {
+    assert _skipped(session, compilers=(Compiler.CLANG,)) == {
         f"build [{GCC.name}]": SkipReason.NOT_CHOSEN,
         f"build [{WINDOWS.name}]": SkipReason.NOT_HERE,
     }
     assert _skipped(session, (GCC.name,))[f"build [{CLANG.name}]"] is SkipReason.NOT_CHOSEN
+    assert set(_skipped(session, (GCC.name,), (Compiler.CLANG,))) == {f"build [{WINDOWS.name}]"}  # both: together
     assert not _skipped(_variants_session(tmp_path, host=None))  # no host: every variant
 
 
 def test_a_variant_chosen_that_does_not_run_here(tmp_path: Path) -> None:
     session = _variants_session(tmp_path)
-    for words, code in (
-        ((WINDOWS.name,), SessionCode.VARIANT_NOT_HERE),
-        (("msvc",), SessionCode.VARIANT_NOT_HERE),
-        (("nope",), SessionCode.VARIANT_UNKNOWN),
-    ):
-        assert [d.code for d in session.choose_variants(words).errors] == [code], words
+    chosen: tuple[tuple[tuple[str, ...], tuple[Compiler, ...], SessionCode], ...] = (
+        ((WINDOWS.name,), (), SessionCode.VARIANT_NOT_HERE),
+        ((), (Compiler.MSVC,), SessionCode.VARIANT_NOT_HERE),
+        (("nope",), (), SessionCode.VARIANT_UNKNOWN),
+        (("clang",), (), SessionCode.VARIANT_UNKNOWN),  # a compiler is no name of a variant
+    )
+    for names, compilers, code in chosen:
+        assert [d.code for d in session.choose_variants(names, compilers).errors] == [code], (names, compilers)
     assert "another operating system" in session.choose_variants((WINDOWS.name,)).errors[0].message
 
 
@@ -145,7 +150,7 @@ def test_on_an_orin_the_generic_variants_run_when_chosen(tmp_path: Path) -> None
     off = OffByDefault.MORE_SPECIFIC
     assert session.verdicts() == {ARM_GCC: off, ARM_CLANG: off, ORIN_GCC: None, ORIN_CLANG: None}
     assert _skipped(session) == {f"build [{v.name}]": SkipReason.OFF_BY_DEFAULT for v in (ARM_GCC, ARM_CLANG)}
-    assert session.choose_variants(("gcc",)).value == frozenset({ORIN_GCC})  # a compiler: its variants of the default
+    assert session.choose_variants((), (Compiler.GCC,)).value == frozenset({ORIN_GCC})  # its variants of the default
     compare = (ARM_GCC.name, ORIN_GCC.name)  # generic and orin side by side
     assert _skipped(session, compare) == {f"build [{v.name}]": SkipReason.NOT_CHOSEN for v in (ARM_CLANG, ORIN_CLANG)}
     lines = variants_here_lines(session.verdicts())

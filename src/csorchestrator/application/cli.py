@@ -1,6 +1,7 @@
-"""The command line: ``csorchestrator --recipe <script> run -p <profile> [--mode update|keep|reset]``,
+"""The command line: ``csorchestrator [--recipe <script>] run [-p <profile>] [--mode update|keep|reset]``,
 ``describe``, ``status``, ``clean src|build|install|deploy|all``, ``runs``, ``workspace [--to <folder> | --home]``,
-``tui``, ``gui``.
+``tui``, ``gui``. Without ``--recipe``, the project script of the current folder, when it has exactly one
+(``opening.find_script``).
 
 Two folders, as CMake's source and build folders: the **project folder** (the script's: the sources, and the
 developer's ``cs-workspace.local.toml``) and the **workspace** (everything written: the steps' work and
@@ -36,7 +37,16 @@ from csorchestrator.application.generate import (
     workflow_path,
 )
 from csorchestrator.application.graph import dependency_graph, layer_lines, mermaid
-from csorchestrator.application.opening import WORKSPACE, open_project, place_workspace, project_folder, remember_opened
+from csorchestrator.application.opening import (
+    SCRIPTS,
+    WORKSPACE,
+    find_script,
+    has_script,
+    open_project,
+    place_workspace,
+    project_folder,
+    remember_opened,
+)
 from csorchestrator.application.presentation import variants_here_lines
 from csorchestrator.application.report import markdown
 from csorchestrator.application.session import MODE_OPTION, Session, destructive_actions
@@ -44,6 +54,7 @@ from csorchestrator.domain.checkout import Checkout, CheckoutMode
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.events import Status
 from csorchestrator.domain.plan import Plan, Reused, Selected, Skipped, run_order
+from csorchestrator.domain.platform import Compiler
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Action
@@ -88,10 +99,11 @@ def _ask(question: str) -> bool:
 
 
 def _planned(session: Session, args: argparse.Namespace, profile: str) -> Result[Plan]:
-    """The plan of ``profile`` in the variants of ``--variant`` (none: every one that runs here)."""
-    if not args.variant:
+    """The plan of ``profile`` in the variants of ``--variant`` and ``--compiler`` (none: every one that runs
+    here)."""
+    if not args.variant and not args.compiler:
         return session.plan(profile, _mode(args))
-    chosen = session.choose_variants(args.variant)
+    chosen = session.choose_variants(args.variant, [Compiler(c) for c in args.compiler])
     if chosen.value is None:
         return Result.failure(chosen.diagnostics)
     return session.plan(profile, _mode(args), variants=chosen.value)
@@ -461,9 +473,31 @@ def _tell(diagnostics: tuple[Diagnostic, ...], err: TextIO) -> None:
         print("\n".join(diagnostic_lines(diagnostics)), file=err)
 
 
+def _add_variants(command: argparse.ArgumentParser, note: str = "") -> None:
+    """``--variant`` and ``--compiler``: each one given adds its variants."""
+    command.add_argument(
+        "--variant",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=f"only this variant; repeatable (default: every variant that runs on this host){note}",
+    )
+    command.add_argument(
+        "--compiler",
+        action="append",
+        default=[],
+        choices=[c.value for c in Compiler],
+        help=f"only the variants of this compiler that run on this host; repeatable, and added to --variant{note}",
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csorchestrator", description="Run a project's recipe, or describe it.")
-    parser.add_argument("--recipe", type=Path, help="the project script (with create_recipe())")
+    parser.add_argument(
+        "--recipe",
+        type=Path,
+        help=f"the project script, with create_recipe() (default: the {SCRIPTS} of this folder, when it has one)",
+    )
     parser.add_argument(
         "--workspace",
         type=Path,
@@ -477,18 +511,14 @@ def _parser() -> argparse.ArgumentParser:
     modes = [m.value for m in CheckoutMode]
     mode_help = "the mode of every checkout in this run (a checkout's own choice is over it)"
     run.add_argument(MODE_OPTION, choices=modes, help=mode_help)
-    variant_help = (
-        "only this variant, by name, or the variants of a compiler (gcc, clang, ...) that run here; repeatable"
-        " (default: every variant that runs on this host)"
-    )
-    run.add_argument("--variant", action="append", metavar="NAME|COMPILER", help=variant_help)
+    _add_variants(run)
     run.add_argument(
         "--markdown", type=Path, metavar="FILE", help="write the run's report here when it ends (Markdown)"
     )
     describe = commands.add_parser("describe", help="the steps, their actions, the profiles")
     describe.add_argument("-p", "--profile", help="also what this profile does with each step")
     describe.add_argument(MODE_OPTION, choices=modes, help=mode_help)
-    describe.add_argument("--variant", action="append", metavar="NAME|COMPILER", help=variant_help + " (with -p)")
+    _add_variants(describe, " (with -p)")
     describe.add_argument(
         "--graph",
         nargs="?",
@@ -609,9 +639,15 @@ def _command(
         if placed.value is None:
             return ExitCode.INVALID
         workspace = placed.value
-    elif args.command in _SHELLS and script is None and recipe is None and args.workspace is None:
-        return _shell(args.command, None, err)  # no project: the start screen
     else:
+        if script is None and recipe is None and not has_script(args.workspace):
+            found = find_script(Path.cwd())
+            script = found.value
+            if script is None and args.workspace is None:
+                if args.command in _SHELLS:
+                    return _shell(args.command, None, err)  # no project: the start screen
+                _tell(found.diagnostics, err)
+                return ExitCode.INVALID
         host = host_probe.probe() if args.command in ("run", "describe", *_SHELLS) else None
         opened_project = open_project(script=script, workspace=args.workspace, recipe=recipe, host=host)
         _tell(opened_project.diagnostics, err)

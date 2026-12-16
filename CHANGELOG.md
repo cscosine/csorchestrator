@@ -647,6 +647,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `smoke`; the other modules, the steps, extensions, rules and profiles written by hand, and `csorchestrator-ci` may
   change in any version. An assessor of a smoke test imports `SmokeRun` from it.
 - `p.recipe()` has the standard profiles; `profiles=` is for others, in their place.
+- Without `--recipe`, the command line takes the project script of the current folder, when it has exactly one
+  `*_project.py`: `csorchestrator run`, `csorchestrator gui`.
+- `--variant` takes the name of a variant; the variants of a compiler are `--compiler gcc`. Each is repeatable, and
+  together they add up.
 - Fixed: the generated workflow of a project built in place (`self_repo`) looked for its build and install in a folder
   named as the one it was generated in, a worktree's for example, not as the repository: regenerate the workflow.
 

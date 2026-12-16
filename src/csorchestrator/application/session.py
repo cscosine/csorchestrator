@@ -138,32 +138,29 @@ class Session:
                 off[variant] = SkipReason.NOT_CHOSEN
         return off
 
-    def choose_variants(self, words: Sequence[str]) -> Result[frozenset[Variant]]:
-        """The variants named by ``words``, each a variant's name (one off by default too) or a compiler (its variants
-        that run here by default). A word that names nothing, a variant that does not run here or a compiler with none
-        that runs: an error."""
+    def choose_variants(self, names: Sequence[str], compilers: Sequence[Compiler] = ()) -> Result[frozenset[Variant]]:
+        """The variants of ``names`` (one off by default too) and those of ``compilers`` that run here by default,
+        together. A name of no variant, a variant that does not run here or a compiler with none that runs: an
+        error."""
         verdicts = self.verdicts()
         by_name = {v.name: v for v in verdicts}
-        compilers = {c.value: c for c in Compiler}
         chosen: set[Variant] = set()
         errors: list[Diagnostic] = []
         not_here = SessionCode.VARIANT_NOT_HERE
-        for word in words:
-            if word in by_name:
-                reason = verdicts[by_name[word]]
-                if isinstance(reason, Unrunnable):
-                    errors.append(Diagnostic.error(not_here, f"variant {word} does not run here: {reason.describe()}"))
-                chosen.add(by_name[word])
-            elif word in compilers:
-                runs = {v for v, reason in verdicts.items() if reason is None and _compiler(v) is compilers[word]}
-                if not runs:
-                    errors.append(Diagnostic.error(not_here, f"no variant of compiler {word} runs on this host"))
-                chosen |= runs
-            else:
-                hint = "the variants: describe; the compilers: " + ", ".join(compilers)
-                errors.append(
-                    Diagnostic.error(SessionCode.VARIANT_UNKNOWN, f"no variant or compiler {word}", hint=hint)
-                )
+        for name in names:
+            if name not in by_name:
+                hint = "describe lists them; those of a compiler: --compiler"
+                errors.append(Diagnostic.error(SessionCode.VARIANT_UNKNOWN, f"no variant {name}", hint=hint))
+                continue
+            reason = verdicts[by_name[name]]
+            if isinstance(reason, Unrunnable):
+                errors.append(Diagnostic.error(not_here, f"variant {name} does not run here: {reason.describe()}"))
+            chosen.add(by_name[name])
+        for compiler in compilers:
+            runs = {v for v, reason in verdicts.items() if reason is None and _compiler(v) is compiler}
+            if not runs:
+                errors.append(Diagnostic.error(not_here, f"no variant of compiler {compiler.value} runs on this host"))
+            chosen |= runs
         return Result.failure(errors) if errors else Result.success(frozenset(chosen))
 
     def plan(

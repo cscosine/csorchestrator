@@ -21,13 +21,16 @@ from csorchestrator.domain.workspace import STANDALONE_WORKSPACE
 from csorchestrator.engine.profiles import load_local
 from csorchestrator.engine.recent import Recent, remember
 from csorchestrator.engine.workspace_link import link_workspace
-from csorchestrator.engine.workspace_record import read_record, write_record
+from csorchestrator.engine.workspace_record import RECORD, read_record, write_record
 
+SCRIPTS = "*_project.py"
+"""The project scripts of a folder, by name."""
 WORKSPACE = STANDALONE_WORKSPACE  # the default workspace in the project folder: csCMake's standalone layout
 
 
 class OpeningCode(StrEnum):
     NO_SCRIPT = "open.no-script"
+    SEVERAL_SCRIPTS = "open.several-scripts"
     IN_THE_PROJECT = "open.workspace-in-the-project"
     CREATED = "open.workspace-created"
 
@@ -73,6 +76,26 @@ def place_workspace(project: Path, chosen: Path | None) -> Result[Path]:
 def project_folder(script: Path | None) -> Path:
     """The script's folder (absolute: commands run inside the workspace), else the current one."""
     return (script.parent if script is not None else Path.cwd()).resolve()
+
+
+def has_script(workspace: Path | None) -> bool:
+    """Whether ``workspace`` was made from a project script (``script_of``)."""
+    return workspace is not None and (workspace / RECORD).is_file()
+
+
+def find_script(folder: Path) -> Result[Path]:
+    """The project script of a command that names none: the only one of ``folder`` (``*_project.py``); none or
+    several: an error."""
+    scripts = sorted(p for p in folder.glob(SCRIPTS) if p.is_file())
+    match scripts:
+        case [only]:
+            return Result.success(only)
+        case []:
+            code, message = OpeningCode.NO_SCRIPT, f"no project script ({SCRIPTS}) in {folder}"
+        case _:
+            names = ", ".join(p.name for p in scripts)
+            code, message = OpeningCode.SEVERAL_SCRIPTS, f"several project scripts in {folder}: {names}"
+    return Result.failure([Diagnostic.error(code, message, hint="name it: --recipe <file>")])
 
 
 def script_of(script: Path | None, workspace: Path | None) -> Result[Path | None]:

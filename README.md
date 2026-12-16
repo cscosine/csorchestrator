@@ -67,6 +67,16 @@ def create_recipe() -> Recipe:
     return p.recipe()
 ```
 
+In the project's folder, where the script is `<name>_project.py` (another, or from elsewhere: `--recipe <file>`):
+
+```bash
+csorchestrator describe                # the steps, the profiles, the variants that run here
+csorchestrator run                     # everything, in those variants; --compiler gcc, --variant <name>: fewer
+csorchestrator run -p checkout-build   # a profile
+csorchestrator gui                     # or tui
+csorchestrator generate github         # its workflow
+```
+
 What stays as it is in every 1.x, a release only adding to it (`tests/api/snapshots/public_api.txt`): the names of
 `csorchestrator.api` and of its helpers `cscmake`, `commands` and `smoke`. What may change in any version:
 

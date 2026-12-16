@@ -178,6 +178,35 @@ def test_nothing_runs_when_the_input_is_wrong(run: Cli, tmp_path: Path) -> None:
     assert "recipe.not-found" in err.getvalue()
 
 
+def test_the_project_script_of_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without ``--recipe``: the only one of the current folder; none or several, said; a workspace made from another
+    project's has its own."""
+    project, other = tmp_path / "project", tmp_path / "other"
+    for folder in (project, other):
+        folder.mkdir()
+        (folder / "smoke_project.py").write_text(SMOKE.read_text(encoding="utf-8"), encoding="utf-8")
+
+    def cli(*argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        return main(argv, out=out, err=out), out.getvalue()
+
+    monkeypatch.chdir(tmp_path)
+    code, text = cli("describe")
+    assert code == ExitCode.INVALID and f"no project script (*_project.py) in {tmp_path}" in text and "--recipe" in text
+    assert not (tmp_path / "_csw").exists()
+    monkeypatch.chdir(project)
+    code, text = cli("describe")
+    assert code == ExitCode.OK and f"workspace {project / '_csw'}" in text
+    code, text = cli("--workspace", str(tmp_path / "ws"), "describe")  # a new workspace
+    assert code == ExitCode.OK and f"workspace {tmp_path / 'ws'}" in text
+    monkeypatch.chdir(other)
+    code, text = cli("--workspace", str(tmp_path / "ws"), "describe")  # the first project's, not this folder's
+    assert code == ExitCode.OK and not (other / "_csw").exists()
+    (other / "a_project.py").write_text("", encoding="utf-8")
+    code, text = cli("run")
+    assert code == ExitCode.INVALID and f"several project scripts in {other}: a_project.py, smoke_project.py" in text
+
+
 def test_argparse_help_and_usage(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--help"]) == ExitCode.OK
     assert main(["no-such-command"]) == ExitCode.INVALID
@@ -369,7 +398,11 @@ def test_the_shells(run: Cli, monkeypatch: pytest.MonkeyPatch, command: str, fun
     assert run(command) == ExitCode.OK and len(sessions) == 1
     monkeypatch.setattr(module, function, lambda session: 1)
     assert run(command) == ExitCode.FAILED
-    monkeypatch.chdir(run.project.parent)  # no project script anywhere: the start screen
+    monkeypatch.chdir(run.project)  # the folder's project
+    monkeypatch.setattr(module, function, shell)
+    assert main([command], out=io.StringIO(), err=io.StringIO()) == ExitCode.OK and sessions[-1] is not None
+    monkeypatch.setattr(module, function, lambda session: 1)
+    monkeypatch.chdir(run.project.parent)  # no project script there: the start screen
     assert main([command], out=io.StringIO(), err=io.StringIO()) == ExitCode.FAILED
     monkeypatch.setattr(module, function, shell)
     assert main([command], out=io.StringIO(), err=io.StringIO()) == ExitCode.OK and sessions[-1] is None
@@ -462,9 +495,14 @@ def test_the_variants_of_this_host(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     code, text, _ = cli("describe")
     assert code == ExitCode.OK and "variants: 2 of 3 run on this host:" in text
     assert f"not here:\n  {MSVC}: another operating system\n" in text
-    code, text, _ = cli("describe", "-p", "all", "--variant", "clang")
+    code, text, _ = cli("describe", "-p", "all", "--compiler", "clang")
     assert code == ExitCode.OK and f"- build [{GCC}]" in text and f"- build [{MSVC}]" in text
     assert "its variant is not chosen" in text and "its variant does not run on this host" in text
-    for word, message in ((MSVC, "does not run here"), ("nope", "no variant or compiler nope")):
-        code, _, err = cli("run", "--variant", word)
+    for option, word, message in (
+        ("--variant", MSVC, "does not run here"),
+        ("--variant", "nope", "no variant nope"),
+        ("--compiler", "msvc", "no variant of compiler msvc runs on this host"),
+    ):
+        code, _, err = cli("run", option, word)
         assert code == ExitCode.INVALID and message in err, word
+    assert cli("run", "--compiler", "nope")[0] == ExitCode.INVALID
