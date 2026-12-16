@@ -280,5 +280,5 @@ def test_the_checks_of_the_projects_own_source(tmp_path: Path) -> None:
     p.self_repo().build(CsCMake(DEBUG, checks=(Check.SANITIZE,)))
     generated = _generate(tmp_path, p.recipe(csorchestrator=FromGit("next")))
     assert generated.value is not None, generated.diagnostics
-    assert "--source . --build _csw/build/${{ matrix.variant }}/project --checks sanitize" in generated.value
+    assert "--source . --build _csw/build/${{ matrix.variant }}/app --checks sanitize" in generated.value
     assert "Checkout the project" in generated.value and "clang-tidy" not in generated.value

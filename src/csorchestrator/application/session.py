@@ -203,7 +203,8 @@ class Session:
     ) -> Result[tuple[Step, ...]]:
         """The recipe's steps as this run does them: the run-wide ``mode``, then per checkout the profile's mode, the
         developer's file (``developer``: not for a generated workflow, the recipe's own), the session's
-        ``choices``."""
+        ``choices``. The project's own source has the name of its folder; on a runner the repository's, the recipe's,
+        whatever the folder the workflow is generated in."""
         layers = [
             dict(profile.checkouts if profile else ()),
             dict(self.repos) if developer else {},
@@ -217,7 +218,9 @@ class Session:
         if chosen.value is None:
             return chosen
         provided = choose_providers(chosen.value, self.providers if developer else {})
-        return Result.success(name_sources(provided, self.project.name), chosen.diagnostics)
+        return Result.success(
+            name_sources(provided, self.project.name if developer else self.recipe.name), chosen.diagnostics
+        )
 
     def origins(
         self,

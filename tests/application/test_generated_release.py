@@ -162,6 +162,18 @@ def test_a_deployment_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     assert (part / "deployments/app" / f"libs-1.2.0-fmt-app-release-{CLANG.name}{SUFFIX}").is_file()
 
 
+def test_the_project_itself_on_a_runner(tmp_path: Path) -> None:
+    """Its folder there is named as the repository, whatever the one the workflow is generated in (a worktree)."""
+    project = Project("viewer", variants=(LINUX,), git="https://github.com/org", version="1.2.0")
+    project.repo("csCMake", ref="v1.4.0")
+    project.self_repo().build(CsCMake(RELEASE)).publish().deployment("app")
+    text = _generate(tmp_path, project.recipe()).value  # in the folder ``project``
+    assert text is not None
+    package, deployment, _ = _commands(text.split("\n  release:\n")[0], LINUX)
+    assert package[package.index("--install") + 1] == f"_csw/install/{LINUX.name}/viewer"
+    assert deployment[deployment.index("--build") + 1] == f"_csw/build/{LINUX.name}/viewer"
+
+
 def test_what_a_workflow_with_a_release_needs(tmp_path: Path) -> None:
     project = _project(variants=(LINUX, CLANG))
     assert [d.code for d in _generate(tmp_path, project.recipe(), "1.0.0.dev0").diagnostics] == [
