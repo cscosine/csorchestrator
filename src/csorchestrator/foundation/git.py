@@ -101,17 +101,22 @@ class RepoState:
 
 @dataclass(frozen=True)
 class HttpToken:
-    """A token for HTTPS remotes of ``host`` (e.g. a GitHub token for github.com), sent as an HTTP header."""
+    """A token for HTTPS remotes of ``host`` (e.g. a GitHub token for github.com), sent as an HTTP header. It is the
+    only one: a header git has already for ``host`` (``actions/checkout`` leaves one in the repository it checks out) is
+    cleared first, GitHub refuses two (HTTP 400)."""
 
     host: str
     value: str
 
     def environment(self) -> dict[str, str]:
         basic = base64.b64encode(f"x-access-token:{self.value}".encode()).decode()
+        key = f"http.https://{self.host}/.extraheader"
         return {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": f"http.https://{self.host}/.extraheader",
-            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": key,
+            "GIT_CONFIG_VALUE_0": "",  # an empty value clears the ones before it
+            "GIT_CONFIG_KEY_1": key,
+            "GIT_CONFIG_VALUE_1": f"AUTHORIZATION: basic {basic}",
         }
 
 

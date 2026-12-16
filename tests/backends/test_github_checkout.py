@@ -100,7 +100,12 @@ def test_some_submodules_by_plain_git_after_the_action() -> None:
     assert private["env"] == {"TOKEN": "${{ secrets.ORG_TOKEN }}"}  # type: ignore[index]
     run = private["run"].splitlines()  # type: ignore[index]
     assert run[-1] == "git submodule update --init --recursive -- ext/robin_map" and "$TOKEN" in run[0]
-    assert "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader" in run
+    assert run[1:5] == [
+        "export GIT_CONFIG_COUNT=2",
+        "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0=",
+        "export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader",
+        'export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"',
+    ]
 
 
 def test_a_repository_off_github_and_the_extras_fail() -> None:

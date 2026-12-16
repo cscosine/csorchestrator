@@ -90,8 +90,10 @@ def _some_submodules(step: Checkout, paths: tuple[PurePosixPath, ...]) -> dict[s
         workflow_step["run"] = "\n".join(
             [
                 "basic=$(printf 'x-access-token:%s' \"$TOKEN\" | base64 | tr -d '\\n')",
-                "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-                'export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"',
+                "export GIT_CONFIG_COUNT=2",
+                "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0=",  # clears the others
+                "export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader",
+                'export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"',
                 update,
                 "",
             ]

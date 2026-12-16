@@ -222,8 +222,9 @@ def test_is_commit_id() -> None:
 def test_a_token_is_a_header_never_an_argument(repo: TestRepo, monkeypatch: pytest.MonkeyPatch) -> None:
     token = HttpToken("github.com", "s3cret")
     env = token.environment()
-    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
-    assert base64.b64decode(env["GIT_CONFIG_VALUE_0"].split()[-1]).decode() == "x-access-token:s3cret"
+    assert env["GIT_CONFIG_KEY_0"] == env["GIT_CONFIG_KEY_1"] == "http.https://github.com/.extraheader"
+    assert env["GIT_CONFIG_VALUE_0"] == ""  # clears a header already there
+    assert base64.b64decode(env["GIT_CONFIG_VALUE_1"].split()[-1]).decode() == "x-access-token:s3cret"
 
     seen: dict[str, object] = {}
 
@@ -236,7 +237,7 @@ def test_a_token_is_a_header_never_an_argument(repo: TestRepo, monkeypatch: pyte
     assert "s3cret" not in " ".join(seen["command"])  # type: ignore[arg-type]
     environment = seen["env"]
     assert isinstance(environment, dict)
-    assert environment["GIT_TERMINAL_PROMPT"] == "0" and environment["GIT_CONFIG_COUNT"] == "1"
+    assert environment["GIT_TERMINAL_PROMPT"] == "0" and environment["GIT_CONFIG_COUNT"] == "2"
     Git(CancellationToken()).run(["fetch"])
     without = seen["env"]
     assert isinstance(without, dict) and without.get("GIT_CONFIG_KEY_0") != environment["GIT_CONFIG_KEY_0"]

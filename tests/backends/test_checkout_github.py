@@ -27,7 +27,9 @@ pytestmark = pytest.mark.git
 
 
 @pytest.fixture(autouse=True)
-def _no_credential_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_credential_of_this_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nor of the repository the tests run in: on a runner, the one ``actions/checkout`` left its token in."""
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for asking in ("GIT_ASKPASS", "SSH_ASKPASS"):
@@ -77,6 +79,16 @@ def test_the_token_is_the_one_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("WRONG_TOKEN", "ghp_not_a_token_of_anyone")
     refused = Run(tmp_path, _step(secret="WRONG_TOKEN"))
     assert refused.codes == [CheckoutRunCode.GIT] and "not_a_token" not in _said(refused), _said(refused)
+
+
+def test_the_token_replaces_the_one_git_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a repository with a header for github.com (``actions/checkout`` leaves one): only ours (two: HTTP 400)."""
+    git(tmp_path, "init", "--quiet", "project")
+    git(tmp_path / "project", "config", "http.https://github.com/.extraheader", "AUTHORIZATION: basic b3RoZXI6b3RoZXI=")
+    monkeypatch.chdir(tmp_path / "project")
+    monkeypatch.setenv("WRONG_TOKEN", "ghp_not_a_token_of_anyone")
+    refused = Run(tmp_path, _step(secret="WRONG_TOKEN"))
+    assert "terminal prompts disabled" in _said(refused) and "400" not in _said(refused), _said(refused)
 
 
 @pytest.mark.skipif(not os.environ.get(SECRET), reason=f"no {SECRET} in the environment")
