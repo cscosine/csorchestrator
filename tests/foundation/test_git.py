@@ -254,3 +254,31 @@ def test_the_address_written_for_others(tmp_path: Path) -> None:
     for url in ("git@github.com:me/fmt.git", "https://me:secret@github.com/me/fmt.git", "https://github.com/me/fmt"):
         assert public_url(url) == "https://github.com/me/fmt"
     assert public_url(str(tmp_path)) is None and public_url(tmp_path.as_uri()) is None
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        (
+            (
+                "git@github.com: Permission denied (publickey).",
+                "fatal: Could not read from remote repository.",
+                "",
+                "Please make sure you have the correct access rights",
+                "and the repository exists.",
+            ),
+            "git@github.com: Permission denied (publickey).",
+        ),
+        (("fatal: Could not read from remote repository.",), "fatal: Could not read from remote repository."),
+        (("remote: Repository not found.", "fatal: repository 'x' not found"), "fatal: repository 'x' not found"),
+        (
+            ("error: the local changes would be lost", "Please commit them", "Aborting"),
+            "error: the local changes would be lost",
+        ),
+        (("something else", ""), "something else"),
+        ((), "no output"),
+    ],
+)
+def test_the_reason_of_a_failure(output: tuple[str, ...], reason: str) -> None:
+    failed = GitFailed(("git", "ls-remote", "url", "main"), 128, output)
+    assert failed.describe() == f"git ls-remote url failed (exit code 128): {reason}"

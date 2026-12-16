@@ -24,6 +24,8 @@ from csorchestrator.foundation.process import Exited, OnLine, Stopped, run_proce
 from csorchestrator.foundation.stream import Stream
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_ERRORS = ("fatal:", "error:")
+_TRANSPORT = "fatal: Could not read from remote repository"
 _SCP = re.compile(r"^(?:[^@/]+@)?([^:/]+):(?!//)(.+)$")  # git@github.com:owner/repo.git
 
 
@@ -40,8 +42,17 @@ class GitFailed:
         what = " ".join(self.command[1:3])
         if self.code is None:
             return f"git {what}: git could not be started ({self.output[-1] if self.output else 'not found'})"
-        last = next((line for line in reversed(self.output) if line.strip()), "no output")
-        return f"git {what} failed (exit code {self.code}): {last}"
+        return f"git {what} failed (exit code {self.code}): {self._reason()}"
+
+    def _reason(self) -> str:
+        """The line of the output that says why: git's own error, not the advice after it; when a transport failed, what
+        the transport said (ssh: ``Permission denied (publickey)``), before it."""
+        lines = [line.strip() for line in self.output if line.strip()]
+        errors = [i for i, line in enumerate(lines) if line.startswith(_ERRORS)]
+        if not errors:
+            return lines[-1] if lines else "no output"
+        at = errors[-1]
+        return lines[at - 1] if at > 0 and lines[at].startswith(_TRANSPORT) else lines[at]
 
 
 GitError = GitFailed | Stopped

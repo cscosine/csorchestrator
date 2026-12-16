@@ -651,6 +651,8 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   `*_project.py`: `csorchestrator run`, `csorchestrator gui`.
 - `--variant` takes the name of a variant; the variants of a compiler are `--compiler gcc`. Each is repeatable, and
   together they add up.
+- The error of a git command that fails is the line that says why: `Permission denied (publickey)`, where it was the last one,
+  `and the repository exists.`
 - Fixed: the generated workflow of a project built in place (`self_repo`) looked for its build and install in a folder
   named as the one it was generated in, a worktree's for example, not as the repository: regenerate the workflow.
 
