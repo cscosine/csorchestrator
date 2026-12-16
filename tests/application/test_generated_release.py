@@ -226,9 +226,8 @@ def test_a_candidate_published_then_promoted(tmp_path: Path, monkeypatch: pytest
         start = ["release", "create", f"v{version}", "--verify-tag", "--title", f"libs {version}", "--notes-file"]
         assert told[:7] == start
         notes = (runner / told[7]).read_text(encoding="utf-8")
-        assert (
-            notes.startswith("Promoted from 1.2.0-rc2." if version == "1.2.0" else "| Package |") and "| fmt |" in notes
-        )
+        assert notes.startswith("## Contents\n") and "| fmt |" in notes  # no deployment here: nothing to download
+        assert ("Promoted from 1.2.0-rc2." in notes) is (version == "1.2.0")
         return told[8:]
 
     pre, *files = run(publish, "1.2.0-rc2")

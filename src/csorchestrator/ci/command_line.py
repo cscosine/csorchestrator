@@ -163,13 +163,17 @@ def words(work: Work) -> list[str]:
             found += ["--expected", json.dumps(expected_data(work.expected))]
         case StampWork():
             found = [STAMP, "--release", str(work.release), "--version", work.version, "--out", str(work.out)]
-            found += _notes(work.notes)
+            found += [*_repository(work.repository), *_notes(work.notes)]
         case PromoteWork():
             found = [PROMOTE, "--project", work.project, "--version", work.version]
-            found += ["--repository", work.repository, "--out", str(work.out), *_notes(work.notes)]
+            found += [*_repository(work.repository), "--out", str(work.out), *_notes(work.notes)]
         case _:  # pragma: no cover - mypy proves every kind is matched
             assert_never(work)
     return [PROGRAM, *found]
+
+
+def _repository(url: str | None) -> list[str]:
+    return ["--repository", url] if url is not None else []
 
 
 def _notes(file: PurePath | None) -> list[str]:
@@ -260,6 +264,7 @@ def _parser() -> argparse.ArgumentParser:
     stamp.add_argument("--release", required=True, type=PurePosixPath, metavar="FOLDER", help="the one assembled")
     stamp.add_argument("--version", required=True, help="the candidate's")
     stamp.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
+    stamp.add_argument("--repository", metavar="URL", help="the project's, for the links of --notes (needed by it)")
     promote.add_argument("--repository", required=True, metavar="URL", help="the project's; its providers' beside it")
     promote.add_argument("--out", required=True, type=PurePosixPath, metavar="FOLDER")
     return parser
@@ -386,8 +391,17 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
             )
         )
     if args.command == STAMP:
-        work = StampWork(release=args.release, version=args.version, out=args.out, notes=args.notes)
-        return Result.success(work)
+        if args.notes is not None and args.repository is None:
+            parser.error("--notes needs --repository")
+        return Result.success(
+            StampWork(
+                release=args.release,
+                version=args.version,
+                out=args.out,
+                notes=args.notes,
+                repository=args.repository,
+            )
+        )
     if args.command == PROMOTE:
         return Result.success(
             PromoteWork(

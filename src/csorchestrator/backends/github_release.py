@@ -157,7 +157,10 @@ def _publish(step: ReleaseStep, folder: PurePath) -> tuple[WorkflowStep, ...]:
     fetch = {"name": f"Download artifact {name}", "uses": DOWNLOAD, "with": {"name": name, "path": str(folder)}}
     out = folder.with_name(CANDIDATE)
     stamp = _command(
-        "Name it as its tag", StampWork(release=folder, version=THE_TAGS_VERSION, out=out, notes=out.with_name(NOTES))
+        "Name it as its tag",
+        StampWork(
+            release=folder, version=THE_TAGS_VERSION, out=out, notes=out.with_name(NOTES), repository=THIS_REPOSITORY
+        ),
     )
     return fetch, stamp, _create(step, THE_TAGS_VERSION, out, "--prerelease")
 

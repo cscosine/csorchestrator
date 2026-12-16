@@ -19,8 +19,9 @@ from pathlib import Path, PurePath
 from typing import Any, assert_never
 
 from csorchestrator.ci.archive import file_sha256
+from csorchestrator.ci.release_notes import release_notes
 from csorchestrator.ci.release_work import Said
-from csorchestrator.ci.summary import add, release_notes, release_text
+from csorchestrator.ci.summary import add, release_text
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.providing import release_url
 from csorchestrator.domain.release import (
@@ -59,12 +60,14 @@ class PromoteCode(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class StampWork:
     """The release in the folder ``release``, as ``version``, a candidate of its own, in ``out``; ``notes``: the file
-    its notes are written to (Markdown), outside of ``out``, whose files are all the release's."""
+    its notes are written to (Markdown), outside of ``out``, whose files are all the release's, with the links to
+    the files of the release in ``repository`` (its URL)."""
 
     release: PurePath
     version: str
     out: PurePath
     notes: PurePath | None = None
+    repository: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,9 +99,9 @@ def _newer(manifest: Manifest) -> Result[Any]:
     return _error(PromoteCode.NEWER, message + ", ".join(manifest.not_known), "use the csorchestrator that made it")
 
 
-def _write_notes(manifest: Manifest, file: PurePath | None) -> None:
-    if file is not None:
-        Path(file).write_text(release_notes(manifest), encoding="utf-8", newline="\n")
+def _write_notes(manifest: Manifest, file: PurePath | None, repository: str | None) -> None:
+    if file is not None and repository is not None:
+        Path(file).write_text(release_notes(manifest, repository), encoding="utf-8", newline="\n")
 
 
 # --- stamp ---
@@ -124,7 +127,7 @@ def make_stamp(work: StampWork) -> Result[Said]:
         for old, new in found.archives.items():
             shutil.copyfile(release / old, out / new)
         _write(found.manifest, out)
-        _write_notes(found.manifest, work.notes)
+        _write_notes(found.manifest, work.notes, work.repository)
     except OSError as e:
         return _error(PromoteCode.WRITE, f"cannot write the release in {out}: {e}")
     return Result.success((f"{out}: {found.manifest.file_name}, {len(found.archives)} archives",))
@@ -161,7 +164,7 @@ def make_promote(
             if file_sha256(out / new) != sums[old]:
                 return _error(PromoteCode.ARCHIVE, f"{url} is not the archive of its manifest (its sha256 differs)")
         _write(found.manifest, out)
-        _write_notes(found.manifest, work.notes)
+        _write_notes(found.manifest, work.notes, work.repository)
     except OSError as e:
         return _error(PromoteCode.WRITE, f"cannot write the release in {out}: {e}")
     if summary is not None:

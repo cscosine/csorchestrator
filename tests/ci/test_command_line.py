@@ -124,7 +124,7 @@ NOTES = PurePosixPath("r/notes.md")
         NOTHING,
         EVERY_ONE_THERE,
         RELEASE,
-        replace(STAMP, notes=NOTES),
+        replace(STAMP, notes=NOTES, repository="https://github.com/org/libs"),
         replace(PROMOTE, notes=NOTES),
         STAMP,
         PROMOTE,

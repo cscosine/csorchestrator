@@ -14,6 +14,7 @@ ALLOWED = {
     "csorchestrator.ci.promote_work",
     "csorchestrator.ci.provide_work",
     "csorchestrator.ci.quality_work",
+    "csorchestrator.ci.release_notes",
     "csorchestrator.ci.release_work",
     "csorchestrator.ci.smoke",
     "csorchestrator.ci.smoke_work",

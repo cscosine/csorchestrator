@@ -639,7 +639,9 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
 - On GitHub, the page of a run says what it released: a table in the summary of the job that assembles the release, or
   promotes it, with the packages (version, ref and commit, configurations, where built), the deployments, the providers
   and the variants. A smoke test that fails says why in its own job's summary. The workflows do not change.
-- The notes of a GitHub release, a candidate's or a final's, are the same table: regenerate the workflow.
+- The page of a GitHub release, a candidate's or a final's, says first what to download to run it (the deployments: a link per
+  system and architecture, to the first build of the recipe's variants for it; the other compilers' folded below), then the
+  same table: regenerate the workflow. A README links `releases/latest`, with no version in it.
 - A release made by a newer csorchestrator is read as far as it goes: a variant of a platform not known here (a new
   Ubuntu) is left out, the others are used; before, the whole release was refused. A kind of system need not known here is
   an error that says to update csorchestrator; before, it was ignored.

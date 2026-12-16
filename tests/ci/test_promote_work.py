@@ -155,8 +155,8 @@ def test_a_release_as_its_candidate(tmp_path: Path) -> None:
     _release(tmp_path / "made", "libs", "1.2.0", {})
     work = StampWork(release=tmp_path / "made", version="1.2.0-rc2", out=tmp_path / "out")
     assert make_stamp(work).ok and not (tmp_path / "notes.md").exists()
-    assert make_stamp(replace(work, notes=tmp_path / "notes.md")).ok
-    assert (tmp_path / "notes.md").read_text(encoding="utf-8").startswith("| Package | Version |")
+    assert make_stamp(replace(work, notes=tmp_path / "notes.md", repository="https://github.com/org/libs")).ok
+    assert (tmp_path / "notes.md").read_text(encoding="utf-8").startswith("## Download\n")
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [
         "libs-1.2.0-rc2-app-debug-linux.tar.gz",
         "libs-1.2.0-rc2-fmt-12.1.0-linux.tar.gz",
