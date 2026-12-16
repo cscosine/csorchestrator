@@ -1,6 +1,6 @@
 """A preview of third_party_base_libs on csorchestrator 1.0, while it is built (deleted when the project moves, S7).
 
-Written with the project API (``api.project``). Two chains of its libraries, checked out over SSH from the branch
+Written with the project API (``csorchestrator.api``). Two chains of its libraries, checked out over SSH from the branch
 of the forks on csCMake's ``src`` layout (``feature/csorchestrator-1.0``), with csCMake, and built in csCMake's
 default variants (a run keeps those of this host), each after the libraries it needs::
 
@@ -25,11 +25,7 @@ Each part alone or together: ``-p checkout-build`` no release, ``-p build`` the 
 The workspace in the top ``_csw``: the linters skip that one only, and the clones hold Python files of their own.
 """
 
-from csorchestrator.api.project import Project, standard_profiles
-from csorchestrator.api.recipe import Recipe
-from csorchestrator.domain.package import Package
-from csorchestrator.toolbox import cscmake
-from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
+from csorchestrator.api import DEBUG, RELEASE, CsCMake, Package, Project, Recipe, cscmake
 
 BRANCH = "feature/csorchestrator-1.0"
 """The forks on the ``src`` layout: a branch of each until third_party_base_libs moves (S7)."""
@@ -55,4 +51,4 @@ def create_recipe() -> Recipe:
     eigen = p.repo("eigen3", ref=BRANCH).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=BRANCH).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=BRANCH).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
-    return p.recipe(profiles=standard_profiles())
+    return p.recipe()

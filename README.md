@@ -42,7 +42,7 @@ each moves to 1.0. `migration/reference/` holds the 0.1.x recipes of every proje
 ```
 src/csorchestrator/
   application   CLI, TUI (Textual), GUI (PySide6), the view-model they share, generators
-  api           Project, Repo, Provider, Builder: compiled to steps
+  api           what a recipe imports: Project, Repo, Provider, the builders; compiled to steps
   toolbox       solved CI and system problems, by name
   engine        profiles, selection, executor (thread-safe, cancellable), events and sinks, guards
   backends      the handlers of each step type: local, GitHub
@@ -53,6 +53,27 @@ src/csorchestrator/
 tests/          pytest; coverage at least 80%
 migration/      the 0.1.x recipes, for reference (removed when every project is on 1.0)
 ```
+
+A recipe imports from one module, `csorchestrator.api`, and gives what `p.recipe()` returns:
+
+```python
+from csorchestrator.api import DEBUG, RELEASE, CsCMake, Project, Recipe, cscmake
+
+
+def create_recipe() -> Recipe:
+    p = Project("libs", variants=cscmake.default_variants(), git="https://github.com/me", version="1.2.0")
+    p.repo("csCMake", ref="v1.4.0")
+    p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
+    return p.recipe()
+```
+
+What stays as it is in every 1.x, a release only adding to it (`tests/api/snapshots/public_api.txt`): the names of
+`csorchestrator.api` and of its helpers `cscmake`, `commands` and `smoke`. What may change in any version:
+
+- every other module, and so what a recipe writes by hand with their types: `p.recipe(steps=, extensions=, rules=,
+  profiles=)`;
+- `csorchestrator-ci`, the command of the generated workflows: a workflow installs the csorchestrator it was generated
+  for; generate it again to move to another.
 
 Each layer imports only the ones below it, and only `application` may import Qt or Textual: import-linter
 (`pyproject.toml`) checks both. CI on this branch runs on demand: `gh workflow run ci.yml --ref next`.

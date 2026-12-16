@@ -61,7 +61,7 @@ WINDOWS = cscmake.variant(
 SMOKE = next(p for p in standard_profiles() if p.name == StandardProfile.SMOKE)
 posix = pytest.mark.skipif(sys.platform == "win32", reason="the program is a shell script")
 ASSESSORS = """
-from csorchestrator.ci.smoke import SmokeRun, exit_code, opengl
+from csorchestrator.api import SmokeRun
 
 def solved(run: SmokeRun) -> list[str]:
     written = run.out / "result.txt"
@@ -69,8 +69,8 @@ def solved(run: SmokeRun) -> list[str]:
         return ["result.txt not written"]
     return [] if written.read_text() == "42" else [f"found {written.read_text()}", f"in {run.configuration.name}"]
 
-def called_together(run: SmokeRun) -> list[str]:
-    return [*exit_code(run, 3), *opengl(run, 3, 3)]
+def ends_with_3(run: SmokeRun) -> list[str]:
+    return [] if run.exit_code == 3 else [f"exit code {run.exit_code}", f"it said {run.output.strip()}"]
 
 def raises(run):
     raise RuntimeError("a bug")
@@ -330,14 +330,11 @@ def test_the_common_assessors_are_all_asked(tmp_path: Path, script: str, said: l
 
 
 @posix
-def test_the_common_assessors_called_in_one_of_the_project(tmp_path: Path) -> None:
-    mine = (Assessor("tests/assess.py", "called_together"),)
-    assert Tried(tmp_path / "a", "echo OpenGL 3.3; exit 3").run(assessors=mine, exit_code=None).ok
-    failed = Tried(tmp_path / "b", "echo OpenGL 3.2").run(assessors=mine, exit_code=None)
-    assert [d.message.partition(": ")[2] for d in failed.errors] == [
-        "exit code 0, expected 3",
-        "OpenGL 3.2, expected 3.3 or later",
-    ]
+def test_an_assessor_of_the_project_for_any_exit_code(tmp_path: Path) -> None:
+    mine = (Assessor("tests/assess.py", "ends_with_3"),)
+    assert Tried(tmp_path / "a", "exit 3").run(assessors=mine, exit_code=None).ok
+    failed = Tried(tmp_path / "b", "echo done").run(assessors=mine, exit_code=None)
+    assert [d.message.partition(": ")[2] for d in failed.errors] == ["exit code 0", "it said done"]
 
 
 # --- a screen, the software OpenGL
@@ -507,7 +504,7 @@ def _local(plan: Plan, workspace: Path, project: Path | None) -> list[str]:
 def test_the_profile_smoke_here(tmp_path: Path) -> None:
     p, app = _project()
     app.smoke("bin/app", "hello", on={Host.WINDOWS: None}, assessor=Assessor("tests/assess.py", "solved"))
-    session = Session.open(p.recipe(profiles=standard_profiles()), tmp_path / "made/project", tmp_path / "ws")
+    session = Session.open(p.recipe(), tmp_path / "made/project", tmp_path / "ws")
     workspace, project = _ready(tmp_path, p, "printf 42 > result.txt; echo $1")
     steps = list(session.value.steps(SMOKE).value or ()) if session.value is not None else []
     only_linux = [s for s in steps if getattr(s.scope, "variant", LINUX) != WINDOWS]

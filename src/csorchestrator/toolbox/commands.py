@@ -1,12 +1,12 @@
 """A repository built by commands of the recipe, not by csCMake (Qt: its own ``configure``)::
 
-    from csorchestrator.toolbox.commands import Commands, build, configure, install
+    from csorchestrator.api import BuildCommand, Commands, Variant, commands
 
     def qt(variant: Variant) -> list[BuildCommand]:
         return [
-            configure("{source}/configure", "-release", "-prefix", "{install}"),
-            build("cmake", "--build", "."),
-            install("cmake", "--install", "."),
+            commands.configure("{source}/configure", "-release", "-prefix", "{install}"),
+            commands.build("cmake", "--build", "."),
+            commands.install("cmake", "--install", "."),
         ]
 
     p.repo("qt6", ref="v6.12.0", url="https://github.com/qt/qt5.git").build(Commands(qt))
@@ -25,6 +25,9 @@ from csorchestrator.domain.cscmake_build import BuildSource, Phase
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.toolbox.cscmake import RELEASE, BuildFolders, short_name
+
+__all__ = ["build", "configure", "install", "prepare", "test"]
+"""What of it is public (``csorchestrator.api``), beside the builder the API names itself."""
 
 
 def prepare(*words: str) -> BuildCommand:

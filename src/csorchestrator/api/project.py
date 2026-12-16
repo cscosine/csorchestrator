@@ -101,7 +101,7 @@ class StandardProfile(StrEnum):
 
 
 def standard_profiles() -> tuple[Profile, ...]:
-    """The profiles of every project, by the tags of its steps (``p.recipe(profiles=standard_profiles())``): the
+    """The profiles of every project, by the tags of its steps (``p.recipe()`` has them): the
     checkouts; the checkouts, the providers and the builds; the providers and the builds of the sources as they are;
     the release from what is installed; the quality checks of what is built (``all`` leaves them out on a developer's
     machine, not in a workflow). The recipe's ``all`` runs everything."""
@@ -750,7 +750,7 @@ class Project:
         self,
         *,
         steps: Sequence[Step] = (),
-        profiles: Sequence[Profile] = (),
+        profiles: Sequence[Profile] | None = None,
         extensions: Sequence[Extension] = (),
         rules: Sequence[PlanRule] = (),
         triggers: Triggers = ON_DEMAND,
@@ -758,14 +758,18 @@ class Project:
         csorchestrator: InstallFrom | None = None,
         free_disk_space: bool = False,
     ) -> Recipe:
-        """The recipe of the project: its steps, then ``steps`` written by hand; ``retry``: the workflow
-        that runs again the jobs GitHub had no runner for (``Recipe.retry``); ``csorchestrator``: the one its workflow
-        installs (``Recipe.csorchestrator``); ``free_disk_space``: on its runners first, for a large build
-        (``Recipe.free_disk_space``)."""
+        """The recipe of the project, with the profiles of every project (``standard_profiles``). ``retry``: the
+        workflow that runs again the jobs GitHub had no runner for (``Recipe.retry``); ``csorchestrator``: the one
+        its workflow installs (``Recipe.csorchestrator``); ``free_disk_space``: on its runners first, for a large
+        build (``Recipe.free_disk_space``).
+
+        By hand, of types outside ``csorchestrator.api``, which may change in any version: ``steps``, after the
+        project's, and the ``extensions`` that handle them; ``rules`` of the plan; ``profiles``, in place of
+        ``standard_profiles()`` (beside them: ``(*standard_profiles(), mine)``)."""
         return Recipe(
             name=self.name,
             steps=(*self.steps(), *steps),
-            profiles=tuple(profiles),
+            profiles=standard_profiles() if profiles is None else tuple(profiles),
             extensions=tuple(extensions),
             rules=tuple(rules),
             triggers=triggers,

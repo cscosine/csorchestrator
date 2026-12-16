@@ -643,6 +643,10 @@ The new core (plan `PLAN-csorchestrator-architecture.md`, slices S0-S8); the pro
   Ubuntu) is left out, the others are used; before, the whole release was refused. A kind of system need not known here is
   an error that says to update csorchestrator; before, it was ignored.
 - The manifest says where each source comes from (`url`): `qt6` is `https://github.com/qt/qt5`.
+- A recipe imports from one module, `csorchestrator.api`, stable in 1.x with its helpers `cscmake`, `commands` and
+  `smoke`; the other modules, the steps, extensions, rules and profiles written by hand, and `csorchestrator-ci` may
+  change in any version. An assessor of a smoke test imports `SmokeRun` from it.
+- `p.recipe()` has the standard profiles; `profiles=` is for others, in their place.
 - Fixed: the generated workflow of a project built in place (`self_repo`) looked for its build and install in a folder
   named as the one it was generated in, a worktree's for example, not as the repository: regenerate the workflow.
 

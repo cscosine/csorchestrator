@@ -14,15 +14,26 @@ this repository's own ``csorchestrator-ci``::
     csorchestrator --recipe tests/github_smoke/github_smoke.py generate github -o .github/workflows/smoke-github.yml
 """
 
-from csorchestrator.api.project import Project
-from csorchestrator.api.recipe import Recipe
-from csorchestrator.backends.github_retry import Retry, WatchedWorkflow
-from csorchestrator.backends.github_workflow import FromTheProject, Triggers
-from csorchestrator.domain.package import Package
-from csorchestrator.domain.platform import Architecture, Compiler, CompilerVersion, Generator, Host, OsVersion
-from csorchestrator.domain.scope import Variant
-from csorchestrator.toolbox import cscmake
-from csorchestrator.toolbox.cscmake import DEBUG, RELEASE, CsCMake
+from csorchestrator.api import (
+    DEBUG,
+    RELEASE,
+    Architecture,
+    Compiler,
+    CompilerVersion,
+    CsCMake,
+    Generator,
+    Host,
+    OsVersion,
+    Package,
+    Project,
+    Recipe,
+    Retry,
+    Triggers,
+    Variant,
+    WatchedWorkflow,
+    cscmake,
+)
+from csorchestrator.backends.github_workflow import FromTheProject  # csorchestrator's own recipe only
 
 WORKFLOW = ".github/workflows/smoke-github.yml"
 GIT = "https://github.com/cscosine"

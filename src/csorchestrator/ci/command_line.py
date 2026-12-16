@@ -12,6 +12,9 @@ generated workflow holds the whole command: the recipe is not read on the runner
     csorchestrator-ci stamp --release _csw/release/libs-1.2.0 --version 1.2.0-rc2 --out ...
     csorchestrator-ci promote --project libs --version 1.2.0 --repository https://github.com/org/libs --out ...
 
+It is not for a person, nor for a workflow written by hand: its options may change in any version. A generated
+workflow installs the csorchestrator its commands are written for (``InstallFrom``).
+
 ``words`` writes the command of a piece of work, ``work_of`` reads it back: side by side, each the other's inverse.
 """
 
@@ -170,7 +173,9 @@ def words(work: Work) -> list[str]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog=PROGRAM, description="The work of a release, as a generated workflow runs it.", allow_abbrev=False
+        prog=PROGRAM,
+        description="The work of a release, as a generated workflow runs it; its options may change in any version.",
+        allow_abbrev=False,
     )
     commands = parser.add_subparsers(dest="command", required=True)
     provide = commands.add_parser(PROVIDE, help="the providers' packages of a variant, from their GitHub releases")

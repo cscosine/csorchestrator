@@ -7,8 +7,8 @@ Requirements combine in a tuple, and a function that returns such a tuple is a r
         return qt_gui(), env(MY_CONFIG="{files}/config.json"), files("tests/config.json")
 
 Assessors, one or several, all asked: the project's own, ``Assessor("tests/assess.py", "solved")``, and the common
-``output_has``, ``file_written``, ``opengl``, which need no file. ``csorchestrator.ci.smoke`` has the same checks for a
-function of the project to call.
+``output_has``, ``file_written``, ``opengl``, which need no file. The project's own is a function given the run
+(``csorchestrator.api.SmokeRun``) that returns what is wrong, a line each.
 """
 
 from csorchestrator.domain.smoke import (

@@ -1,13 +1,10 @@
-"""What the assessor of a smoke test is given (``toolbox.smoke.Assessor``), and common checks to call in one. Each
-returns what is wrong, so they add up::
+"""What the assessor of a smoke test is given (``SmokeRun``; a project's own imports it from ``csorchestrator.api``),
+and the common checks (``toolbox.smoke``), each returning what is wrong::
 
-    from csorchestrator.ci.smoke import SmokeRun, exit_code, opengl
+    from csorchestrator.api import SmokeRun
 
-    def starts(run: SmokeRun) -> list[str]:
-        return [*exit_code(run, 0), *opengl(run, 3, 3)]
-
-None is needed: ``smoke()`` expects the exit code 0 by itself, and takes the others in the recipe too
-(``toolbox.smoke``).
+    def solved(run: SmokeRun) -> list[str]:
+        return [] if "solved" in run.output else ["not solved"]
 """
 
 import re
@@ -33,11 +30,6 @@ class SmokeRun:
     folder: Path
     files: Path
     out: Path
-
-
-def exit_code(run: SmokeRun, expected: int = 0) -> list[str]:
-    """For a test with ``exit_code=None``: otherwise it is checked before the assessors."""
-    return [] if run.exit_code == expected else [f"exit code {run.exit_code}, expected {expected}"]
 
 
 def output_has(run: SmokeRun, text: str) -> list[str]:

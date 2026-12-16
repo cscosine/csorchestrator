@@ -25,7 +25,7 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Architecture, Compiler, Difference, Generator, Host, OsVersion
-from csorchestrator.domain.profile import ALL
+from csorchestrator.domain.profile import ALL, Profile, Selection, TagTarget
 from csorchestrator.domain.provide_step import ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.quality import Check
@@ -116,6 +116,13 @@ def test_the_standard_profiles_select_by_the_projects_tags() -> None:
         chosen = {e.step.key for e in plan.value.selected}
         archives = {s.key for s in steps if isinstance(s, DeploymentStep) and name == StandardProfile.SMOKE}
         assert chosen == archives | {s.key for s in steps if s.tags & tags}, name
+
+
+def test_a_recipe_has_the_standard_profiles_unless_it_says_others() -> None:
+    mine = Profile(name="mine", selections=(Selection(target=TagTarget(ProjectTag.BUILD)),))
+    assert _libs().recipe().profiles == standard_profiles()
+    assert _libs().recipe(profiles=(*standard_profiles(), mine)).profiles == (*standard_profiles(), mine)
+    assert _libs().recipe(profiles=()).profiles == ()
 
 
 def test_the_recipe_records_what_is_published_and_adds_steps_by_hand() -> None:

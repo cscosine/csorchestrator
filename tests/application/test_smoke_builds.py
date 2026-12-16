@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from csorchestrator.api.project import Project, standard_profiles
+from csorchestrator.api.project import Project
 from csorchestrator.application.cli import main
 from csorchestrator.domain.host import runnable_here
 from csorchestrator.domain.platform import Host
@@ -87,7 +87,7 @@ def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
     (project / "assess.py").write_text(
         'def says_the_chain(run):\n    return [] if run.output == "app(b(a))" else [f"said {run.output!r}"]\n'
     )
-    recipe = p.recipe(profiles=standard_profiles())
+    recipe = p.recipe()
     out = io.StringIO()
     for profile in ("all", "smoke"):
         arguments = ["--workspace", str(tmp_path / "ws"), "run", "-p", profile]

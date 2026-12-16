@@ -1,12 +1,10 @@
-"""csCMake's naming (its csv1 presets): the variants, their configurations, the presets of a build. The seed of S6's
-``CsCMakeBuilder``; a recipe uses it until then::
+"""csCMake's naming (its csv1 presets): the variants, their configurations, the presets of a build, and the builder of
+the project API (``CsCMake``). A recipe's::
 
-    from csorchestrator.toolbox import cscmake
-    from csorchestrator.toolbox.cscmake import DEBUG, RELEASE
+    from csorchestrator.api import DEBUG, RELEASE, Architecture, Compiler, CsCMake, Generator, Host, OsVersion, cscmake
 
     linux_gcc = cscmake.variant(Host.LINUX, OsVersion.UBUNTU_24_04, Architecture.X64, Compiler.GCC, Generator.NINJA)
-    cscmake.build(id="build/fmt", source=FromCheckout("fmt"), cscmake="csCMake", variant=linux_gcc,
-                  configurations=(DEBUG, RELEASE))
+    p = Project("libs", variants=(linux_gcc, *cscmake.default_variants(Host.MACOS)))
 """
 
 from collections.abc import Mapping, Sequence
@@ -29,6 +27,9 @@ from csorchestrator.domain.platform import (
 from csorchestrator.domain.quality import Check
 from csorchestrator.domain.scope import PerVariant, Variant
 from csorchestrator.domain.workspace import CSCMAKE
+
+__all__ = ["default_variants", "orin_variants", "variant"]
+"""What of it is public (``csorchestrator.api``), beside the builder and the configurations the API names itself."""
 
 FOLDER = CSCMAKE
 """Where every csCMake build finds csCMake, ``<workspace>/src/csCMake`` (where a repository's checkout goes by

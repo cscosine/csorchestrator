@@ -1,0 +1,110 @@
+DEBUG = Configuration(name='debug')
+PARANOID = Configuration(name='paranoid')
+RELEASE = Configuration(name='release')
+REL_WITH_DEB_INFO = Configuration(name='relWithDebInfo')
+Architecture.X64
+Architecture.ARM64
+ArchitectureVariant.GENERIC
+ArchitectureVariant.ORIN
+BuildCommand
+BuildFolders.LONG
+BuildFolders.SHORT
+BuildOrder.BY_PHASE
+BuildOrder.BY_CONFIGURATION
+Check.TIDY
+Check.COVERAGE
+Check.SANITIZE
+Commands(of, configuration=Configuration, folders=BuildFolders.LONG)
+Compiler.GCC
+Compiler.CLANG
+Compiler.APPLE_CLANG
+Compiler.MSVC
+Compiler.MSVC_CLANG
+CompilerVersion.DEFAULT
+CompilerVersion.MSVC_2022
+CompilerVersion.MSVC_2026
+Configuration(name)
+CsCMake(*configurations, order=BuildOrder.BY_PHASE, folders=BuildFolders.LONG, checks=())
+Difference.GENERIC
+Difference.COMPILER
+Difference.COMPILER_VERSION
+Difference.GENERATOR
+Every.MINUTES_5
+Every.MINUTES_10
+Every.MINUTES_15
+Every.MINUTES_20
+Every.MINUTES_30
+Every.HOUR
+Every.HOURS_2
+FromGit(ref)
+Generator.NINJA
+Generator.NINJA_MULTI_CONFIG
+Generator.VISUAL_STUDIO_2022
+Generator.VISUAL_STUDIO_2026
+Generator.XCODE
+Host.LINUX
+Host.MACOS
+Host.WINDOWS
+On(os_version=(), architecture=(), architecture_variant=(), compiler=())
+OsVersion.UBUNTU_22_04
+OsVersion.UBUNTU_24_04
+OsVersion.UBUNTU_26_04
+OsVersion.MACOS_15
+OsVersion.MACOS_26
+OsVersion.WINDOWS_10
+Package.BINARIES
+Package.HEADERS
+Platform(*, host, os_version, architecture, compiler, generator, architecture_variant=ArchitectureVariant.GENERIC, compiler_version=CompilerVersion.DEFAULT)
+Project(name, *, variants, git=None, depth=None, version=None, avoid=())
+Project.deployments()
+Project.provider(name, *, version, variant=None)
+Project.published()
+Project.recipe(*, steps=(), profiles=None, extensions=(), rules=(), triggers=Triggers, retry=Retry, csorchestrator=None, free_disk_space=False)
+Project.repo(name, *, ref, url=None, folder=None, depth=None)
+Project.self_repo()
+Project.steps()
+ProjectError
+Provider
+Provider.package(*names)
+Recipe
+Repo
+Repo.build(builder)
+Repo.depends_on(*items, use=Use.BUILD)
+Repo.deployment(name)
+Repo.publish(package=Package.BINARIES, *, version=None)
+Repo.system(*, apt=(), software=(), when=On, use=Use.BUILD)
+Retry(*, times=3, every=Every.HOUR, also=())
+Scripts(check, install)
+SmokeRun(*, system, configuration, exit_code, output, folder, files, out)
+SystemSoftware(name, version, linux=None, windows=None, macos=None)
+Triggers(branches=(), paths=(), schedule=None, release_tag=True)
+Use.BUILD
+Use.BUILD_ONLY
+Use.TEST
+Use.SOURCE
+Variant(name, platform=None)
+WatchedWorkflow(*, name, file, gate=None)
+commands.build(*words)
+commands.configure(*words)
+commands.install(*words)
+commands.prepare(*words)
+commands.test(*words)
+cscmake.default_variants(host=None)
+cscmake.orin_variants()
+cscmake.variant(host, os_version, architecture, compiler, generator, *, architecture_variant=ArchitectureVariant.GENERIC, compiler_version=CompilerVersion.DEFAULT)
+smoke.AnyAssessor
+smoke.Assessor
+smoke.Requirement
+smoke.Requires
+smoke.apt(*names)
+smoke.display()
+smoke.env(**values)
+smoke.file_written(name)
+smoke.files(*paths)
+smoke.opengl(major, minor)
+smoke.output_has(text)
+smoke.qt_gui()
+smoke.runner_env(**values)
+smoke.software_opengl(library=opengl32.dll)
+Repo.deployment()
+Repo.deployment().smoke(program, *arguments, name=None, requires=(), assessor=(), exit_code=0, timeout=120.0, on=None, clean_environment=True)
