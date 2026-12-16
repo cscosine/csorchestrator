@@ -1,22 +1,19 @@
 ---
 name: csorchestrator-development
 description: >-
-  Develops csorchestrator itself. On `next`: the new core 1.0 (layers application, api, toolbox, engine, backends,
-  stores, ci, domain, foundation), built in the slices of its plan. On `main`: 0.1.x, frozen (fixes only). Use when
-  changing csorchestrator's code, its layers or import contracts, its tests, or its CLI / TUI / GUI.
+  Develops csorchestrator itself (layers application, api, toolbox, engine, backends, stores, ci, domain, foundation).
+  Use when changing csorchestrator's code, its public API, its layers or import contracts, its tests, or its CLI / TUI /
+  GUI.
 ---
 
 # Developing csorchestrator
 
-## Which branch
+Work goes on `main`, as everywhere (the org rules). The design and its decisions:
+`cscosine/.github/plans/PLAN-csorchestrator-architecture.md` (section 4: the layers; section 3b: B15-B20). A release is a
+tag: `vX.Y.Z-rcN` with the version `X.Y.ZrcN` in `pyproject.toml`, the final `vX.Y.Z` with `X.Y.Z`: a generated workflow
+installs the tag of the version that wrote it, so the two must agree.
 
-- **`next`**: csorchestrator 1.0, the new core, in slices S0-S8 of
-  `cscosine/.github/plans/PLAN-csorchestrator-architecture.md` (section 4: the layers; section 5: the slices and
-  their checks; section 3b: B15-B20). One commit per sub-step, naming it (e.g. `S0b`).
-- **`main`**: 0.1.x, used by every project until it moves to 1.0. Frozen: a fix only when it blocks or is clearly
-  worth it (as v0.1.4, the smaller archives). Its layout is described by `main`'s own version of this skill.
-
-## The layers (next)
+## The layers
 
 ```
 application   CLI, TUI (Textual), GUI (PySide6), view-model, generators
@@ -218,7 +215,7 @@ foundation    file system, git, hashing, processes
 ./setup.sh && source .venv/bin/activate
 pytest --cov                   # coverage at least 80% (pyproject.toml)
 pre-commit run --all-files     # ruff, mypy strict, import-linter (no tests: pytest is its own step)
-gh workflow run ci.yml --ref next   # CI on this branch: on demand only
+gh workflow run ci.yml --ref feature/<topic>   # CI of a branch; `main`: at every push
 
 # the smoke project (fake steps, offline); it writes only in tests/smoke/_csw (git-ignored)
 csorchestrator --recipe tests/smoke/smoke_recipe.py describe -p happy

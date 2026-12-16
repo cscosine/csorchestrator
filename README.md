@@ -37,11 +37,9 @@ branch: `copier update --defaults`.
 `./open-code.sh` (Windows: `.\open-code.ps1`) opens VS Code on the repository with the venv active.
 <!-- cs-template:end -->
 
-## csorchestrator 1.0 (this branch, `next`)
+## How it is made
 
-The new core of csorchestrator, built in slices (plan: `cscosine/.github`,
-`plans/PLAN-csorchestrator-architecture.md`, sections 4 and 5). The projects use 0.1.x, released from `main`, until
-each moves to 1.0. `migration/reference/` holds the 0.1.x recipes of every project: 1.0 offers every feature they use.
+Its design and the decisions behind it: `cscosine/.github`, `plans/PLAN-csorchestrator-architecture.md`, section 4.
 
 ```
 src/csorchestrator/
@@ -92,4 +90,4 @@ What stays as it is in every 1.x, a release only adding to it (`tests/api/snapsh
   for; generate it again to move to another.
 
 Each layer imports only the ones below it, and only `application` may import Qt or Textual: import-linter
-(`pyproject.toml`) checks both. CI on this branch runs on demand: `gh workflow run ci.yml --ref next`.
+(`pyproject.toml`) checks both.

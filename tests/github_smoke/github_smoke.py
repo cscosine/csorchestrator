@@ -61,7 +61,7 @@ VARIANTS: tuple[Variant, ...] = (
 )
 TRIGGERS = Triggers(
     release_tag=False,  # a test: nothing published
-    branches=("main", "next"),
+    branches=("main",),
     paths=(WORKFLOW,),  # a change of the generator's output: proven on the runners
     schedule="35 19 * * 0",  # Sunday 20:35 CET, after csorchestrator's own weekly CI (20:15)
 )
