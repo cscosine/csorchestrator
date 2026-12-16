@@ -1,109 +1,123 @@
 ---
 name: csorchestrator-usage
-description: Using csorchestrator in a cscosine project (a <name>_project.py script with create_orchestrator(), a <name>_config.py, a dependencies/ folder with *.csOrchestratorManifest files, a csorchestratorsdk/ folder, a generated .github/workflows/<name>.yml). Use when changing what a project builds or downloads (repositories, refs, build configurations, providers and their release tags, the platform matrix, the weekly schedule, deployments and their smoke tests), regenerating the workflow, choosing the csorchestrator version of a project, or reading a failure of the generated CI. Not for developing csorchestrator itself.
+description: Using csorchestrator 1.x in a project (a <name>_project.py recipe with create_recipe() on csorchestrator.api, a generated .github/workflows/<name>.yml and <name>-retry.yml, a _csw workspace, a cs-workspace.local.toml). Use when changing what a project builds, downloads or releases (repositories, refs, configurations, providers and their versions, variants, system packages, quality checks, deployments and their smoke tests, triggers), regenerating the workflow, building or working on a library locally, making a release candidate or a final, choosing the csorchestrator version of a project, or reading a failure of a run or of the generated CI. Not for developing csorchestrator itself.
 ---
 
 # Using csorchestrator
 
-csorchestrator turns one Python script per project, `<name>_project.py`, into a build: run locally, or translated
-into a GitHub Actions workflow (one job per platform variant) that builds `main` and the tags, and on a tag publishes a
-GitHub Release with binary packages and a **manifest** (`<name>-<version>.csOrchestratorManifest`). Other projects
-download those packages instead of rebuilding them: the releasing project is their **provider**.
+A project has one recipe, `<name>_project.py`: what is checked out and built, for which platforms (**variants**), what is
+downloaded from other projects' releases (**providers**) and what is released. The same recipe runs locally and as the
+GitHub workflow csorchestrator generates.
 
-Its API is the one of `v0.1.x`, before a planned rewrite: copy the patterns of the existing project scripts below
-rather than inventing new calls, and read the source (`src/csorchestrator/application/recipes/`) for the arguments.
+The explanation for people, with examples of everything: the
+[user guide](https://github.com/cscosine/csorchestrator/blob/main/docs/user-guide.md). The exact names and parameters of
+the API: the docstrings of the installed `csorchestrator.api`
+(`python -c "import csorchestrator.api as a; help(a.Project)"`); do not invent calls.
 
-## The files of a project
+## The files
 
 | File | What it is | Edited by |
 |---|---|---|
-| `<name>_project.py` | the recipe: `create_orchestrator()` builds the `Orchestrator`; `main()` makes the script the CLI | hand |
-| `<name>_config.py` | what the project needs from its providers (`external_dependencies`), its library list; a provider also ships it in its release (`additional_files_list`) for its consumers | hand |
-| `dependencies/` | the providers' manifests and their `<provider>_config.py`, downloaded each time the script builds its orchestrator (any command; the provider releases must exist) | generated: never by hand |
-| `csorchestratorsdk/portable/` | code the generated jobs run, copied from csorchestrator | generated: never by hand |
-| `.github/workflows/<name>.yml` | the CI | generated: never by hand |
-| `setup.sh` / `setup.ps1` | venv + the pinned csorchestrator (template-owned) | template |
+| `<name>_project.py` | the recipe, `create_recipe()` | hand |
+| `.github/workflows/<name>.yml`, `<name>-retry.yml` | the CI; runs again the jobs GitHub had no machine for | generated: never by hand |
+| `cs-workspace.local.toml` | the developer's own choices on this machine; git-ignored, may be absent | the developer; ask before changing it |
+| `_csw/` | the workspace: checkouts, builds, packages; git-ignored | runs. `_csw/src/<library>` may hold the developer's work |
 
 ## Commands
 
-```bash
-./setup.sh                                   # the pinned csorchestrator version (a template answer)
-./setup.sh --csorchestrator=v0.1.1-rc1       # another tag or branch of github.com/cscosine/csorchestrator
-./setup.sh --csorchestrator=../csorchestrator  # a local clone, editable (while changing csorchestrator)
-source .venv/bin/activate
+In the project's folder, with its `.venv` active (`source .venv/bin/activate`); elsewhere `--recipe <file>` first.
 
-./<name>_project.py describe                  # phases, steps, matrix: no build
-./<name>_project.py generate-github-workflow  # writes .github/workflows/<name>.yml, refreshes csorchestratorsdk/
-./<name>_project.py                           # = run: the whole build locally (long; see below)
+```bash
+csorchestrator describe [-p <profile>]     # the steps, the variants here, what would run and why not: builds nothing
+csorchestrator status                      # every checkout as it is on disk, offline
+csorchestrator run -p <profile> --compiler gcc   # --variant <name>: one variant
+csorchestrator runs show --log             # the last run, with its output
+csorchestrator generate github [--check]   # the workflows; --check exits 3 when they were out of date
+csorchestrator clean build --dry-run       # what a clean would delete: src, build, install, deploy, all
 ```
 
-Global options: `--sink {print,colored,colorama,none}`, `--markdown <file>` (a Markdown report). The console script
-`csorchestrator run|describe|generate-github-workflow <script>` does the same.
+Profiles: `all` (default), `checkout`, `checkout-build`, `build` (the sources as they are), `release`, `quality`, `smoke`, and
+the developer's. Exit codes: 1 the run failed, 2 nothing ran (wrong command, recipe, profile or plan), 3 `--check`, 70 a bug
+of csorchestrator (report in `_csw/.csorchestrator/bug-reports/`).
 
-After **any** change of the project script or `<name>_config.py`: `generate-github-workflow`, then commit the script,
-the workflow, `dependencies/` and `csorchestratorsdk/` together. A hand edit of the workflow is overwritten next time.
+- After any change of the recipe: `describe` (is it valid), then `generate github`, and both are committed together.
+- Do not run the whole of a project to check a change of its recipe (Qt, OpenCV: hours): `describe` and `generate` are
+  the checks. One library, one compiler, one configuration is enough locally; CI builds the rest.
+- `--yes` and `--mode reset` drop local work without asking: never on your own.
 
-Do not run the full build locally to check a change: it checks out and builds every repository, downloads every
-provider, for hours. `describe` and `generate-github-workflow` are the checks; CI builds (a tag build is the test of a
-release; a `feature/*` branch: `gh workflow run <name>.yml --ref feature/<topic>`).
-
-## The project script
-
-The shape every project uses (see `csImgTracker_project.py`, `csfoundation_project.py`):
+## The recipe
 
 ```python
-o = create_default_orchestrator(
-    name="myProject", version="0.2.0",              # the release version: also in pyproject.toml, project(VERSION)
-    base_install_dir=Path("_csw/install"),
-    schedule=Cron.weekly(DayOfWeek.MON, hour=4, minute=40),   # UTC; its own slot of the weekly queue
-    additional_files_list=[Path("myProject_config.py")],      # a provider: shipped to its consumers
-    additional_matrix_list=get_context_list_linux("ubuntu26.04") + get_context_list_macos("macos15"),
-)
-checkout_repos(o, base_target_dir=Path("_csw"),
-               repo_ref_dict=extract_repo_ref_dict(repos),                      # inner libraries, at "main"
-               release_archive_list=[create_cscmake_release_archive("1.1.0")])  # csCMake by release
-install_<name>_build_dependencies(...)          # from <name>_config.py: providers' packages into _csw/libs
-build_repos(o, base_target_dir=Path("_csw"), repo_build_config_dict=..., build_self=BuildConfig.DEBUG_RELEASE)
-check_repos_quality(o, base_target_dir=Path("_csw"), repos=[...])   # csCMake tidy, coverage, sanitize
-create_and_upload_artifacts(o, base_install_dir=..., repos_auto_search_list=[...])
-create_and_upload_deployments(o, base_build_dir=..., build_config=..., output_dir=...)   # csCMake cs_deployment
-add_gui_deployment_smoke_test_return_0(o, deployment="app", executable="bin/app", ...)  # runs the deployment
+from csorchestrator.api import DEBUG, RELEASE, Check, CsCMake, Project, Recipe, Triggers, Use, cscmake, smoke
+
+
+def create_recipe() -> Recipe:
+    p = Project("myapp", variants=cscmake.default_variants(), git="https://github.com/cscosine", depth=1, version="0.2.0")
+    p.repo("csCMake", ref="v1.4.0")
+    libs = p.provider("third_party_base_libs", version="0.2.0")
+    core = p.repo("myCore", ref="main").build(CsCMake(DEBUG, RELEASE, checks=(Check.TIDY,)))
+    core.depends_on(libs["eigen3"]).depends_on(libs["Catch2"], use=Use.TEST).publish()
+    app = p.self_repo().build(CsCMake(DEBUG, RELEASE)).depends_on(core)
+    app.deployment("app").smoke("bin/myapp", "--smoke", requires=smoke.qt_gui(), assessor=smoke.opengl(4, 1))
+    return p.recipe(triggers=Triggers(branches=("main",), schedule="40 4 * * 1"))
 ```
 
-`base_target_dir` is the workspace of csCMake's standalone layout, `_csw` (`${sourceDir}/_csw/csCMake/...` in the
-project's `csCMakeProjectSetup.json`), and the other folders are in it (`_csw/install`, `_csw/libs`, ...): the recipe
-writes them, they must agree with the layout.
+- Import from `csorchestrator.api` only: stable in 1.x. Any other module may change in any version.
+- `version` is the final one (`0.2.0`), also when a candidate is made; often read from `pyproject.toml`.
+- `use=`: `BUILD` (default; the consumers of the package need it too), `BUILD_ONLY`, `TEST`, `SOURCE` (reads its sources).
+- What a build needs of Ubuntu: `.system(apt=[...], when=On(...), use=...)`. A package's consumers get what its recipe says
+  with `Use.BUILD`: never repeat a provider's packages in a consumer.
+- Standard profiles are there by default; `checks=` runs in one job on GitHub; `Check.TIDY` needs `clang-tidy==<version>` in
+  the development dependencies.
+- Not built with csCMake: `.build(Commands(...))` (csqt6). A variant a provider has not: the most compatible one is taken;
+  `provider(variant=...)` or `Project(avoid=...)` change the choice.
 
-| Need | Where |
-|---|---|
-| an inner library (built here) and its ref | `repos = {"csCore": RepoRefBuildPublishConfig("main", BuildConfig....)}`; a `feature/<topic>` ref while a change spans repositories, back to `main` before merging |
-| configurations built | `BuildConfig`: `DEBUG`, `RELEASE`, `RELWITHDEBINFO`, `PARANOID`, `DEBUG_RELEASE`, `DEBUG_RELEASE_RELWITHDEBINFO_PARANOID`; `None` = checkout only. Must be configurations of the CMake project (csCMake `cs_initialize_project`) |
-| platforms | default matrix: Ubuntu 22.04 / 24.04 (x64, arm64; GCC, Clang), Windows (MSVC, clang-cl; Visual Studio, Ninja); opt-in: `get_context_list_linux("ubuntu26.04")`, `get_context_list_macos("macos15" / "macos26")` in `additional_matrix_list` |
-| csCMake version | `create_cscmake_release_archive("<version>")`: always a release |
-| prebuilt libraries of another project | `<name>_config.py`: a `ManifestGithub(org="cscosine", git_repo=..., project_name=..., project_version=..., release_tag="v...")` per provider, and `external_dependencies = {provider: {"<my lib>": ["<their lib>", ...]}}`; the provider's own mapping function by name (e.g. csqt6: `"qt6_mapping"`) |
-| weekly run | `schedule=Cron.weekly(...)` (UTC): a slot after the projects it depends on, never the default (Monday 03:00 UTC); the queue is in `cscosine/.github` `ECOSYSTEM.md` |
-| triggers | default: push to `main`, tags `v*.*.*`; no PR builds |
-| quality checks | `check_repos_quality(o, base_target_dir, repos, variants=..., check_self=...)` after `build_repos` (`check_self=True`: the project's own build, `build_self`, too): each check of the build's `cscmake-checks.json` (csCMake 1.3.0+: `tidy`, `coverage`, `sanitize`, the project's `DEFAULT_CONFIG`), in one variant by default (`get_default_quality_context_list()`: Ubuntu 24.04 x64 Clang Ninja Multi-Config; any of `get_quality_context_list()`, in the matrix); a failed check fails the job and the release, the checks of the other repositories still run; summaries in the job summary (with the tidy errors), the coverage report an artifact; clang-tidy: the project's pin in `pyproject.toml` (from the project's `.venv`: in CI, `./setup.sh` runs before the checks) |
+Real recipes to copy from: `csfoundation_project.py` (libraries), `csImgTracker_project.py` (an application),
+`third_party_base_libs_project.py` (many small ones), `csqt6_project.py` (its own commands), `csopencvcuda_project.py`
+(software of the system with scripts).
+
+## Working on one library
+
+Usually in the project that builds it, with a profile in its `cs-workspace.local.toml`, then in `_csw/src/<library>`:
+
+```toml
+[repos.csVisOpenGL]
+mode = "keep"          # no run touches the checkout
+
+[profiles.vis]
+description = "csVisOpenGL and what it needs"
+select = [{ tag = "checkout" }, { tag = "provide" }, { step = "build/csCore" }, { step = "build/csVisOpenGL" }]
+```
+
+The modes: `update` (default: fetch and fast-forward, stops on local changes), `keep`, `reset` (drops local work). A
+branch of a library for everyone (a change across repositories): its `ref=` in the recipe. Only here: `ref` in
+`[repos.<name>]`. A provider's release of this machine: `[providers.<name>]`, `folder = ".../_csw/release/<name>-<version>"`.
 
 ## Releases
 
-1. Versions aligned in the release commit: `create_default_orchestrator(version=...)`, `pyproject.toml`, CMake
-   `project(VERSION)`; providers in `<name>_config.py` at released tags; csCMake at a release.
-2. Tag `vX.Y.Z-rcN` on `main`: the build publishes a pre-release with the packages and the manifest; consumers can
-   point to it. Green: tag `vX.Y.Z` on the same commit (it publishes the release), then
-   `git push origin 'vX.Y.Z^{commit}:stable'`. Red: fix, next rc number (tags are never moved).
-3. Libraries built by a distribution get their own tags on the commits used (the manifest records ref, commit, tag).
+Two tags on one commit, the version of the recipe without and with `-rcN`:
 
-The order between projects (release chain): csorchestrator, csCMake → third_party_base_libs → csqt6, csopencvcpu,
-csopencvcuda → csfoundation → csoptimization → applications. The `cs-org` plugin's `cs-release-train` skill drives a
-release across them.
+1. `v0.2.0-rc1` builds everything and publishes a pre-release. Consumers can name it: `version="0.2.0-rc1"`.
+2. `v0.2.0` builds nothing: it publishes the files of the last candidate of that commit as the final.
 
-## Reading a CI failure
+- A final therefore always needs a candidate published on its commit, also for a one-line fix.
+- Built against a provider's candidate: release the provider first, the recipe stays as it is. Only if the provider's final
+  came from another candidate, a new candidate here.
+- The workflow's failure says which of these is missing, and what to tag.
+- Tags are the user's decision: ask for each one.
 
-- The job name is the variant (`csv1-<os>-...-<generator>`), the steps are the phases of the script (`describe`
-  lists them). Reproduce one variant with the csCMake presets (`cmake --workflow --preset ...`) rather than `run`.
-- "manifest" / download errors: the provider tag in `<name>_config.py` has no release (yet), or the library name is
-  not in its manifest (`dependencies/<provider>-<version>.csOrchestratorManifest` lists them).
-- A workflow out of date with the script: regenerate, never patch the YAML.
-- A project moves to a new csorchestrator in planned rounds: the `setup.sh` pin (a template answer,
-  `csorchestrator_version`), `./setup.sh`, then `generate-github-workflow`.
+## When it fails
+
+- Locally: the end of the run, then `csorchestrator runs show --log`. Missing packages of the system: give the user the
+  command it prints; csorchestrator does not install on a developer's machine.
+- On GitHub: the failed step has the repository and the phase in its name (`csCore: test debug`). Jobs cancelled with no
+  step had no machine: the retry workflow (from the default branch) starts them again when the run has ended; by hand,
+  `gh api -X POST repos/<owner>/<repo>/actions/runs/<id>/rerun-failed-jobs`.
+- A workflow out of date with the recipe: `generate github`, never a patch of the YAML.
+
+## The version of csorchestrator
+
+The workflow installs the release that generated it. A project moves with
+`copier update -d csorchestrator_version=<tag>`, `./setup.sh`, `csorchestrator generate github`, one commit. While
+csorchestrator itself is being changed: `./setup.sh --csorchestrator=../csorchestrator`, and
+`p.recipe(csorchestrator=FromGit("<branch>"))` for CI; not left in a released project.

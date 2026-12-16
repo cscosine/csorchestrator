@@ -28,11 +28,11 @@ there, then `copier update --defaults`; never edit its parts here):
 
 One Python script per project: run locally or as a generated CI, releases as binary packages
 
+- **The user guide**: [docs/user-guide.md](docs/user-guide.md); its examples are tested
+  (`tests/application/test_user_guide.py`).
 - **Developing csorchestrator**: [.claude/skills/csorchestrator-development/SKILL.md](.claude/skills/csorchestrator-development/SKILL.md).
 - **The skill for the projects using csorchestrator**: [agent-plugin/skills/csorchestrator-usage/SKILL.md](agent-plugin/skills/csorchestrator-usage/SKILL.md),
   the Claude Code plugin `csorchestrator` of the `cscosine` marketplace (`cscosine/.github`). A change of the recipe
   API, the CLI or the generated files updates it in the same PR; its `version` in
   `agent-plugin/.claude-plugin/plugin.json` follows the csorchestrator version. Test it with
   `claude --plugin-dir agent-plugin`.
-- **On `next` (csorchestrator 1.0, the new core)**: the plugin still describes 0.1.x, which the projects use; it is
-  rewritten for 1.0 with the first project that moves (plan slice S7).

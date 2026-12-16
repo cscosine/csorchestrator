@@ -1,4 +1,5 @@
-"""The examples of docs/user-guide.md: the recipes and the developer's files are read as a user's would be."""
+"""The examples of docs/user-guide.md and of the usage skill (agent-plugin): the recipes and the developer's files are
+read as a user's would be."""
 
 import io
 import re
@@ -9,7 +10,9 @@ import pytest
 from csorchestrator.application.cli import ExitCode, main
 from csorchestrator.engine.profiles import LOCAL_FILE
 
-GUIDE = (Path(__file__).parents[2] / "docs" / "user-guide.md").read_text(encoding="utf-8")
+ROOT = Path(__file__).parents[2]
+GUIDE = (ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")
+SKILL = (ROOT / "agent-plugin" / "skills" / "csorchestrator-usage" / "SKILL.md").read_text(encoding="utf-8")
 
 # a project with the repositories the guide's developer's files name
 LIBRARIES = """\
@@ -27,8 +30,8 @@ def create_recipe() -> Recipe:
 """
 
 
-def _examples(language: str) -> list[str]:
-    return re.findall(rf"```{language}\n(.*?)```", GUIDE, re.DOTALL)
+def _examples(language: str, text: str = GUIDE) -> list[str]:
+    return re.findall(rf"```{language}\n(.*?)```", text, re.DOTALL)
 
 
 def _describe(folder: Path, *options: str) -> str:
@@ -39,8 +42,12 @@ def _describe(folder: Path, *options: str) -> str:
     return out.getvalue()
 
 
-@pytest.mark.parametrize("recipe", _examples("python"), ids=["a-library-alone", "an-application"])
-def test_the_recipes_of_the_guide_are_recipes(recipe: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "recipe",
+    [*_examples("python"), *_examples("python", SKILL)],
+    ids=["a-library-alone", "an-application", "the-skill's"],
+)
+def test_the_recipes_shown_are_recipes(recipe: str, tmp_path: Path) -> None:
     (tmp_path / "example_project.py").write_text(recipe, encoding="utf-8")
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "myapp"\nversion = "0.1.0"\n', encoding="utf-8")
     assert "build/" in _describe(tmp_path)
