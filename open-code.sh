@@ -65,7 +65,7 @@ open_python_only_workspace() { # <reason>
 }
 END_OF_WORKSPACE
   echo "$1: opening $name for Python only (venv $src/.venv): $file" >&2
-  echo "For C++: run the recipe first (python ${name}_project.py), then this script again." >&2
+  echo "For C++: run the recipe first (csorchestrator run), then this script again." >&2
   open_in_code "$file"
   exit 0
 }

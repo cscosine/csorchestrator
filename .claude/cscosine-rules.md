@@ -24,6 +24,10 @@ specific to this repository is in `AGENTS.md`.
 
 - Leave every change unstaged for review; never stage on your own. Stop and summarise after each step.
 - Commit only when the user says so (then `git add -A` and commit); push only when asked.
+- Exception, no review needed: a mechanical or trivial change (a version bump, a release date, a regenerated file, a
+  `copier update` without conflicts, a typo, a status in a plan) is committed and pushed directly, once its checks
+  pass, and reported in the summary. Not trivial: a change of behaviour, of an API or of these rules; in doubt, it is
+  reviewed. What the next points ask for (tags, releases, deletions) is still asked.
 - One commit (at least) per step; a commit message says what and why, its first line on its own.
 - Do not run the CI matrix locally: one host build is enough; the user runs CI on GitHub.
 - Ask before anything that cannot be undone or is seen by others: deleting branches, tags or releases, force pushes,
@@ -43,15 +47,15 @@ The commands for each case: [CONTRIBUTING.md](https://github.com/cscosine/.githu
 | `cpu`, `cuda` | the opencv fork | `main` (the common stack) plus the setup of the variant | Rebased on `main` |
 
 - Enforced by GitHub: no force push or deletion of `main` / `stable` (forks: no deletion), final tags never moved or
-  deleted. Everything else (a feature branch, waiting for CI before a tag, a release candidate first, PRs) is good
-  practice, skipped when in a hurry: a one-line fix can be committed, tagged and released in one build.
+  deleted. Everything else (a feature branch, waiting for CI before a tag, PRs) is good practice, skipped when in a
+  hurry: a one-line fix can be committed, tagged `-rc1` and, once it is built, promoted to the release: one build.
 - Builds: on `main` and on tags; the weekly schedule on `main` (inner changes and runner-image changes); a feature
   branch on demand. No build for `stable` (it only receives commits already built).
 - The weekly schedule is a queue in dependency order, one project at a time (no shared runners), in CET: Sunday 20:00
   cs-pre-commit-hooks and the template, 20:15 the tools (csCMake, csorchestrator, csWiki), 20:50 csqt6, then from Monday
   01:15 the build train, the `.github` ecosystem update at 07:00 (08:00 in summer: the crons are UTC). A new outer
-  project gets its own slot after the projects it depends on (`schedule=` in its recipe, crons in UTC), never
-  csorchestrator's default (Monday 03:00 UTC). The queue: ECOSYSTEM.md, Weekly queue.
+  project gets its own slot after the projects it depends on (`Triggers(schedule=...)` in its recipe, a cron in UTC).
+  The queue: ECOSYSTEM.md, Weekly queue.
 
 ### Changes across repositories
 
@@ -63,8 +67,9 @@ The commands for each case: [CONTRIBUTING.md](https://github.com/cscosine/.githu
 ### Releases and tags
 
 - Release candidate: tag `vX.Y.Z-rcN` on a commit of `main` (a pre-release, consumed by the other repositories).
-- Release: tag `vX.Y.Z` on the commit (usually the last rc), then `stable` fast-forwarded to it. The libraries and
-  forks it built are tagged on the commits used (own semver; forks `-cs.N`).
+- Release: tag `vX.Y.Z` on the commit of the last rc, then `stable` fast-forwarded to it. In a project (a csorchestrator
+  recipe) it builds nothing: it publishes the files of that rc; its providers are released first. The libraries and forks
+  it built are tagged on the commits used (own semver; forks `-cs.N`).
 - Forks: `vX.Y.Z-cs.N` (upstream version, our patch level); our changes are commits on top of the upstream tag.
 - Versions: the first commit that changes a repository after a release bumps its version (`pyproject.toml` or
   `project(VERSION)`), by semver (from 1.0.0 major / minor / patch = breaking / feature / fix; in 0.x minor = breaking,
@@ -91,8 +96,8 @@ The commands for each case: [CONTRIBUTING.md](https://github.com/cscosine/.githu
   declared by the provider, not repeated by each consumer.
 - One concern, one place: reuse what exists (e.g. OpenMP through csCore `CS_OMP`, written indented like the statement
   it precedes, the macOS deployment target through csCMake) instead of a second mechanism.
-- Generated files are never edited by hand: CI workflows (`<name>_project.py generate-github-workflow`), presets
-  (`cscmake-generate-presets`), `dependencies/`. Change the source, regenerate, commit both.
+- Generated files are never edited by hand: CI workflows (`csorchestrator generate github`),
+  presets (`cscmake-generate-presets`). Change the source, regenerate, commit both.
 - The shared files of every repository come from `cs-project-template` (who owns which file: the repository's
   `AGENTS.md`): never edit a template part in a repository; change the template, tag it, `copier update`. Formatting
   is pre-commit's (clang-format for C / C++ / CUDA, ruff for Python): never by hand.

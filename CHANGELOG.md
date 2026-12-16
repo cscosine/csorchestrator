@@ -4,6 +4,10 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (`vX.Y.Z`, release candidates `vX.Y.Z-rcN`); `stable` is the last final. A project chooses its version
 with the `csorchestrator_version` answer of its template.
 
+## v1.0.1 (unreleased)
+
+- No change for the projects yet: the shared files of cs-project-template v2.0.0 (`setup.sh` installs with uv).
+
 ## v1.0.0 (2026-12-16)
 
 A new csorchestrator, written from scratch: a recipe says what a project builds and releases, not how. The

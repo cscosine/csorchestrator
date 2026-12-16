@@ -33,7 +33,7 @@ jobs:
       - name: Setup
         run: |
           if [ -f setup.sh ]; then
-            ./setup.sh
+            ./setup.sh --pip  # a runner is used once: nothing to share, no uv to install
           else
             python -m venv .venv
             .venv/bin/python -m pip install pre-commit

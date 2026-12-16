@@ -74,7 +74,7 @@ function OpenPythonOnlyWorkspace([string]$Reason) {
     }
     [IO.File]::WriteAllText($file, (ConvertTo-Json $content -Depth 10))
     Write-Host "${Reason}: opening $name for Python only (venv $src\.venv): $file"
-    Write-Host "For C++: run the recipe first (python ${name}_project.py), then this script again."
+    Write-Host "For C++: run the recipe first (csorchestrator run), then this script again."
     OpenInCode $file
     exit 0
 }

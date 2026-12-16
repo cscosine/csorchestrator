@@ -1,7 +1,7 @@
 {
   "name": "csorchestrator",
   "description": "How a project uses csorchestrator 1.x: its recipe (*_project.py), providers of prebuilt libraries, the generated GitHub workflow, running it locally, working on one library, release candidates and finals.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": { "name": "cscosine" },
   "repository": "https://github.com/cscosine/csorchestrator"
 }

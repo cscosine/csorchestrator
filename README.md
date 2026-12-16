@@ -11,7 +11,7 @@ a project, work on a library, write a recipe and make a release.
 <!-- cs-template:begin (this block is owned by cs-project-template: do not edit; the rest of the file is the project's) -->
 ## Getting started
 
-Requires Python 3.11 or newer and Git.
+Requires Python 3.11 or newer, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
 ./setup.sh                    # Windows: .\setup.ps1
@@ -19,7 +19,8 @@ source .venv/bin/activate     # Windows: .\.venv\Scripts\Activate.ps1
 ```
 
 `setup.sh` creates `.venv`, installs the project with its development tools, and installs the
-pre-commit hooks.
+pre-commit hooks. It installs with uv, which is faster than pip and keeps each package once on the disk for all the
+projects. Without uv: `./setup.sh --pip` (Windows: `.\setup.ps1 -Pip`).
 
 Checks and tests:
 
