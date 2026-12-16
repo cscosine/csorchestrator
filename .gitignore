@@ -33,6 +33,8 @@ CMakeUserPresets.json
 Thumbs.db
 
 # --- project ---
+# the built documentation
+/docs/_build/
 # the workspaces of the smoke recipes (tests/*/_csw: a folder, or a link to one)
 /tests/*/_csw
 # the developer's own settings and profiles (csorchestrator; the workspace _csw is ignored above)

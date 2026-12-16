@@ -4,6 +4,10 @@
 
 One Python script per project: run locally or as a generated CI, releases as binary packages
 
+**Documentation: [cscosine.github.io/csorchestrator](https://cscosine.github.io/csorchestrator/)**, of the latest release;
+the same pages, at this commit, are in [docs/](docs/index.md). New here: the [user guide](docs/user-guide.md), how to build
+a project, work on a library, write a recipe and make a release.
+
 <!-- cs-template:begin (this block is owned by cs-project-template: do not edit; the rest of the file is the project's) -->
 ## Getting started
 
@@ -77,7 +81,7 @@ csorchestrator gui                     # or tui
 csorchestrator generate github         # its workflow
 ```
 
-How to build, work on a library, write a recipe and make a release: the [user guide](docs/user-guide.md).
+For the rest refer to the [user guide](docs/user-guide.md).
 
 What stays as it is in every 1.x, a release only adding to it (`tests/api/snapshots/public_api.txt`): the names of
 `csorchestrator.api` and of its helpers `cscmake`, `commands` and `smoke`. What may change in any version:

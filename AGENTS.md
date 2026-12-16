@@ -28,8 +28,11 @@ there, then `copier update --defaults`; never edit its parts here):
 
 One Python script per project: run locally or as a generated CI, releases as binary packages
 
-- **The user guide**: [docs/user-guide.md](docs/user-guide.md); its examples are tested
-  (`tests/application/test_user_guide.py`).
+- **The documentation**: [docs/](docs/index.md), Markdown pages readable on GitHub too, published from `stable` at
+  <https://cscosine.github.io/csorchestrator/>: the READMEs of the projects link there instead of explaining
+  csorchestrator. A change of what a user sees updates it in the same commit; what is newer than 1.0 says since which
+  version ("since 1.2"). Build: `sphinx-build -W -n docs docs/_build/html`. The examples of the
+  [user guide](docs/user-guide.md) are tested (`tests/application/test_user_guide.py`).
 - **Developing csorchestrator**: [.claude/skills/csorchestrator-development/SKILL.md](.claude/skills/csorchestrator-development/SKILL.md).
 - **The skill for the projects using csorchestrator**: [agent-plugin/skills/csorchestrator-usage/SKILL.md](agent-plugin/skills/csorchestrator-usage/SKILL.md),
   the Claude Code plugin `csorchestrator` of the `cscosine` marketplace (`cscosine/.github`). A change of the recipe

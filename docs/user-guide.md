@@ -29,7 +29,7 @@ same recipe runs on your machine and as a GitHub workflow, which csorchestrator 
 ```bash
 ./setup.sh                      # Windows: .\setup.ps1
 source .venv/bin/activate       # Windows: .\.venv\Scripts\Activate.ps1
-csorchestrator describe         # what there is: steps, profiles, the variants that run on this machine
+csorchestrator describe         # its steps, profiles and the variants of this machine
 csorchestrator run              # everything, in those variants
 csorchestrator gui              # the same in a window; tui: in the terminal
 ```

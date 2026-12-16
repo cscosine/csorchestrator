@@ -38,7 +38,10 @@ dev = [
     # project: below
     "textual>=8",  # the [tui] extra: its tests
     "PySide6-Essentials>=6.8",  # the [gui] extra: its tests (offscreen)
+    "csorchestrator[docs]",  # the documentation
 ]
+# the documentation: sphinx-build -W -n docs docs/_build/html
+docs = ["sphinx>=8.1", "myst-parser>=4.0", "furo>=2024.8.6"]
 # the shells over the view-model: csorchestrator --recipe <script> tui / gui
 tui = ["textual>=8"]
 gui = ["PySide6-Essentials>=6.8"]  # Qt for Python, LGPLv3
