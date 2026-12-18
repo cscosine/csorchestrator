@@ -65,6 +65,8 @@ SIGNALLED = 128
 """And the signal: the exit code a shell (``xvfb-run``) gives for a program ended by one."""
 _NOT_LOADED = "error while loading shared libraries"
 """Of Linux's loader: the library that is missing is in the message of the failure."""
+DLL_NOT_FOUND = 0xC0000135
+"""The exit code Windows gives a program it cannot load; it does not say which DLL."""
 Check = Callable[[SmokeRun], object]
 Say = Callable[[str], object]
 
@@ -216,13 +218,16 @@ def _ready(work: SmokeWork, token: CancellationToken, say: Say) -> Result[_Ready
     screen = _screen(work)
     if screen.value is None:
         return Result.failure(screen.errors)
-    mesa: Path | None = None
-    if work.software_opengl is not None and work.where is Where.GITHUB and this_host() is Host.WINDOWS:
-        fetched = fetch(token, say)
-        if fetched.value is None:
-            return Result.failure(fetched.errors)
-        mesa = fetched.value
-    return Result.success(_Ready(screen=screen.value, mesa=mesa))
+    mesa = _mesa(work, token, say) if work.where is Where.GITHUB else Result.success(None)
+    return Result(_Ready(screen=screen.value, mesa=mesa.value) if mesa.ok else None, mesa.diagnostics)
+
+
+def _mesa(work: SmokeWork, token: CancellationToken, say: Say) -> Result[Path | None]:
+    """The folder of Mesa, for a Windows without a GPU; ``None``: not asked for, or not Windows."""
+    if work.software_opengl is None or this_host() is not Host.WINDOWS:
+        return Result.success(None)
+    fetched = fetch(token, say)
+    return Result(fetched.value, fetched.diagnostics)
 
 
 @contextlib.contextmanager
@@ -254,18 +259,21 @@ def _clean(work: SmokeWork, extracted: _Extracted, token: CancellationToken, say
     with clean_machine(host, needs, token, say) as made:
         match made:
             case CleanMachine(start):
+                mesa = _mesa(work, token, say)
 
                 def started(program: Sequence[str], variables: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
                     command = start(program, variables, extracted.out)
-                    # the container's variables are in its command: the environment is docker's
-                    return command, dict(os.environ) if host is Host.LINUX else clean_environment() | dict(variables)
+                    if host is Host.MACOS:
+                        return command, clean_environment() | dict(variables)
+                    return command, dict(os.environ)  # docker's: the program's variables are in its command
 
-                yield Result.success(_Machine(start=started, shell=host is Host.LINUX))
+                machine = _Machine(start=started, shell=host is Host.LINUX, mesa=mesa.value)
+                yield Result(machine if mesa.ok else None, mesa.diagnostics)
             case NotReady(why):
                 yield Result.failure([_problem(SmokeCode.CLEAN_MACHINE, f"{extracted.label}: not ready: {why}")])
             case NoMachine(why):
                 message = f"{extracted.label}: not run, there is none: {why}"
-                if work.where is Where.GITHUB and host is not Host.WINDOWS:
+                if work.where is Where.GITHUB:
                     yield Result.failure([_problem(SmokeCode.CLEAN_MACHINE, message)])
                 else:
                     yield Result(None, (Diagnostic.warning(SmokeCode.CLEAN_MACHINE, message),))
@@ -485,6 +493,8 @@ def _describe(code: int, *, shell: bool = False) -> str:
             if code < 0:
                 return f"ended by {signal.Signals(-code).name}"
             return f"exit code {code} ({signal.Signals(code - SIGNALLED).name})"
+    if code == DLL_NOT_FOUND:
+        return f"exit code {code:#x} (a DLL it needs is not there)"
     return f"exit code {code}" if code < 2**31 else f"exit code {code:#x}"  # Windows: a crash
 
 

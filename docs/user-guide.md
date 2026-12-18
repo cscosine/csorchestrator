@@ -198,9 +198,11 @@ def create_recipe() -> Recipe:
 - **`publish()`**: a package for every variant; `publish(Package.HEADERS)` for a header-only library, one per system.
 - **`deployment("app")`**: an application ready to run, as csCMake's `cs_deployment` makes it; `smoke(...)` starts it
   from its archive, on the machine that built it. Since 1.1 it then starts it on a clean machine too, with only what the
-  deployment's `install-system-packages.sh` installs: a library it needs and does not name fails there. It is a container on
-  Ubuntu (locally: with Docker, else a warning); on macOS the same machine, with Homebrew, `/opt`, `/usr/local` and the
-  project out of reach; on Windows there is none yet. `smoke(..., clean=False)` skips it. Needs csCMake 2.0.
+  deployment's `install-system-packages.sh` installs: a library it needs and does not name fails there. It is a container of
+  the bare system on Ubuntu and Windows (locally: with Docker, on Windows set to Windows containers, else a warning); on
+  macOS the same machine, with Homebrew, `/opt`, `/usr/local` and the project out of reach. On GitHub, of
+  the Windows variants only those on `windows-2022` have it, when there are any: the other image downloads the container
+  each time, about 5 minutes, to find the same. `smoke(..., clean=False)` skips it. Needs csCMake 2.0.
 - **`system(apt=[...])`**: packages of Ubuntu a build needs; `when=On(compiler=Compiler.CLANG)` for some builds only.
   They are installed on GitHub and looked for on your machine. With `Use.BUILD` the consumers of the package get them too,
   so they do not repeat them.

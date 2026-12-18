@@ -208,8 +208,8 @@ class DeploymentOf:
         caller's variables. ``name``: needed from the second test on.
 
         Two runs: on the machine that built it, then, unless ``clean=False``, on a clean one, with only what the
-        deployment says to install (Ubuntu: a container of the bare image, Docker needed; macOS: this machine, what was
-        added to it out of reach; Windows: not yet). Failed on the second only, it needs something it does not say.
+        deployment says to install (Ubuntu and Windows: a container of the bare system, Docker needed; macOS: this
+        machine, what was added to it out of reach). Failed on the second only, it needs something it does not say.
 
         In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
         where = f"{self.deployment.repo}: smoke test of {self.deployment.name}"

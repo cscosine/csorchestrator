@@ -84,7 +84,7 @@ def opengl(variant: Variant) -> list[BuildCommand]:
     """csCMake's presets, the workspace and csCMake named (its layout ``env``), in the folders of csorchestrator."""
     assert variant.platform is not None
     multi = variant.platform.generator.multi_config
-    workspace = "{install}/../../.."
+    workspace = "{build}/../../../.."  # its folder is there before the configure
     named = ("cmake", "-E", "env", f"CSCMAKE_WORKSPACE_ROOT={workspace}", f"CSCMAKE_ROOT={workspace}/src/csCMake")
     preset = variant.name if multi else f"{variant.name}-release"
     return [

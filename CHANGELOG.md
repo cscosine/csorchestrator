@@ -9,13 +9,15 @@ with the `csorchestrator_version` answer of its template.
 - **A smoke test runs a second time, on a clean machine**: the archive with only the system, and what the deployment says
   to install. One that needs a library it does not name passes on the machine that built it and fails there. Ubuntu: a
   container of the bare image of the same release; macOS: the same machine, with Homebrew, `/opt`, `/usr/local` and the
-  project out of the program's reach; Windows: not yet, said with a warning. Locally it needs Docker on Ubuntu; without
-  it, a warning. `smoke(..., clean=False)`: only the machine that built it.
+  project out of the program's reach; Windows: a container of the bare Windows Server Core (on GitHub in
+  the variants on `windows-2022` only, when there are any: it is there already). Locally it needs Docker on
+  Ubuntu and Windows; without it, a warning. `smoke(..., clean=False)`: only the machine that built it.
 - **Changed: the smoke test of a deployment for Linux needs csCMake 2.0**, whose deployments have a `README.md` and an
   `install-system-packages.sh` instead of `system-requirements.txt`. A project with one moves to csCMake 2.0 together with
   csorchestrator 1.1, then `csorchestrator generate github`.
 - The message of a smoke test that fails for a missing library names it.
 - A build by the recipe's own commands (`Commands`) that runs csCMake can have a `deployment(...)` too.
+- The folders in the commands of `Commands` have `/` on the Windows runners too, as in a local build.
 
 ## v1.0.0 (2026-12-16)
 

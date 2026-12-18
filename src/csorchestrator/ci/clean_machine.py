@@ -6,7 +6,9 @@ install. The program runs there; csorchestrator and the assessors stay here (not
   libraries the program may need and not say.
 - macOS: the machine itself, sealed and the same on every Mac, what was added to it out of the program's reach
   (``sandbox-exec``): Homebrew and ``/opt``, ``/usr/local``, the project and its workspace. Nothing of it is changed.
-- Windows: not yet."""
+- Windows: a container of the bare Windows Server Core as new as this machine, with the libraries of a Windows with a
+  desktop it lacks (``DESKTOP``), this machine's; the image with all of them is of many GB. The program is an
+  administrator there. No screen is needed: a window is made there too, seen by nobody."""
 
 import contextlib
 import json
@@ -18,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from csorchestrator.domain.platform import Host
 from csorchestrator.foundation.cancel import CancellationToken
@@ -29,6 +31,13 @@ SCRIPT = "install-system-packages.sh"
 """csCMake's, in a deployment for Linux that needs packages of the system: it installs them."""
 DOCKER = "docker"
 UBUNTU = "ubuntu"
+WINDOWS = "mcr.microsoft.com/windows/servercore"
+WINDOWS_RELEASES = ((26100, "ltsc2025"), (20348, "ltsc2022"))
+"""The first build of Windows each image runs on, the newest first."""
+DESKTOP = ("opengl32.dll", "glu32.dll")
+"""Part of every Windows with a desktop, not of the image."""
+SYSTEM32 = PureWindowsPath(r"C:\Windows\System32")
+"""Of the container."""
 SOCKETS = "/tmp/.X11-unix"  # noqa: S108 - where X has its sockets
 SCREEN = ":99"
 XVFB = ("Xvfb", SCREEN, "-screen", "0", "1280x1024x24", "-nolisten", "tcp", "-ac")
@@ -91,7 +100,59 @@ def clean_machine(host: Host, needs: CleanNeeds, token: CancellationToken, say: 
     elif host is Host.MACOS:
         yield _macos(needs)
     else:
-        yield NoMachine("none for Windows yet")
+        with _windows(needs, token, say) as made:
+            yield made
+
+
+# --- Containers
+
+
+class _NotReadyError(Exception):
+    """Why a container is not ready: for ``_container`` alone."""
+
+
+@contextlib.contextmanager
+def _container(
+    system: Host, token: CancellationToken, say: Say, make: Callable[["_Docker", str], CleanMachine]
+) -> Iterator[Made]:
+    """What ``make`` makes with Docker and a name, when Docker runs containers of ``system``; then removed, with the
+    one of its screen."""
+    if shutil.which(DOCKER) is None:
+        yield NoMachine(f"no {DOCKER} here")
+        return
+    docker = _Docker(token, say)
+    if docker.run("version", "--format", "{{.Server.Os}}", aloud=False) != 0:
+        yield NoMachine(f"{DOCKER} does not answer: {docker.why() or 'no reason given'}")
+        return
+    if docker.said[-1:] != [system.value]:
+        yield NoMachine(
+            f"{DOCKER} runs containers of {' '.join(docker.said) or 'another system'}, not of {system.value}"
+        )
+        return
+    name = f"cs-smoke-{uuid.uuid4().hex[:12]}"
+    try:
+        try:
+            made: Made = make(docker, name)
+        except _NotReadyError as e:
+            made = NotReady(str(e))
+        yield made
+    finally:
+        # not with the run's token: a run stopped leaves no container either
+        _Docker(CancellationToken(), say).run("rm", "--force", "--volumes", name, _screen_of(name), aloud=False)
+
+
+def _screen_of(name: str) -> str:
+    return f"{name}-screen"
+
+
+def _pulled(docker: "_Docker", image: str) -> None:
+    if docker.run("image", "inspect", image, aloud=False) != 0:
+        docker.do("pull", "--quiet", image, tries=TRIES)
+
+
+def _exec(name: str, program: Sequence[str], variables: Mapping[str, str], out: Path, *options: str) -> list[str]:
+    said = [f"--env={key}={value}" for key, value in variables.items()]
+    return [DOCKER, "exec", *options, f"--workdir={out}", *said, name, *program]
 
 
 # --- Ubuntu
@@ -106,39 +167,19 @@ def ubuntu_image() -> str | None:
     return f"{UBUNTU}:{release['VERSION_ID']}" if release.get("ID") == UBUNTU and "VERSION_ID" in release else None
 
 
-class _NotReadyError(Exception):
-    """Why a container is not ready: for ``_ubuntu`` alone."""
-
-
 @contextlib.contextmanager
 def _ubuntu(needs: CleanNeeds, token: CancellationToken, say: Say) -> Iterator[Made]:
     image = ubuntu_image()
     if image is None:
         yield NoMachine("this machine is not an Ubuntu: no container of its release")
         return
-    if shutil.which(DOCKER) is None:
-        yield NoMachine(f"no {DOCKER} here")
-        return
-    docker = _Docker(token, say)
-    if docker.run("version", "--format", "{{.Server.Version}}", aloud=False) != 0:
-        yield NoMachine(f"{DOCKER} does not answer: {docker.why() or 'no reason given'}")
-        return
-    name = f"cs-smoke-{uuid.uuid4().hex[:12]}"
-    screen = f"{name}-screen"
-    try:
-        try:
-            made: Made = _container(docker, image, name, screen, needs)
-        except _NotReadyError as e:
-            made = NotReady(str(e))
+    with _container(Host.LINUX, token, say, lambda docker, name: _ubuntu_made(docker, image, name, needs)) as made:
         yield made
-    finally:
-        # not with the run's token: a run stopped leaves no container either
-        _Docker(CancellationToken(), say).run("rm", "--force", "--volumes", name, screen, aloud=False)
 
 
-def _container(docker: "_Docker", image: str, name: str, screen: str, needs: CleanNeeds) -> CleanMachine:
-    if docker.run("image", "inspect", image, aloud=False) != 0:
-        docker.do("pull", "--quiet", image, tries=TRIES)
+def _ubuntu_made(docker: "_Docker", image: str, name: str, needs: CleanNeeds) -> CleanMachine:
+    screen = _screen_of(name)
+    _pulled(docker, image)
     options = ["--volume", f"{needs.shared}:{needs.shared}"]
     if needs.display:
         docker.do(
@@ -163,8 +204,7 @@ def _container(docker: "_Docker", image: str, name: str, screen: str, needs: Cle
 
     def start(program: Sequence[str], environment: Mapping[str, str], out: Path) -> list[str]:
         variables = {"LANG": "C.UTF-8", **({"DISPLAY": SCREEN} if needs.display else {}), **environment}
-        said = [f"--env={key}={value}" for key, value in variables.items()]
-        return [DOCKER, "exec", f"--user={_user()}", f"--workdir={out}", *said, name, *program]
+        return _exec(name, program, variables, out, f"--user={_user()}")
 
     return CleanMachine(start)
 
@@ -227,6 +267,37 @@ class _Docker:
         for line in self.said:
             self._say(line)
         raise _NotReadyError(self.why() or f"{shlex.join((DOCKER, *words[:2]))} failed")
+
+
+# --- Windows
+
+
+def windows_image(version: str | None = None) -> str | None:
+    """The bare image for this Windows (``10.0.20348``); ``None``: older than every image."""
+    build = int((version or platform.version()).split(".")[2])
+    return next((f"{WINDOWS}:{tag}" for first, tag in WINDOWS_RELEASES if build >= first), None)
+
+
+@contextlib.contextmanager
+def _windows(needs: CleanNeeds, token: CancellationToken, say: Say) -> Iterator[Made]:
+    image = windows_image()
+    if image is None:
+        yield NoMachine("this Windows is older than the containers of Windows Server 2022")
+        return
+
+    def make(docker: _Docker, name: str) -> CleanMachine:
+        _pulled(docker, image)
+        wait = ("ping", "-n", LIFE, "127.0.0.1")  # a second each
+        docker.do("create", "--rm", "--name", name, "--volume", f"{needs.shared}:{needs.shared}", image, *wait)
+        here = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
+        for library in (here / name for name in DESKTOP):
+            if library.is_file():
+                docker.do("cp", str(library), f"{name}:{SYSTEM32 / library.name}")
+        docker.do("start", name)
+        return CleanMachine(lambda program, variables, out: _exec(name, program, variables, out))
+
+    with _container(Host.WINDOWS, token, say, make) as made:
+        yield made
 
 
 # --- macOS

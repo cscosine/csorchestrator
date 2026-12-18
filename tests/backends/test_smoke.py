@@ -35,6 +35,7 @@ from csorchestrator.domain.platform import Architecture, Compiler, Generator, Ho
 from csorchestrator.domain.profile import ALL
 from csorchestrator.domain.release import Where
 from csorchestrator.domain.result import Result
+from csorchestrator.domain.scope import Variant
 from csorchestrator.domain.smoke import Assessor
 from csorchestrator.domain.smoke_step import SmokeStep
 from csorchestrator.engine.bus import EventBus
@@ -493,6 +494,10 @@ def test_a_crash_on_a_virtual_screen_is_named(tmp_path: Path, monkeypatch: pytes
     assert "exit code 139 (SIGSEGV), expected 0" in failed.errors[0].message
 
 
+def test_a_dll_that_is_missing_is_said_in_words() -> None:
+    assert smoke._describe(0xC0000135) == "exit code 0xc0000135 (a DLL it needs is not there)"
+
+
 @posix
 def test_the_software_opengl_is_next_to_the_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """On a Windows runner only; the deployment's own library is left."""
@@ -667,6 +672,29 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     os.remove(project / "tests/assess.py")
     refused = generate_github(session, "all", "1.0.0")
     assert SmokeCode.PROJECT_FILE in _codes(refused.errors)
+
+
+def test_one_clean_windows_in_a_workflow(tmp_path: Path) -> None:
+    """The variant on the runner that has the container; without one, every variant."""
+    newer = cscmake.variant(
+        Host.WINDOWS, OsVersion.WINDOWS_10, Architecture.X64, Compiler.MSVC, Generator.VISUAL_STUDIO_2026
+    )
+
+    def clean(*variants: Variant) -> tuple[int, int, str]:
+        p = Project("libs", variants=variants, git="https://github.com/org", version="1.2.0")
+        p.repo("csCMake", ref="v1.4.0")
+        p.repo("viewer", ref="main").build(CsCMake(RELEASE)).deployment("app").smoke("bin/app")
+        session = Session.open(p.recipe(), tmp_path, tmp_path / "ws").value
+        assert session is not None
+        made = generate_github(session, "all", "1.0.0").value
+        assert made is not None
+        return made.count("csorchestrator-ci smoke"), made.count("--clean-machine"), made
+
+    runs, cleans, both = clean(LINUX, WINDOWS, newer)
+    assert (runs, cleans) == (2, 1)
+    (step,) = (s for s in both.split("\n      - ") if "(clean machine: windows-2022)" in s)
+    assert newer.name in step and WINDOWS.name not in step and "--clean-machine" not in step
+    assert clean(LINUX, newer)[:2] == (1, 1)
 
 
 def test_a_gui_test_on_a_runner_and_here() -> None:

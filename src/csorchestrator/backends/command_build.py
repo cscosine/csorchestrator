@@ -19,8 +19,8 @@ from csorchestrator.domain.result import Result
 from csorchestrator.domain.step import Step
 
 _PLACES = re.compile("|".join(re.escape(place) for place in BuildPlace))
-RUNNER_FOLDER = "$GITHUB_WORKSPACE"
-"""The job's working folder, absolute; read by the shell."""
+RUNNER_FOLDER = r"${GITHUB_WORKSPACE//\\//}"
+"""The job's working folder, absolute; read by bash, with ``/`` on Windows too, as here: CMake takes no other."""
 
 
 class CommandRunCode(StrEnum):

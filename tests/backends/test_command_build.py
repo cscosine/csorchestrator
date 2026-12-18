@@ -169,7 +169,8 @@ def test_a_mistake_is_found_before_the_run() -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="bash")
 def test_the_workflow_steps_do_the_same(tmp_path: Path) -> None:
-    """Each run by bash with ``GITHUB_WORKSPACE``; the same steps for every variant, the short name in the matrix."""
+    """Each run by bash with ``GITHUB_WORKSPACE``, written as on Windows; the same steps for every variant, the short
+    name in the matrix."""
     recipe = _project(BuildFolders.SHORT).recipe(csorchestrator=FromGit("next"), free_disk_space=True)
     (tmp_path / "project").mkdir()
     session = Session.open(recipe, tmp_path / "project", tmp_path / "other").value
@@ -195,7 +196,8 @@ def test_the_workflow_steps_do_the_same(tmp_path: Path) -> None:
         script = script.replace("${{ matrix.variant }}", LINUX.name).replace("${{ matrix.short }}", "v1")
         done = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", script],
-            cwd=runner, env={"GITHUB_WORKSPACE": str(runner), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
+            cwd=runner, env={"GITHUB_WORKSPACE": str(runner).replace("/", "\\"), "PATH": "/usr/bin:/bin"},
+            capture_output=True, text=True,
         )  # fmt: skip
         assert done.returncode == 0, done.stderr
         ran.append(done.stdout.split()[0])

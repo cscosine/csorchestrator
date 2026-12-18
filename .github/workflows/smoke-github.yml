@@ -185,14 +185,14 @@ jobs:
         run: |
           mkdir -p "_csw/build/${{ matrix.variant }}/smoke-github/release"
           cd "_csw/build/${{ matrix.variant }}/smoke-github/release"
-          cmake -E env CSCMAKE_WORKSPACE_ROOT="$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"/../../.. CSCMAKE_ROOT="$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"/../../../src/csCMake cmake -S "$GITHUB_WORKSPACE/."/tests/github_smoke/opengl --preset ${{ matrix.variant }}-release -B "$GITHUB_WORKSPACE/_csw/build/${{ matrix.variant }}/smoke-github/release" --install-prefix "$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"
+          cmake -E env CSCMAKE_WORKSPACE_ROOT="${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release"/../../../.. CSCMAKE_ROOT="${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release"/../../../../src/csCMake cmake -S "${GITHUB_WORKSPACE//\\//}/."/tests/github_smoke/opengl --preset ${{ matrix.variant }}-release -B "${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release" --install-prefix "${GITHUB_WORKSPACE//\\//}/_csw/install/${{ matrix.variant }}/smoke-github"
       - name: "smoke-github: configure"
         if: "${{ matrix.multi_config }}"
         shell: bash
         run: |
           mkdir -p "_csw/build/${{ matrix.variant }}/smoke-github/release"
           cd "_csw/build/${{ matrix.variant }}/smoke-github/release"
-          cmake -E env CSCMAKE_WORKSPACE_ROOT="$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"/../../.. CSCMAKE_ROOT="$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"/../../../src/csCMake cmake -S "$GITHUB_WORKSPACE/."/tests/github_smoke/opengl --preset ${{ matrix.variant }} -B "$GITHUB_WORKSPACE/_csw/build/${{ matrix.variant }}/smoke-github/release" --install-prefix "$GITHUB_WORKSPACE/_csw/install/${{ matrix.variant }}/smoke-github"
+          cmake -E env CSCMAKE_WORKSPACE_ROOT="${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release"/../../../.. CSCMAKE_ROOT="${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release"/../../../../src/csCMake cmake -S "${GITHUB_WORKSPACE//\\//}/."/tests/github_smoke/opengl --preset ${{ matrix.variant }} -B "${GITHUB_WORKSPACE//\\//}/_csw/build/${{ matrix.variant }}/smoke-github/release" --install-prefix "${GITHUB_WORKSPACE//\\//}/_csw/install/${{ matrix.variant }}/smoke-github"
       - name: "smoke-github: build"
         shell: bash
         run: |
@@ -241,8 +241,13 @@ jobs:
           overwrite: true
           retention-days: "7"
       - name: Smoke test of deployment opengl, on the runner and on a clean machine
+        if: "${{ contains(fromJSON('[\"csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja\", \"csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja\", \"csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig\", \"csv1-windows-v10-x64-generic-msvc-default-msvc2022\"]'), matrix.variant) }}"
         shell: bash
         run: "csorchestrator-ci smoke --where github --deployment opengl --archives _csw/release/${{ matrix.variant }}/deployments/opengl --project . --workspace _csw --clean-machine --exit-code 0 --timeout 120 --env=GALLIUM_DRIVER=llvmpipe --display --software-opengl opengl32.dll --expect-opengl 3 3 -- bin/smokeOpenGL"
+      - name: "Smoke test of deployment opengl, on the runner (clean machine: windows-2022)"
+        if: "${{ contains(fromJSON('[\"csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja\"]'), matrix.variant) }}"
+        shell: bash
+        run: "csorchestrator-ci smoke --where github --deployment opengl --archives _csw/release/${{ matrix.variant }}/deployments/opengl --project . --workspace _csw --exit-code 0 --timeout 120 --env=GALLIUM_DRIVER=llvmpipe --display --software-opengl opengl32.dll --expect-opengl 3 3 -- bin/smokeOpenGL"
   release:
     name: Assemble release
     needs:

@@ -3,6 +3,8 @@
 #
 # Layout env: its workspace and csCMake are named by who builds it (smoke_github.py).
 cmake_minimum_required(VERSION 3.31)
+include(csCMakeSetup)
+cs_macos_deployment_target(14.4)
 project(smokeOpenGL VERSION 1.0.0 LANGUAGES CXX)
 
 include(csCMake)

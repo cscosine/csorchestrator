@@ -21,6 +21,7 @@ from csorchestrator.ci.clean_machine import (
     clean_machine,
     sandbox_profile,
     ubuntu_image,
+    windows_image,
 )
 from csorchestrator.domain.platform import Host
 from csorchestrator.foundation.cancel import CancellationToken
@@ -29,6 +30,7 @@ posix = pytest.mark.skipif(sys.platform == "win32", reason="docker is a shell sc
 
 DOCKER = """#!/bin/sh
 echo "$*" | tr '\\n' ' ' >> "{log}"; echo >> "{log}"
+case "$*" in version*) echo {system};; esac
 case "$*" in {fails}) echo "Get:1 an index"; echo "E: {why}" >&2; exit 1;; esac
 """
 
@@ -38,6 +40,7 @@ class Docker:
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.tools, self.log = tmp_path / "tools", tmp_path / "docker.log"
+        self.system = "linux"
         self.tools.mkdir()
         self.fail("nothing at all", "")
         monkeypatch.setenv("PATH", f"{self.tools}{os.pathsep}{os.environ['PATH']}")
@@ -46,7 +49,7 @@ class Docker:
 
     def fail(self, pattern: str, why: str) -> None:
         docker = self.tools / "docker"
-        docker.write_text(DOCKER.format(log=self.log, fails=f"*'{pattern}'*", why=why))
+        docker.write_text(DOCKER.format(system=self.system, log=self.log, fails=f"*'{pattern}'*", why=why))
         docker.chmod(0o755)
 
     def asked(self) -> list[str]:
@@ -140,7 +143,38 @@ def test_no_container_here(tmp_path: Path, docker: Docker, monkeypatch: pytest.M
     monkeypatch.setattr(clean, "ubuntu_image", lambda: None)
     made, _ = _made(needs)
     assert isinstance(made, NoMachine) and "not an Ubuntu" in made.why
-    assert isinstance(_made(needs, Host.WINDOWS)[0], NoMachine)
+
+
+@posix
+def test_a_container_of_windows(tmp_path: Path, docker: Docker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No screen, no user: an administrator of a server. With Docker on containers of Linux, there is none."""
+    monkeypatch.setattr(platform, "version", lambda: "10.0.26200")
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "Windows"))
+    (tmp_path / "Windows/System32").mkdir(parents=True)
+    (tmp_path / "Windows/System32/opengl32.dll").touch()
+    needs = _needs(tmp_path, script=False, display=True)
+    made, _ = _made(needs, Host.WINDOWS)
+    assert made == NoMachine("docker runs containers of linux, not of windows")
+
+    docker.system = "windows"
+    docker.fail("nothing at all", "")
+    made, _ = _made(needs, Host.WINDOWS)
+    assert isinstance(made, CleanMachine)
+    command = made.start(["app.exe", "x"], {"A": "1"}, tmp_path)
+    assert command[:4] == ["docker", "exec", f"--workdir={tmp_path}", "--env=A=1"]
+    assert command[-2:] == ["app.exe", "x"]
+    created, copied, started = (line for line in docker.asked() if line.startswith(("create ", "cp ", "start ")))
+    assert f"--volume {needs.shared}:{needs.shared} {clean.WINDOWS}:ltsc2025 ping" in created
+    assert copied.endswith(r":C:\Windows\System32\opengl32.dll") and started.split()[1] in created
+    assert docker.asked()[-1].startswith("rm --force --volumes cs-smoke-")
+
+
+def test_the_image_of_this_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert windows_image("10.0.20348") == f"{clean.WINDOWS}:ltsc2022"
+    assert windows_image("10.0.26100") == f"{clean.WINDOWS}:ltsc2025"
+    monkeypatch.setattr(platform, "version", lambda: "10.0.19045")
+    made, _ = _made(CleanNeeds(folder=Path(), shared=Path()), Host.WINDOWS)
+    assert isinstance(made, NoMachine) and "older" in made.why
 
 
 def test_the_image_of_this_release(monkeypatch: pytest.MonkeyPatch) -> None:

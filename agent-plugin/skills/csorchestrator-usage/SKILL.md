@@ -69,10 +69,11 @@ def create_recipe() -> Recipe:
   with `Use.BUILD`: never repeat a provider's packages in a consumer.
 - Standard profiles are there by default; `checks=` runs in one job on GitHub; `Check.TIDY` needs `clang-tidy==<version>` in
   the development dependencies.
-- `smoke(...)` starts the deployment from its archive twice: where it was built, then on a clean machine (Ubuntu: a container;
-  macOS: without Homebrew; Windows: not yet) with only what its `install-system-packages.sh` installs. Failed on the clean
+- `smoke(...)` starts the deployment from its archive twice: where it was built, then on a clean machine (Ubuntu, Windows: a
+  container; macOS: without Homebrew) with only what its `install-system-packages.sh` installs. Failed on the clean
   one only: the deployment needs something it does not say (the message names the library); add it to the deployment, never
-  to the test's `apt`, which is for the test alone. `clean=False`: the first run only. Needs csCMake 2.0 or later.
+  to the test's `apt`, which is for the test alone. On GitHub the clean Windows is the
+  one of the `windows-2022` variants, when there are any. `clean=False`: the first run only. Needs csCMake 2.0 or later.
 - Not built with csCMake: `.build(Commands(...))` (csqt6). A variant a provider has not: the most compatible one is taken;
   `provider(variant=...)` or `Project(avoid=...)` change the choice.
 
