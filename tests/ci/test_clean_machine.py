@@ -96,7 +96,7 @@ def test_a_container_of_the_bare_image(tmp_path: Path, docker: Docker) -> None:
     name = command[command.index("/p/bin/app") - 1]
     assert name in started and name in asked[-1]
     assert command[:2] == ["docker", "exec"] and command[-2:] == ["/p/bin/app", "--smoke"]
-    assert f"--user={os.getuid()}:{os.getgid()}" in command and "--env=A=1 2" in command
+    assert f"--user={clean._user()}" in command and "--env=A=1 2" in command
     assert f"--workdir={tmp_path / 'shared/out'}" in command and "--env=DISPLAY=:99" not in command
 
 
@@ -211,6 +211,7 @@ def test_the_network_comes_late(tmp_path: Path) -> None:
     assert subprocess.run(["sh", "-c", commands], env=environment, check=False).returncode == 1
 
 
+@posix
 def test_macos_without_what_was_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sandbox = tmp_path / "sandbox-exec"
     needs = CleanNeeds(folder=tmp_path, shared=tmp_path, hidden=(tmp_path / 'a "b"',))
@@ -253,6 +254,6 @@ def test_a_real_container(tmp_path: Path) -> None:
         done = subprocess.run(made.start(program, {}, out), capture_output=True, text=True, check=False)
         assert done.returncode != 0 and done.stdout == ""  # neither python3 nor git is there
         written = (out / "written").read_text()
-        assert written.startswith("file-") and written.splitlines()[-1] == str(os.getuid())
+        assert written.startswith("file-") and written.splitlines()[-1] == clean._user().split(":")[0]
         name = made.start(["true"], {}, out)[-2]
     assert name not in subprocess.run(["docker", "ps", "-a"], capture_output=True, text=True, check=False).stdout

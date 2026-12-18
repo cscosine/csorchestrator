@@ -16,6 +16,7 @@ import os
 import platform
 import shlex
 import shutil
+import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -211,6 +212,8 @@ def _ubuntu_made(docker: "_Docker", image: str, name: str, needs: CleanNeeds) ->
 
 def _user() -> str:
     """This one, so that what the program writes is removed as any file of ours."""
+    if sys.platform == "win32":
+        raise NotImplementedError("the container of an Ubuntu is made on an Ubuntu")
     return f"{os.getuid()}:{os.getgid()}"
 
 
