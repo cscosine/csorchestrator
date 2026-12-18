@@ -20,6 +20,11 @@ class SmokeSetting(StrEnum):
     """The values of a smoke step, by name (its run record)."""
 
     COMMAND = "command"
+    MACHINES = "machines"
+
+
+ON_BOTH, HERE_ONLY = "this one, then a clean one", "this one"
+"""The machines a smoke test runs on."""
 
 
 def smoke_id(deployment: str, test: SmokeTest) -> str:
@@ -48,4 +53,5 @@ class SmokeStep(Step):
         return self.scope.variant if isinstance(self.scope, PerVariant) else None
 
     def settings(self) -> tuple[tuple[str, str], ...]:
-        return ((SmokeSetting.COMMAND, shlex.join(self.command)),)
+        machines = ON_BOTH if self.test.clean else HERE_ONLY
+        return ((SmokeSetting.COMMAND, shlex.join(self.command)), (SmokeSetting.MACHINES, machines))

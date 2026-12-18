@@ -2,7 +2,7 @@
 steps of the domain::
 
     p = Project("libs", variants=(linux_gcc, windows_vs), git="https://github.com/me")
-    p.repo("csCMake", ref="v1.4.0")
+    p.repo("csCMake", ref="v2.0.0")
     eigen = p.repo("eigen3", ref="v5.0.1").build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref="main").build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
@@ -194,6 +194,7 @@ class DeploymentOf:
         timeout: float = TIMEOUT,
         on: Mapping[Host, Sequence[str] | None] | None = None,
         clean_environment: bool = True,
+        clean: bool = True,
     ) -> "DeploymentOf":
         """A smoke test: ``program`` of the deployment (``bin/app``, ``.exe`` added on Windows) started with
         ``arguments``, from its archive extracted elsewhere, in every variant and configuration it is made in. In the
@@ -205,6 +206,10 @@ class DeploymentOf:
         ``toolbox.smoke``. ``on``:
         another program and arguments on a system, or ``None``: not run there. ``clean_environment``: without the
         caller's variables. ``name``: needed from the second test on.
+
+        Two runs: on the machine that built it, then, unless ``clean=False``, on a clean one, with only what the
+        deployment says to install (Ubuntu: a container of the bare image, Docker needed; macOS: this machine, what was
+        added to it out of reach; Windows: not yet). Failed on the second only, it needs something it does not say.
 
         In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
         where = f"{self.deployment.repo}: smoke test of {self.deployment.name}"
@@ -219,6 +224,7 @@ class DeploymentOf:
             exit_code=exit_code,
             timeout=timeout,
             clean_environment=clean_environment,
+            clean=clean,
             needs=needs,
             assessors=tuple(assessor) if isinstance(assessor, Sequence) else (assessor,),
         )
@@ -363,10 +369,10 @@ class Repo:
         return self
 
     def deployment(self, name: str) -> DeploymentOf:
-        """In the project's release, the deployment ``name`` its csCMake build makes (``cs_deployment(<name> ...)``):
-        an archive per variant and configuration it is made in (``CONFIGS``), for the machines that run it. With or
-        without ``publish``: that is for who builds against it. Its name is unique in the project. Its smoke tests:
-        ``.smoke(...)``."""
+        """In the project's release, the deployment ``name`` its build makes with csCMake (``cs_deployment(<name>
+        ...)``): an archive per variant and configuration it is made in (``CONFIGS``), for the machines that run it.
+        With or without ``publish``: that is for who builds against it. Its name is unique in the project. Its smoke
+        tests: ``.smoke(...)``."""
         if _DEPLOYMENT_NAME.fullmatch(name) is None:
             raise ProjectError(f"{self.name}: deployment {name!r}: a letter, then letters, digits and _ (csCMake's)")
         other = next((d for d in self._project.deployments() if d.name == name), None)
@@ -546,7 +552,9 @@ class Project:
                     steps.append(
                         SmokeStep(
                             id=smoke_id(d.deployment.name, test),
-                            title=f"smoke test of {d.deployment.name}" + (f", {test.name}" if test.name else ""),
+                            title=f"smoke test of {d.deployment.name}"
+                            + (f", {test.name}" if test.name else "")
+                            + (", here and on a clean machine" if test.clean else ""),
                             scope=PerVariant(variant),
                             tags=frozenset({ProjectTag.SMOKE}),
                             deployment=d.deployment,

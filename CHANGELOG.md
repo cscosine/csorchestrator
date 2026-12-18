@@ -4,9 +4,18 @@ The changes of each csorchestrator release that matter to the projects using it.
 repository (`vX.Y.Z`, release candidates `vX.Y.Z-rcN`); `stable` is the last final. A project chooses its version
 with the `csorchestrator_version` answer of its template.
 
-## v1.0.1 (unreleased)
+## v1.1.0 (unreleased)
 
-- No change for the projects yet: the shared files of cs-project-template v2.0.0 (`setup.sh` installs with uv).
+- **A smoke test runs a second time, on a clean machine**: the archive with only the system, and what the deployment says
+  to install. One that needs a library it does not name passes on the machine that built it and fails there. Ubuntu: a
+  container of the bare image of the same release; macOS: the same machine, with Homebrew, `/opt`, `/usr/local` and the
+  project out of the program's reach; Windows: not yet, said with a warning. Locally it needs Docker on Ubuntu; without
+  it, a warning. `smoke(..., clean=False)`: only the machine that built it.
+- **Changed: the smoke test of a deployment for Linux needs csCMake 2.0**, whose deployments have a `README.md` and an
+  `install-system-packages.sh` instead of `system-requirements.txt`. A project with one moves to csCMake 2.0 together with
+  csorchestrator 1.1, then `csorchestrator generate github`.
+- The message of a smoke test that fails for a missing library names it.
+- A build by the recipe's own commands (`Commands`) that runs csCMake can have a `deployment(...)` too.
 
 ## v1.0.0 (2026-12-16)
 

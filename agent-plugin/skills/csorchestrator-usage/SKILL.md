@@ -53,7 +53,7 @@ from csorchestrator.api import DEBUG, RELEASE, Check, CsCMake, Project, Recipe, 
 
 def create_recipe() -> Recipe:
     p = Project("myapp", variants=cscmake.default_variants(), git="https://github.com/cscosine", depth=1, version="0.2.0")
-    p.repo("csCMake", ref="v1.4.0")
+    p.repo("csCMake", ref="v2.0.0")
     libs = p.provider("third_party_base_libs", version="0.2.0")
     core = p.repo("myCore", ref="main").build(CsCMake(DEBUG, RELEASE, checks=(Check.TIDY,)))
     core.depends_on(libs["eigen3"]).depends_on(libs["Catch2"], use=Use.TEST).publish()
@@ -69,6 +69,10 @@ def create_recipe() -> Recipe:
   with `Use.BUILD`: never repeat a provider's packages in a consumer.
 - Standard profiles are there by default; `checks=` runs in one job on GitHub; `Check.TIDY` needs `clang-tidy==<version>` in
   the development dependencies.
+- `smoke(...)` starts the deployment from its archive twice: where it was built, then on a clean machine (Ubuntu: a container;
+  macOS: without Homebrew; Windows: not yet) with only what its `install-system-packages.sh` installs. Failed on the clean
+  one only: the deployment needs something it does not say (the message names the library); add it to the deployment, never
+  to the test's `apt`, which is for the test alone. `clean=False`: the first run only. Needs csCMake 2.0 or later.
 - Not built with csCMake: `.build(Commands(...))` (csqt6). A variant a provider has not: the most compatible one is taken;
   `provider(variant=...)` or `Project(avoid=...)` change the choice.
 

@@ -8,6 +8,7 @@ ALLOWED = {
     "csorchestrator",
     "csorchestrator.ci",
     "csorchestrator.ci.archive",
+    "csorchestrator.ci.clean_machine",
     "csorchestrator.ci.command_line",
     "csorchestrator.ci.deployment_work",
     "csorchestrator.ci.mesa",

@@ -9,15 +9,22 @@ Ninja Multi-Config, Windows Visual Studio, and Windows Ninja (the Visual Studio 
     eigen3, fmt <- fmt-eigen
 
 Then their packages, each variant's part uploaded, and the release of them all (an artifact of the run), by
-this repository's own ``csorchestrator-ci``::
+this repository's own ``csorchestrator-ci``.
 
-    csorchestrator --recipe tests/github_smoke/github_smoke.py generate github -o .github/workflows/smoke-github.yml
+And an application, ``tests/github_smoke/opengl``: the version of the system's OpenGL, asked by a shared library of its
+own, no other library in between. Its deployment is in the release, started where it was built and on a clean machine:
+the smoke tests of the projects, on every system before any of them. It is a folder of this repository, so the recipe
+is at its top, and is not named ``*_project.py``: a bare ``csorchestrator`` here must not find it::
+
+    csorchestrator --recipe smoke_github.py generate github -o .github/workflows/smoke-github.yml
 """
 
 from csorchestrator.api import (
     DEBUG,
     RELEASE,
     Architecture,
+    BuildCommand,
+    Commands,
     Compiler,
     CompilerVersion,
     CsCMake,
@@ -31,7 +38,9 @@ from csorchestrator.api import (
     Triggers,
     Variant,
     WatchedWorkflow,
+    commands,
     cscmake,
+    smoke,
 )
 from csorchestrator.backends.github_workflow import FromTheProject  # csorchestrator's own recipe only
 
@@ -39,8 +48,9 @@ WORKFLOW = ".github/workflows/smoke-github.yml"
 GIT = "https://github.com/cscosine"
 VERSION = "0.0.0-smoke"
 """Of its release, an artifact of the run (never published)."""
-CSCMAKE_REF = "v1.4.0-rc3"
-"""The first csCMake with the ``orin`` presets and csCMake in ``<workspace>/src/csCMake``."""
+CSCMAKE_REF = "main"
+"""csCMake 2.0: deployments that say what to install."""
+OPENGL = "{project}/tests/github_smoke/opengl"
 LIBRARIES_REF = "feature/csorchestrator-1.0"
 """The forks on csCMake's ``src`` layout: their branch until third_party_base_libs moves (S7), then their tags."""
 VARIANTS: tuple[Variant, ...] = (
@@ -70,10 +80,29 @@ RETRY = Retry(also=(WatchedWorkflow(name="CI", file="ci.yml", gate="ci-ok"),))
 """``smoke-github-retry.yml`` is the repository's: its CI, written by hand, has the same macOS runners."""
 
 
+def opengl(variant: Variant) -> list[BuildCommand]:
+    """csCMake's presets, the workspace and csCMake named (its layout ``env``), in the folders of csorchestrator."""
+    assert variant.platform is not None
+    multi = variant.platform.generator.multi_config
+    workspace = "{install}/../../.."
+    named = ("cmake", "-E", "env", f"CSCMAKE_WORKSPACE_ROOT={workspace}", f"CSCMAKE_ROOT={workspace}/src/csCMake")
+    preset = variant.name if multi else f"{variant.name}-release"
+    return [
+        commands.configure(
+            *named, "cmake", "-S", OPENGL, "--preset", preset, "-B", "{build}", "--install-prefix", "{install}"
+        ),
+        commands.build("cmake", "--build", ".", "--config", "Release"),
+        commands.install("cmake", "--install", ".", "--config", "Release"),
+    ]
+
+
 def create_recipe() -> Recipe:
     p = Project("smoke-github", variants=VARIANTS, git=GIT, depth=1, version=VERSION)
     p.repo("csCMake", ref=CSCMAKE_REF)
     eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
     p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+    app = p.self_repo().build(Commands(opengl)).system(apt=["libgl-dev", "libx11-dev"])
+    needs = smoke.display(), smoke.software_opengl(), smoke.runner_env(GALLIUM_DRIVER="llvmpipe")
+    app.deployment("opengl").smoke("bin/smokeOpenGL", requires=needs, assessor=smoke.opengl(3, 3))
     return p.recipe(triggers=TRIGGERS, retry=RETRY, csorchestrator=FromTheProject())

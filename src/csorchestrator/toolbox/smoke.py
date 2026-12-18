@@ -65,8 +65,8 @@ def files(*paths: str) -> Files:
 
 
 def apt(*names: str) -> Apt:
-    """Packages of Ubuntu: installed on a runner, looked for on a developer's machine. Those of the deployment's
-    ``system-requirements.txt`` are always there."""
+    """Packages of Ubuntu: installed on a runner, looked for on a developer's machine. Those of the
+    deployment's ``install-system-packages.sh`` are always there."""
     wrong = next((name for name in names if not is_apt_name(name)), None)
     if wrong is not None:
         raise ValueError(f"{wrong!r} is not a name of an apt package")

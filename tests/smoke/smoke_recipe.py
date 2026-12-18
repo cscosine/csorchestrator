@@ -48,8 +48,8 @@ REMOTES = HERE / "_csw" / "remotes"
 CASES = PurePosixPath("src/cases")
 PROJECTS = HERE / "projects"
 CSCMAKE_URL = "https://github.com/cscosine/csCMake.git"
-CSCMAKE_REF = "v1.4.0-rc3"
-"""csCMake with the ``src`` layout, csCMake in ``<workspace>/src/csCMake``."""
+CSCMAKE_REF = "main"
+"""csCMake 2.0: the ``src`` layout, deployments that say what to install."""
 
 
 class SmokeCode(StrEnum):

@@ -48,7 +48,7 @@ class Files:
 
 @dataclass(frozen=True)
 class Apt:
-    """Packages of Ubuntu, beside those the deployment says it needs (its ``system-requirements.txt``)."""
+    """Packages of Ubuntu, beside those the deployment installs (its ``install-system-packages.sh``)."""
 
     names: tuple[str, ...]
 
@@ -136,8 +136,8 @@ class Needs:
 class SmokeTest:
     """``command``: a program of the deployment (``bin/app``, without ``.exe``) and its arguments; ``on``: another one
     on a system, or ``None``, not run there. ``exit_code``: the one expected (``None``: any); ``timeout``: in seconds;
-    ``clean_environment``: nothing of the caller's to find libraries with. ``name``: which one, of a deployment with
-    several."""
+    ``clean_environment``: nothing of the caller's to find libraries with; ``clean``: then on a clean machine too.
+    ``name``: which one, of a deployment with several."""
 
     command: tuple[str, ...]
     name: str | None = None
@@ -145,6 +145,7 @@ class SmokeTest:
     exit_code: int | None = 0
     timeout: float = TIMEOUT
     clean_environment: bool = True
+    clean: bool = True
     needs: Needs = Needs()
     assessors: tuple[AnyAssessor, ...] = ()
 

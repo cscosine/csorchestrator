@@ -3,31 +3,38 @@
 Of the archives its deployment step made, one per configuration: each extracted in a temporary folder outside the
 workspace (the archive is whole, the deployment runs once moved), the program started in an empty folder with a clean
 environment, then its exit code and the assessors. Every configuration runs, even after one that failed. What
-the deployment needs of the system (``system-requirements.txt``) is installed on a runner; on a developer's machine it
-is looked for, and nothing is installed. A screen and the software OpenGL: ``_screen``, ``ci.mesa``."""
+the deployment needs of the system (its ``install-system-packages.sh``) is installed on a runner; on a developer's
+machine it is looked for, and nothing is installed. A screen and the software OpenGL: ``_screen``, ``ci.mesa``.
+
+Then the same again on a clean machine (``ci.clean_machine``), unless the test is not for one, whatever the first run
+said: failed on both, the deployment is wrong; on the clean one only, it needs something it does not say. Without one,
+an error on GitHub, a warning on a developer's machine."""
 
 import contextlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path, PurePath
 from types import ModuleType
 from typing import Any, assert_never
 
 from csorchestrator.ci.archive import extract
+from csorchestrator.ci.clean_machine import SCRIPT, CleanMachine, CleanNeeds, NoMachine, NotReady, clean_machine
 from csorchestrator.ci.mesa import GALLIUM, OPENGL, fetch
 from csorchestrator.ci.smoke import SmokeRun, file_written, opengl, output_has
 from csorchestrator.ci.software_work import this_host
 from csorchestrator.ci.system_work import install, install_command, installed, missing
+from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.platform import Host
 from csorchestrator.domain.release import DEPLOYMENT_SUFFIX, DeploymentBuilt, Where, deployment_from_data
@@ -46,15 +53,18 @@ from csorchestrator.foundation.cancel import CancellationToken
 from csorchestrator.foundation.process import Stopped, run_process
 from csorchestrator.foundation.stream import Stream
 
-REQUIREMENTS_FILE = "system-requirements.txt"
-"""csCMake's, in a deployment for Linux: its ``apt install`` line."""
-_APT_INSTALL = "apt install "
+README = "README.md"
+"""csCMake's, in every deployment since 2.0: what it needs."""
+_APT_INSTALL = re.compile(r'apt-get install .*"\$@" (?P<names>.+)')
+"""The line of ``install-system-packages.sh``."""
 KEPT = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "LC_ALL")
 """Of the caller's environment, in a clean one: the display and the locale."""
 XVFB, XVFB_PACKAGES = "xvfb-run", ("xvfb", "xauth")
 """The virtual X server for one program: ``-a`` takes a display that is free."""
 SIGNALLED = 128
 """And the signal: the exit code a shell (``xvfb-run``) gives for a program ended by one."""
+_NOT_LOADED = "error while loading shared libraries"
+"""Of Linux's loader: the library that is missing is in the message of the failure."""
 Check = Callable[[SmokeRun], object]
 Say = Callable[[str], object]
 
@@ -65,6 +75,8 @@ class SmokeCode(StrEnum):
     ASSESSOR = "smoke.assessor"
     SYSTEM = "smoke.system"
     SYSTEM_NOT_CHECKED = "smoke.system-not-checked"
+    INSTRUCTIONS = "smoke.instructions"
+    CLEAN_MACHINE = "smoke.clean-machine"
     PROGRAM = "smoke.program"
     EXIT_CODE = "smoke.exit-code"
     TIMEOUT = "smoke.timeout"
@@ -77,17 +89,21 @@ class SmokeCode(StrEnum):
 class SmokeWork:
     """``command`` of ``deployment``, of its archives in ``archives``; the rest as in ``domain.smoke.SmokeTest``.
     ``project``: the folder of its files and of the assessor's. ``where``: on GitHub the system's packages are
-    installed."""
+    installed. ``clean``: then on a clean machine too, the ``workspace`` out of its reach."""
 
     deployment: str
     command: tuple[str, ...]
     archives: PurePath
     project: PurePath
+    workspace: PurePath
     where: Where
+    clean: bool = False
     exit_code: int | None = 0
     timeout: float
     clean_environment: bool = True
     environment: tuple[tuple[str, str], ...] = ()
+    clean_variables: tuple[tuple[str, str], ...] = ()
+    """On the clean machine, beside ``environment``: those of a runner, when this machine is not one (no GPU there)."""
     files: tuple[str, ...] = ()
     apt: tuple[str, ...] = ()
     display: bool = False
@@ -97,12 +113,37 @@ class SmokeWork:
 
 @dataclass(frozen=True, kw_only=True)
 class _Ready:
-    """What is the same for every configuration: the assessors with their functions, the words before the program
-    (its screen) and the folder of Mesa."""
+    """What is the same for every configuration run here: the words before the program (its screen) and the folder of
+    Mesa."""
 
-    checks: tuple[tuple[AnyAssessor, Check], ...]
     screen: tuple[str, ...]
     mesa: Path | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Extracted:
+    """A configuration of the deployment, in folders of its own."""
+
+    configuration: Configuration
+    label: str
+    folder: Path
+    files: Path
+    out: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Machine:
+    """A machine ready for the program: the command that starts it and its environment, from its words and variables.
+    ``shell``: an exit code over ``SIGNALLED`` is a signal's."""
+
+    start: Callable[[Sequence[str], Mapping[str, str]], tuple[list[str], dict[str, str]]]
+    shell: bool
+    mesa: Path | None = None
+
+
+Machines = Callable[[_Extracted], contextlib.AbstractContextManager[Result[_Machine]]]
+"""The machine for each configuration."""
+Checks = tuple[tuple[AnyAssessor, Check], ...]
 
 
 def make_smoke(work: SmokeWork, token: CancellationToken, say: Say) -> Result[None]:
@@ -112,29 +153,66 @@ def make_smoke(work: SmokeWork, token: CancellationToken, say: Say) -> Result[No
     archives = _archives(work)
     if archives.value is None:
         return Result.failure(archives.errors)
-    ready = _ready(work, token, say)
-    if ready.value is None:
-        return Result.failure(ready.errors)
-    problems: list[Diagnostic] = []
-    for built in archives.value:
-        # a process of the deployment still there (Windows) keeps its files: not a failure of the test
-        with tempfile.TemporaryDirectory(prefix="cs-smoke-", ignore_cleanup_errors=True) as temporary:
-            done = _smoke(work, built, Path(temporary).resolve(), ready.value, token, say)
-        problems += done.diagnostics
-        if token.cancelled:
-            return Result.failure([_problem(SmokeCode.STOPPED, "stopped on request")])
-        if any(d.code is SmokeCode.SYSTEM for d in done.errors):  # the same in every configuration
-            break
-    return Result(None, tuple(problems))  # failed when one of them is an error
-
-
-def _ready(work: SmokeWork, token: CancellationToken, say: Say) -> Result[_Ready]:
     checks: list[tuple[AnyAssessor, Check]] = []
     for assessor in work.assessors:
         check = check_of(Path(work.project), assessor)
         if check.value is None:
             return Result.failure(check.errors)
         checks.append((assessor, check.value))
+    problems: list[Diagnostic] = []
+    ready = _ready(work, token, say)
+    if ready.value is None:
+        problems += ready.errors
+    else:
+        here = ready.value
+        problems += _every(
+            work, archives.value, tuple(checks), lambda e: _here(work, e, here, token, say), "", token, say
+        )
+    if work.clean and not token.cancelled:
+        on = " on a clean machine"
+        there = replace(work, environment=(*work.environment, *work.clean_variables))
+        problems += _every(there, archives.value, tuple(checks), lambda e: _clean(work, e, token, say), on, token, say)
+    if token.cancelled:
+        return Result.failure([_problem(SmokeCode.STOPPED, "stopped on request")])
+    return Result(None, tuple(problems))  # failed when one of them is an error
+
+
+_OF_THE_MACHINE = frozenset(
+    {SmokeCode.SYSTEM, SmokeCode.SYSTEM_NOT_CHECKED, SmokeCode.INSTRUCTIONS, SmokeCode.CLEAN_MACHINE}
+)
+"""The same in every configuration: said once."""
+
+
+def _every(
+    work: SmokeWork,
+    archives: Sequence[DeploymentBuilt],
+    checks: Checks,
+    machines: Machines,
+    on: str,
+    token: CancellationToken,
+    say: Say,
+) -> list[Diagnostic]:
+    """Every configuration on its machine; ``on``: which one, for the messages."""
+    problems: list[Diagnostic] = []
+    for built in archives:
+        label = f"{work.deployment} ({built.configuration.name}){on}"
+        # a process of the deployment still there (Windows) keeps its files: not a failure of the test
+        with tempfile.TemporaryDirectory(prefix="cs-smoke-", ignore_cleanup_errors=True) as temporary:
+            extracted = _extract(work, built, Path(temporary).resolve(), label)
+            if extracted.value is None:
+                done: Result[None] = Result.failure(extracted.errors)
+            else:
+                with machines(extracted.value) as machine:
+                    done = _smoke(work, extracted.value, machine, checks, token, say)
+        problems += done.diagnostics
+        if token.cancelled or any(d.code in _OF_THE_MACHINE for d in done.errors):
+            break
+        if any(d.code == SmokeCode.CLEAN_MACHINE for d in done.warnings):  # none here
+            break
+    return problems
+
+
+def _ready(work: SmokeWork, token: CancellationToken, say: Say) -> Result[_Ready]:
     screen = _screen(work)
     if screen.value is None:
         return Result.failure(screen.errors)
@@ -144,7 +222,55 @@ def _ready(work: SmokeWork, token: CancellationToken, say: Say) -> Result[_Ready
         if fetched.value is None:
             return Result.failure(fetched.errors)
         mesa = fetched.value
-    return Result.success(_Ready(checks=tuple(checks), screen=screen.value, mesa=mesa))
+    return Result.success(_Ready(screen=screen.value, mesa=mesa))
+
+
+@contextlib.contextmanager
+def _here(
+    work: SmokeWork, extracted: _Extracted, ready: _Ready, token: CancellationToken, say: Say
+) -> Iterator[Result[_Machine]]:
+    """This machine."""
+
+    def start(program: Sequence[str], variables: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+        environment = clean_environment() if work.clean_environment else dict(os.environ)
+        return [*ready.screen, *program], environment | dict(variables)
+
+    system = _system(work, extracted.folder, extracted.label, token, say)
+    machine = _Machine(start=start, shell=bool(ready.screen), mesa=ready.mesa)
+    yield Result(machine if system.ok else None, system.diagnostics)
+
+
+@contextlib.contextmanager
+def _clean(work: SmokeWork, extracted: _Extracted, token: CancellationToken, say: Say) -> Iterator[Result[_Machine]]:
+    """A clean machine: with nothing of the caller's environment."""
+    needs = CleanNeeds(
+        folder=extracted.folder,
+        shared=extracted.out.parent,
+        apt=work.apt,
+        display=work.display,
+        hidden=(Path(work.project), Path(work.workspace)),
+    )
+    host = this_host()
+    with clean_machine(host, needs, token, say) as made:
+        match made:
+            case CleanMachine(start):
+
+                def started(program: Sequence[str], variables: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+                    command = start(program, variables, extracted.out)
+                    # the container's variables are in its command: the environment is docker's
+                    return command, dict(os.environ) if host is Host.LINUX else clean_environment() | dict(variables)
+
+                yield Result.success(_Machine(start=started, shell=host is Host.LINUX))
+            case NotReady(why):
+                yield Result.failure([_problem(SmokeCode.CLEAN_MACHINE, f"{extracted.label}: not ready: {why}")])
+            case NoMachine(why):
+                message = f"{extracted.label}: not run, there is none: {why}"
+                if work.where is Where.GITHUB and host is not Host.WINDOWS:
+                    yield Result.failure([_problem(SmokeCode.CLEAN_MACHINE, message)])
+                else:
+                    yield Result(None, (Diagnostic.warning(SmokeCode.CLEAN_MACHINE, message),))
+            case _:  # pragma: no cover - mypy proves every kind is matched
+                assert_never(made)
 
 
 def _screen(work: SmokeWork) -> Result[tuple[str, ...]]:
@@ -184,26 +310,39 @@ def _archives(work: SmokeWork) -> Result[tuple[DeploymentBuilt, ...]]:
     return Result.success(read.value[1]) if read.value is not None else Result.failure(read.errors)
 
 
-def _smoke(
-    work: SmokeWork, built: DeploymentBuilt, temporary: Path, ready: _Ready, token: CancellationToken, say: Say
-) -> Result[None]:
-    label = f"{work.deployment} ({built.configuration.name})"
-    archive, files, out = Path(work.archives) / built.archive, temporary / "files", temporary / "out"
+def _extract(work: SmokeWork, built: DeploymentBuilt, temporary: Path, label: str) -> Result[_Extracted]:
+    files, out = temporary / "files", temporary / "out"
     for made in (files, out):
         made.mkdir()
-    unpacked = extract(archive, temporary / "deployment")
+    unpacked = extract(Path(work.archives) / built.archive, temporary / "deployment")
     if unpacked is not None:
         return Result.failure([_problem(SmokeCode.NO_ARCHIVE, f"{label}: {unpacked}")])
     (folder,) = (temporary / "deployment").iterdir()  # its own folder, named as the archive
+    if this_host() is Host.LINUX and not any((folder / name).is_file() for name in (README, SCRIPT)):
+        message = f"{label}: no {README} nor {SCRIPT} in the deployment: what it needs of the system is not known"
+        return Result.failure([_problem(SmokeCode.INSTRUCTIONS, message, "csCMake 2.0 or later writes them")])
     for file in work.files:
         source = Path(work.project) / file
         if source.is_dir():
             shutil.copytree(source, files / source.name)
         else:
             shutil.copy2(source, files / source.name)
-    system = _system(work, folder, label, token, say)
-    if not system.ok:
-        return system
+    return Result.success(
+        _Extracted(configuration=built.configuration, label=label, folder=folder, files=files, out=out)
+    )
+
+
+def _smoke(
+    work: SmokeWork,
+    extracted: _Extracted,
+    machine: Result[_Machine],
+    checks: Checks,
+    token: CancellationToken,
+    say: Say,
+) -> Result[None]:
+    if machine.value is None:
+        return Result(None, machine.diagnostics)
+    label, folder, files, out = extracted.label, extracted.folder, extracted.files, extracted.out
 
     def said(text: str) -> str:
         for placeholder, path in ((Placeholder.FOLDER, folder), (Placeholder.FILES, files), (Placeholder.OUT, out)):
@@ -214,39 +353,40 @@ def _smoke(
     if program is None:
         _say_files(folder, say)
         message = f"{label}: no program {work.command[0]} in the deployment"
-        return Result.failure([*system.diagnostics, _problem(SmokeCode.PROGRAM, message)])
-    if ready.mesa is not None and work.software_opengl is not None:
-        _add_mesa(ready.mesa, program.parent, work.software_opengl, label, say)
-    command = [*ready.screen, str(program), *(said(word) for word in work.command[1:])]
-    environment = clean_environment() if work.clean_environment else dict(os.environ)
-    environment |= {name: said(value) for name, value in work.environment}
+        return Result.failure([*machine.diagnostics, _problem(SmokeCode.PROGRAM, message)])
+    if machine.value.mesa is not None and work.software_opengl is not None:
+        _add_mesa(machine.value.mesa, program.parent, work.software_opengl, label, say)
+    command, environment = machine.value.start(
+        [str(program), *(said(word) for word in work.command[1:])],
+        {name: said(value) for name, value in work.environment},
+    )
     ran = _run(work, command, out, environment, label, token, say)
     if isinstance(ran, Diagnostic):
         _say_files(folder, say)
-        return Result.failure([*system.diagnostics, ran])
+        return Result.failure([*machine.diagnostics, ran])
     code, output = ran
+    ended = _describe(code, shell=machine.value.shell)
     problems: list[Diagnostic] = []
     if work.exit_code is not None and code != work.exit_code:
-        problems.append(
-            _problem(SmokeCode.EXIT_CODE, f"{label}: {_describe(code, ready.screen)}, expected {work.exit_code}")
-        )
-    elif ready.checks:
+        why = "".join(f"; {line.strip()}" for line in output.splitlines() if _NOT_LOADED in line)
+        problems.append(_problem(SmokeCode.EXIT_CODE, f"{label}: {ended}, expected {work.exit_code}{why}"))
+    elif checks:
         run = SmokeRun(
             system=this_host(),
-            configuration=built.configuration,
+            configuration=extracted.configuration,
             exit_code=code,
             output=output,
             folder=folder,
             files=files,
             out=out,
         )
-        problems += [p for assessor, check in ready.checks for p in _assess(check, assessor, run, label)]
+        problems += [p for assessor, check in checks for p in _assess(check, assessor, run, label)]
     if problems:
         _say_files(folder, say)
-        return Result.failure([*system.diagnostics, *problems])
+        return Result.failure([*machine.diagnostics, *problems])
     assessed = "; assessed: " + ", ".join(a.describe() for a in work.assessors) if work.assessors else ""
-    say(f"{label}: passed, {_describe(code, ready.screen)}{assessed}")
-    return Result.success(None, system.diagnostics)
+    say(f"{label}: passed, {ended}{assessed}")
+    return Result.success(None, machine.diagnostics)
 
 
 def _add_mesa(mesa: Path, folder: Path, library: str, label: str, say: Say) -> None:
@@ -283,11 +423,10 @@ def _system(work: SmokeWork, folder: Path, label: str, token: CancellationToken,
 
 
 def system_requirements(folder: Path) -> tuple[str, ...]:
-    """The packages of the ``apt install`` line of a deployment; no file: none."""
-    file = folder / REQUIREMENTS_FILE
-    lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
-    line = next((line for line in lines if line.startswith(_APT_INSTALL)), "")
-    return tuple(name for name in line.removeprefix(_APT_INSTALL).split() if is_apt_name(name))
+    """The packages the ``install-system-packages.sh`` of a deployment installs; none: no file."""
+    file = folder / SCRIPT
+    found = _APT_INSTALL.search(file.read_text(encoding="utf-8")) if file.is_file() else None
+    return tuple(name for name in found["names"].split() if is_apt_name(name)) if found is not None else ()
 
 
 def _program(folder: Path, name: str) -> Path | None:
@@ -340,8 +479,8 @@ def _run(
     return outcome.code, "\n".join(lines)
 
 
-def _describe(code: int, screen: Sequence[str] = ()) -> str:
-    if sys.platform != "win32" and (code < 0 or (screen and code > SIGNALLED)):
+def _describe(code: int, *, shell: bool = False) -> str:
+    if sys.platform != "win32" and (code < 0 or (shell and code > SIGNALLED)):
         with contextlib.suppress(ValueError):
             if code < 0:
                 return f"ended by {signal.Signals(-code).name}"

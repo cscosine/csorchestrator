@@ -81,7 +81,10 @@ SMOKE = SmokeWork(
     command=("bin/app", "--smoke", "--", "{folder}/a file", "--timeout"),
     archives=PurePosixPath("_csw/release/v/deployments/app"),
     project=PurePosixPath("."),
+    workspace=PurePosixPath("_csw"),
     where=Where.GITHUB,
+    clean=True,
+    clean_variables=(("QT_OPENGL", "a=b"),),
     exit_code=None,
     timeout=2.5,
     clean_environment=False,
@@ -97,6 +100,7 @@ SMOKED = SmokeWork(
     command=("bin/app",),
     archives=PurePosixPath("a"),
     project=PurePosixPath("."),
+    workspace=PurePosixPath("_csw"),
     where=Where.LOCAL,
     timeout=120.0,
 )

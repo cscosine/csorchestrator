@@ -64,7 +64,7 @@ show --log` shows the output of the last run.
 | `build` | Providers and builds, of the sources as they are |
 | `release` | The packages and the release, from what is installed |
 | `quality` | clang-tidy, coverage, sanitizers, of what is built |
-| `smoke` | The deployments, each started once |
+| `smoke` | The deployments, each started here and on a clean machine |
 
 Fewer variants: `--compiler gcc`, or `--variant <name>`; both can be repeated. `csorchestrator describe -p <profile>` says
 what would run, and why the rest would not.
@@ -137,7 +137,7 @@ from csorchestrator.api import DEBUG, RELEASE, CsCMake, Project, Recipe, Use, cs
 
 def create_recipe() -> Recipe:
     p = Project("my-vis", variants=cscmake.default_variants(), git="https://github.com/cscosine")
-    p.repo("csCMake", ref="v1.4.0")
+    p.repo("csCMake", ref="v2.0.0")
     libs = p.provider("third_party_base_libs", version="0.2.0")
     foundation = p.provider("csfoundation", version="0.5.0")
     qt = p.provider("csqt6", version="6.12.0-cs.1")
@@ -169,7 +169,7 @@ def create_recipe() -> Recipe:
     p = Project(
         "myapp", variants=cscmake.default_variants(), git="https://github.com/cscosine", depth=1, version=VERSION
     )
-    p.repo("csCMake", ref="v1.4.0")                             # needed by every csCMake build
+    p.repo("csCMake", ref="v2.0.0")                             # needed by every csCMake build
 
     libs = p.provider("third_party_base_libs", version="0.2.0")  # downloaded, not built
     qt = p.provider("csqt6", version="6.12.0-cs.1")
@@ -196,7 +196,11 @@ def create_recipe() -> Recipe:
   | `Use.SOURCE` | A repository whose sources it reads | No |
 
 - **`publish()`**: a package for every variant; `publish(Package.HEADERS)` for a header-only library, one per system.
-- **`deployment("app")`**: an application ready to run, as csCMake's `cs_deployment` makes it; `smoke(...)` starts it.
+- **`deployment("app")`**: an application ready to run, as csCMake's `cs_deployment` makes it; `smoke(...)` starts it
+  from its archive, on the machine that built it. Since 1.1 it then starts it on a clean machine too, with only what the
+  deployment's `install-system-packages.sh` installs: a library it needs and does not name fails there. It is a container on
+  Ubuntu (locally: with Docker, else a warning); on macOS the same machine, with Homebrew, `/opt`, `/usr/local` and the
+  project out of reach; on Windows there is none yet. `smoke(..., clean=False)` skips it. Needs csCMake 2.0.
 - **`system(apt=[...])`**: packages of Ubuntu a build needs; `when=On(compiler=Compiler.CLANG)` for some builds only.
   They are installed on GitHub and looked for on your machine. With `Use.BUILD` the consumers of the package get them too,
   so they do not repeat them.

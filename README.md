@@ -65,7 +65,7 @@ from csorchestrator.api import DEBUG, RELEASE, CsCMake, Project, Recipe, cscmake
 
 def create_recipe() -> Recipe:
     p = Project("libs", variants=cscmake.default_variants(), git="https://github.com/me", version="1.2.0")
-    p.repo("csCMake", ref="v1.4.0")
+    p.repo("csCMake", ref="v2.0.0")
     p.repo("fmt", ref="v12.2.1").build(CsCMake(DEBUG, RELEASE)).publish()
     return p.recipe()
 ```

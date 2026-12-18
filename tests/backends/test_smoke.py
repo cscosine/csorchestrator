@@ -1,6 +1,7 @@
 """The smoke tests of a deployment: what the recipe says, the program started from its archive (a shell script here),
 its checks, on a developer's machine and as a generated workflow's command."""
 
+import contextlib
 import io
 import json
 import os
@@ -8,7 +9,7 @@ import re
 import shlex
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from csorchestrator.application.session import Session
 from csorchestrator.backends.smoke import smoke_work
 from csorchestrator.ci import mesa
 from csorchestrator.ci import smoke_work as smoke
+from csorchestrator.ci.clean_machine import CleanMachine, CleanNeeds, Made, NoMachine, NotReady
 from csorchestrator.ci.command_line import SUMMARY, main, words
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.smoke_work import SmokeCode, SmokeWork, clean_environment, make_smoke, system_requirements
@@ -80,10 +82,41 @@ def nothing(run):
 """
 
 
+SCRIPT = """#!/bin/sh
+$as_root apt-get update
+$as_root apt-get install --no-install-recommends "$@" libc6 libxcb-cursor0
+"""
+
+
 def _project() -> tuple[Project, DeploymentOf]:
     p = Project("libs", variants=(LINUX, CLANG, WINDOWS), git="https://github.com/org", version="1.2.0")
     p.repo("csCMake", ref="v1.4.0")
     return p, p.repo("viewer", ref="main").build(CsCMake(RELEASE)).deployment("app")
+
+
+def _a_clean_machine(made: Made, monkeypatch: pytest.MonkeyPatch) -> list[CleanNeeds]:
+    """Every clean machine is ``made``; what each was asked for."""
+    asked: list[CleanNeeds] = []
+
+    @contextlib.contextmanager
+    def machine(host: Host, needs: CleanNeeds, token: object, say: object) -> Iterator[Made]:
+        asked.append(needs)
+        yield made
+
+    monkeypatch.setattr(smoke, "clean_machine", machine)
+    return asked
+
+
+SAYS_CLEAN = CleanMachine(
+    lambda program, variables, out: ["/usr/bin/env", "CLEAN=1", *(f"{k}={v}" for k, v in variables.items()), *program]
+)
+"""This one, saying to the program that it is clean."""
+
+
+@pytest.fixture(autouse=True)
+def no_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clean machine of these tests is this one (the real ones: ``tests/ci/test_clean_machine.py``)."""
+    _a_clean_machine(SAYS_CLEAN, monkeypatch)
 
 
 # --- the recipe
@@ -196,6 +229,7 @@ class Tried:
             program.parent.mkdir(parents=True)
             program.write_text(f"#!/bin/sh\n{script}\n")
             program.chmod(0o755)
+            (deploy / f"app-{config}/README.md").write_text("# app\n")
         self.deploy, self.build, self.out = deploy, build, tmp_path / "archives"
         self.configurations = tuple(Configuration(c.lower()) for c in configs)
 
@@ -217,6 +251,7 @@ class Tried:
             command=("bin/app", *arguments),
             archives=self.out,
             project=self.project,
+            workspace=self.out.parent,
             where=more.pop("where", Where.LOCAL),
             timeout=more.pop("timeout", 30.0),
             **more,
@@ -260,7 +295,7 @@ def test_another_exit_code_in_every_configuration(tmp_path: Path) -> None:
     failed = tried.run()
     assert _codes(failed.errors) == [SmokeCode.EXIT_CODE] * 2  # the second one is tried too
     assert failed.errors[0].message == "app (debug): exit code 3, expected 0"
-    assert "the files of the deployment (1): bin/app" in tried.lines
+    assert "the files of the deployment (2): README.md, bin/app" in tried.lines
     assert tried.run(exit_code=3).ok and tried.run(exit_code=None).ok
 
 
@@ -335,6 +370,74 @@ def test_an_assessor_of_the_project_for_any_exit_code(tmp_path: Path) -> None:
     assert Tried(tmp_path / "a", "exit 3").run(assessors=mine, exit_code=None).ok
     failed = Tried(tmp_path / "b", "echo done").run(assessors=mine, exit_code=None)
     assert [d.message.partition(": ")[2] for d in failed.errors] == ["exit code 0", "it said done"]
+
+
+# --- the clean machine
+
+
+@posix
+def test_here_then_on_a_clean_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both always run, each from the archive extracted anew; the same checks; a runner's variables there."""
+    asked = _a_clean_machine(SAYS_CLEAN, monkeypatch)
+    tried = Tried(tmp_path, 'test -f result.txt && exit 9; printf 42 > result.txt; echo "ran $CLEAN $GPU"; exit $1')
+    solved = Assessor("tests/assess.py", "solved")
+    more: dict[str, Any] = {"clean": True, "apt": (), "clean_variables": (("GPU", "none"),), "assessors": (solved,)}
+    assert tried.run("0", **more).ok
+    assert [line for line in tried.lines if line.startswith("ran")] == ["ran  ", "ran 1 none"]
+    passed = [line for line in tried.lines if "passed" in line]
+    assert [line.split(": ")[0] for line in passed] == ["app (release)", "app (release) on a clean machine"]
+    (needs,) = asked
+    assert needs.shared in needs.folder.parents and tried.project in needs.hidden
+
+    failed = tried.run("3", **more)
+    assert [d.message for d in failed.errors] == [
+        "app (release): exit code 3, expected 0",
+        "app (release) on a clean machine: exit code 3, expected 0",
+    ]
+    tried.lines.clear()
+    assert tried.run("0").ok and len([line for line in tried.lines if line.startswith("ran")]) == 1
+
+
+@posix
+def test_a_library_the_deployment_does_not_say(tmp_path: Path) -> None:
+    """The clean machine alone fails, and the message names the library."""
+    why = "bin/app: error while loading shared libraries: libtiff.so.5: cannot open shared object file"
+    tried = Tried(tmp_path, f'[ -z "$CLEAN" ] && exit 0; echo "{why}"; exit 127')
+    (problem,) = tried.run(clean=True).errors
+    assert problem.message == f"app (release) on a clean machine: exit code 127, expected 0; {why}"
+
+
+@posix
+def test_no_clean_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Here a warning, on a runner an error, said once; one that is not ready is always an error."""
+    tried = Tried(tmp_path, "echo ran", ("Debug", "Release"))
+    _a_clean_machine(NoMachine("no docker here"), monkeypatch)
+    here = tried.run(clean=True)
+    assert here.ok and _codes(here.warnings) == [SmokeCode.CLEAN_MACHINE]
+    assert tried.lines.count("ran") == 2
+    monkeypatch.setattr(smoke, "this_host", lambda: Host.LINUX)
+    assert _codes(tried.run(clean=True, where=Where.GITHUB).errors) == [SmokeCode.CLEAN_MACHINE]
+    _a_clean_machine(NotReady("E: Unable to locate package libfoo"), monkeypatch)
+    (problem,) = tried.run(clean=True).errors
+    assert "app (debug) on a clean machine: not ready: E: Unable" in problem.message
+
+
+@posix
+def test_a_deployment_without_instructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One made by csCMake 1.x: what it needs is not known."""
+    tried = Tried(tmp_path, "echo ran")
+    monkeypatch.setattr(smoke, "this_host", lambda: Host.LINUX)
+    (tried.deploy / "app-Release/README.md").unlink()
+    (problem,) = tried.run().errors
+    assert problem.code == SmokeCode.INSTRUCTIONS and "csCMake 2.0" in (problem.hint or "") and "ran" not in tried.lines
+
+
+def test_not_for_a_clean_machine() -> None:
+    p, app = _project()
+    app.smoke("bin/app", clean=False)
+    step = next(s for s in p.steps() if isinstance(s, SmokeStep))
+    assert dict(step.settings())["machines"] == "this one"
+    assert "--clean-machine" not in words(smoke_work(step, Path("ws"), Path("p"), Where.GITHUB))
 
 
 # --- a screen, the software OpenGL
@@ -428,7 +531,7 @@ def test_the_system_packages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     """Here: what is missing said, with the command, before the program starts; on a runner: installed."""
     tried = Tried(tmp_path, "echo started", ("Debug", "Release"))
     for folder in tried.deploy.iterdir():
-        (folder / "system-requirements.txt").write_text("libc6: libc.so.6\napt install libc6 libxcb-cursor0\n")
+        (folder / "install-system-packages.sh").write_text(SCRIPT)
         assert system_requirements(folder) == ("libc6", "libxcb-cursor0")
     monkeypatch.setattr(smoke, "this_host", lambda: Host.LINUX)
     monkeypatch.setattr(smoke, "installed", lambda: frozenset({"libc6"}))
@@ -461,6 +564,7 @@ def test_what_is_not_there(tmp_path: Path) -> None:
         command=("bin/app",),
         archives=tmp_path / "none",
         project=tried.project,
+        workspace=tmp_path,
         where=Where.LOCAL,
         timeout=1,
     )
@@ -531,8 +635,12 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     assert generated.value is not None, generated.diagnostics
     build = generated.value.split("\n  release:\n")[0]
     assert "Checkout the project" in build  # for the assessor
-    assert build.index("Upload artifact") < build.index("Smoke test of deployment app")
-    assert build.count("- name: Smoke test of deployment app\n") == 1  # one step for every variant
+    assert build.index("Upload artifact") < build.index(
+        "Smoke test of deployment app, on the runner and on a clean machine"
+    )
+    assert (
+        build.count("- name: Smoke test of deployment app, on the runner and on a clean machine\n") == 1
+    )  # one step for every variant
     second = build.split('- name: "Smoke test of deployment app (version)"')
     second = second if len(second) == 2 else build.split("- name: Smoke test of deployment app (version)")
     assert "if: " in second[1].split("\n      - ")[0]  # not on Windows
@@ -577,4 +685,7 @@ def test_a_step_of_the_recipe_is_data() -> None:
     p, app = _project()
     app.smoke("bin/app", "a b")
     step = next(s for s in p.steps() if isinstance(s, SmokeStep))
-    assert dict(step.settings()) == {"command": "bin/app 'a b'"} and replace(step) == step
+    assert (
+        dict(step.settings()) == {"command": "bin/app 'a b'", "machines": "this one, then a clean one"}
+        and replace(step) == step
+    )

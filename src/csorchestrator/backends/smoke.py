@@ -24,16 +24,20 @@ def smoke_work(
 ) -> SmokeWork:
     assert step.variant is not None  # the project API made it in one
     test, needs = step.test, step.test.needs
+    on_runner = where is Where.GITHUB
     return SmokeWork(
         deployment=step.deployment.name,
         command=step.command,
         archives=workspace / deployment_folder(step.variant, step.deployment.name),
         project=project,
+        workspace=workspace,
         where=where,
+        clean=test.clean,
         exit_code=test.exit_code,
         timeout=test.timeout,
         clean_environment=test.clean_environment,
-        environment=(*needs.environment, *(needs.runner_environment if where is Where.GITHUB else ())),
+        environment=(*needs.environment, *(needs.runner_environment if on_runner else ())),
+        clean_variables=needs.runner_environment if test.clean and not on_runner else (),
         files=needs.files,
         apt=needs.apt,
         display=needs.display,
@@ -62,6 +66,7 @@ def smoke_fragment(step: SmokeStep, context: GitHubContext) -> Result[None]:
     work = smoke_work(step, WORKSPACE, PurePosixPath("."), Where.GITHUB)
     needs = {RunnerNeed.CSORCHESTRATOR} | ({RunnerNeed.PROJECT} if step.test.of_the_project else set())
     which = f" ({step.test.name})" if step.test.name is not None else ""
-    name = f"Smoke test of deployment {step.deployment.name}{which}"
+    machines = ", on the runner and on a clean machine" if step.test.clean else ""
+    name = f"Smoke test of deployment {step.deployment.name}{which}{machines}"
     context.add({"name": name, "shell": "bash", "run": shlex.join(words(work))}, needs=frozenset(needs))
     return Result.success(None)

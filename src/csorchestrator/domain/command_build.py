@@ -22,7 +22,7 @@ from csorchestrator.domain.cscmake_build import (
     SourcedBuild,
 )
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, Installed
+from csorchestrator.domain.step import DEFAULT_ACTION, DELETE, Action, Deploys, Installed
 from csorchestrator.domain.workspace import Area
 
 
@@ -106,6 +106,11 @@ class CommandBuild(SourcedBuild):
     def installed(self) -> Installed | None:
         folder = self.install_folder
         return None if folder is None else Installed(folder, self.configurations())
+
+    def deploys(self) -> Deploys | None:
+        """Those of csCMake, when the commands are its: ``cs-deployments.json`` in the build folder."""
+        folder = self.build_folder
+        return None if folder is None else Deploys(folder, self.configurations())
 
     def claims(self) -> tuple[Claim, ...]:
         build, install = self.build_folder, self.install_folder

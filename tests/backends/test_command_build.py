@@ -21,6 +21,7 @@ from csorchestrator.domain.command_build import BUILD, INSTALL, BuildCommand, Co
 from csorchestrator.domain.cscmake_build import CONFIGURE, DELETE_BUILD, name_sources
 from csorchestrator.domain.events import RunFinished, Status, StepFinished
 from csorchestrator.domain.package import Use
+from csorchestrator.domain.packaging import DeploymentStep
 from csorchestrator.domain.plan import make_plan
 from csorchestrator.domain.platform import Host
 from csorchestrator.domain.profile import NamedActions, Profile, Selection, StepTarget
@@ -223,3 +224,16 @@ def test_a_command_of_each_system() -> None:
 )
 def test_a_build_level_is_not_a_prerelease(version: str, before: bool) -> None:
     assert is_prerelease(version) is before
+
+
+def test_commands_that_run_cscmake_make_a_deployment() -> None:
+    """The deployment's step reads the build folder, as a csCMake build's."""
+    p = Project("app", variants=(LINUX,), git="https://github.com/org", version="1")
+    p.repo("tool", ref="main").build(Commands(_commands)).deployment("window")
+    steps = name_sources(p.recipe().steps, "app")
+    command = next(s for s in steps if isinstance(s, CommandBuild))
+    deployment = next(s for s in steps if isinstance(s, DeploymentStep))
+    assert deployment.validate_against(steps) == ()
+    deploys = command.deploys()
+    assert deploys is not None and deploys.folder == command.build_folder
+    assert deploys.configurations == command.configurations()

@@ -86,9 +86,9 @@ repos:
       - id: smoke-github-workflow
         name: The GitHub smoke workflow and the retry one, regenerated
         # the project's csorchestrator (the venv's, these sources): a generator change comes with its new YAML
-        entry: csorchestrator --recipe tests/github_smoke/github_smoke.py generate github --check -o .github/workflows/smoke-github.yml
+        entry: csorchestrator --recipe smoke_github.py generate github --check -o .github/workflows/smoke-github.yml
         language: system
-        files: ^(src/csorchestrator/|tests/github_smoke/|\.github/workflows/smoke-github(-retry)?\.yml$)
+        files: ^(src/csorchestrator/|smoke_github\.py$|\.github/workflows/smoke-github(-retry)?\.yml$)
         pass_filenames: false
   # --- project: end ---
 

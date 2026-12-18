@@ -113,12 +113,15 @@ def words(work: Work) -> list[str]:
         case SmokeWork():
             found = [SMOKE, "--where", work.where.value, "--deployment", work.deployment]
             found += ["--archives", str(work.archives), "--project", str(work.project)]
+            found += ["--workspace", str(work.workspace), *(("--clean-machine",) if work.clean else ())]
             found += ["--exit-code", ANY if work.exit_code is None else str(work.exit_code)]
             found += ["--timeout", f"{work.timeout:g}"]
             if not work.clean_environment:
                 found += ["--whole-environment"]
             for name, value in work.environment:
                 found += [f"--env={name}={value}"]
+            for name, value in work.clean_variables:
+                found += [f"--clean-machine-env={name}={value}"]
             for file in work.files:
                 found += ["--file", file]
             for package in work.apt:
@@ -213,6 +216,9 @@ def _parser() -> argparse.ArgumentParser:
     smoke.add_argument("--deployment", required=True)
     smoke.add_argument("--archives", required=True, type=PurePosixPath, metavar="FOLDER")
     smoke.add_argument("--project", required=True, type=PurePosixPath, metavar="FOLDER", help="of its files")
+    smoke.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
+    smoke.add_argument("--clean-machine", action="store_true", help="then on a clean machine too")
+    smoke.add_argument("--clean-machine-env", action="append", default=[], type=_variable, metavar="NAME=VALUE")
     smoke.add_argument("--exit-code", default="0", type=_exit_code, help=f"the one expected, or {ANY}")
     smoke.add_argument("--timeout", required=True, type=float, metavar="SECONDS")
     smoke.add_argument("--whole-environment", action="store_true", help="the caller's, not a clean one")
@@ -310,7 +316,10 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 command=tuple(program),
                 archives=args.archives,
                 project=args.project,
+                workspace=args.workspace,
                 where=args.where,
+                clean=args.clean_machine,
+                clean_variables=tuple(args.clean_machine_env),
                 exit_code=args.exit_code,
                 timeout=args.timeout,
                 clean_environment=not args.whole_environment,
