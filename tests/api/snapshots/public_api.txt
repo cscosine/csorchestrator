@@ -24,6 +24,11 @@ CompilerVersion.DEFAULT
 CompilerVersion.MSVC_2022
 CompilerVersion.MSVC_2026
 Configuration(name)
+Consumer
+Consumer.build(builder)
+Consumer.depends_on(*items)
+Consumer.deployment(name)
+Consumer.system(*, apt, when=On)
 CsCMake(*configurations, order=BuildOrder.BY_PHASE, folders=BuildFolders.LONG, checks=())
 Difference.GENERIC
 Difference.COMPILER
@@ -36,6 +41,7 @@ Every.MINUTES_20
 Every.MINUTES_30
 Every.HOUR
 Every.HOURS_2
+Folder
 FromGit(ref)
 Generator.NINJA
 Generator.NINJA_MULTI_CONFIG
@@ -56,7 +62,9 @@ Package.BINARIES
 Package.HEADERS
 Platform(*, host, os_version, architecture, compiler, generator, architecture_variant=ArchitectureVariant.GENERIC, compiler_version=CompilerVersion.DEFAULT)
 Project(name, *, variants, git=None, depth=None, version=None, avoid=())
+Project.consumer(name, *, folder, checkouts)
 Project.deployments()
+Project.folder(path)
 Project.provider(name, *, version, variant=None)
 Project.published()
 Project.recipe(*, steps=(), profiles=None, extensions=(), rules=(), triggers=Triggers, retry=Retry, csorchestrator=None, free_disk_space=False)
@@ -71,6 +79,7 @@ Repo
 Repo.build(builder)
 Repo.depends_on(*items, use=Use.BUILD)
 Repo.deployment(name)
+Repo.folder(path)
 Repo.publish(package=Package.BINARIES, *, version=None)
 Repo.system(*, apt=(), software=(), when=On, use=Use.BUILD)
 Retry(*, times=3, every=Every.HOUR, also=())

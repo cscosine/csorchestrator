@@ -45,7 +45,7 @@ def _describe(folder: Path, *options: str) -> str:
 @pytest.mark.parametrize(
     "recipe",
     [*_examples("python"), *_examples("python", SKILL)],
-    ids=["a-library-alone", "an-application", "the-skill's"],
+    ids=["a-library-alone", "an-application", "a-library-and-its-sample", "the-skill's"],
 )
 def test_the_recipes_shown_are_recipes(recipe: str, tmp_path: Path) -> None:
     (tmp_path / "example_project.py").write_text(recipe, encoding="utf-8")

@@ -16,7 +16,6 @@ from csorchestrator.backends.local import LocalContext
 from csorchestrator.ci.command_line import words
 from csorchestrator.ci.smoke_work import SmokeWork, make_smoke, project_files_missing
 from csorchestrator.domain.diagnostic import Diagnostic
-from csorchestrator.domain.packaging import deployment_folder
 from csorchestrator.domain.platform import Host
 from csorchestrator.domain.release import Where
 from csorchestrator.domain.result import Result
@@ -30,16 +29,16 @@ CLEAN_WINDOWS = "windows-2022"
 def smoke_work(
     step: SmokeStep, workspace: Path | PurePosixPath, project: Path | PurePosixPath, where: Where
 ) -> SmokeWork:
-    assert step.variant is not None  # the project API made it in one
     test, needs = step.test, step.test.needs
     on_runner = where is Where.GITHUB
     return SmokeWork(
-        deployment=step.deployment.name,
+        deployment=step.name,
         command=step.command,
-        archives=workspace / deployment_folder(step.variant, step.deployment.name),
+        archives=workspace / step.archives,
         project=project,
         workspace=workspace,
         where=where,
+        here=step.here,
         clean=test.clean,
         exit_code=test.exit_code,
         timeout=test.timeout,
@@ -74,16 +73,18 @@ def smoke_fragment(step: SmokeStep, context: GitHubContext) -> Result[None]:
     elsewhere = step.test.clean and _clean_elsewhere(step, context)
     work = smoke_work(step, WORKSPACE, PurePosixPath("."), Where.GITHUB)
     if elsewhere:
-        work = replace(work, clean=False)
+        work = replace(work, here=True, clean=False)
     needs = {RunnerNeed.CSORCHESTRATOR} | ({RunnerNeed.PROJECT} if step.test.of_the_project else set())
     which = f" ({step.test.name})" if step.test.name is not None else ""
     if not step.test.clean:
-        machines = ""
+        machines = "" if step.consumer is None else ", on the runner"
     elif elsewhere:
         machines = f", on the runner (clean machine: {CLEAN_WINDOWS})"
-    else:
+    elif step.here:
         machines = ", on the runner and on a clean machine"
-    name = f"Smoke test of deployment {step.deployment.name}{which}{machines}"
+    else:
+        machines = ", on another clean machine"
+    name = f"Smoke test of {'deployment' if step.consumer is None else 'consumer'} {step.name}{which}{machines}"
     context.add({"name": name, "shell": "bash", "run": shlex.join(words(work))}, needs=frozenset(needs))
     return Result.success(None)
 

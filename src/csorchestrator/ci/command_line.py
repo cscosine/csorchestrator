@@ -6,6 +6,7 @@ generated workflow holds the whole command: the recipe is not read on the runner
     csorchestrator-ci quality --repo fmt --variant <id> --source _csw/src/fmt --checks tidy sanitize ...
     csorchestrator-ci package --project libs --version 1.2.0 --repo fmt ...
     csorchestrator-ci deployment --project libs --version 1.2.0 --repo app --name app ...
+    csorchestrator-ci consumer --name sample --variant <id> --source _csw/src/libs/sample ... --providers <JSON>
     csorchestrator-ci smoke --deployment app --archives _csw/release/<id>/deployments/app ... -- bin/app --smoke
     csorchestrator-ci record --project libs --version 1.2.0 --variant <id> --source fmt v12 _csw/src/fmt ...
     csorchestrator-ci release --expected <JSON> ...
@@ -21,11 +22,13 @@ workflow installs the csorchestrator its commands are written for (``InstallFrom
 import argparse
 import json
 import os
+import shlex
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, TextIO, assert_never
 
+from csorchestrator.ci.consumer_work import ConsumerWork, OwnPackage, make_consumer
 from csorchestrator.ci.deployment_work import DeploymentWork, make_deployment
 from csorchestrator.ci.promote_work import PromoteWork, StampWork, make_promote, make_stamp
 from csorchestrator.ci.provide_work import ProvideWork, make_provide
@@ -41,7 +44,7 @@ from csorchestrator.ci.release_work import (
     make_release,
 )
 from csorchestrator.ci.smoke_work import SmokeWork, make_smoke
-from csorchestrator.ci.summary import add, smoke_failed_text
+from csorchestrator.ci.summary import add, failed_text
 from csorchestrator.ci.system_work import SystemWork, make_system, software_data, software_of
 from csorchestrator.domain.configuration import Configuration
 from csorchestrator.domain.diagnostic import Diagnostic, Level
@@ -58,6 +61,7 @@ PROVIDE, SYSTEM, QUALITY = "provide", "system", "quality"
 PACKAGE, DEPLOYMENT, RECORD, RELEASE = "package", "deployment", "record", "release"
 STAMP, PROMOTE = "stamp", "promote"
 SMOKE, COMMAND, ANY = "smoke", "--", "any"
+CONSUMER = "consumer"
 PROVIDERS = "CSORCHESTRATOR_PROVIDERS"
 """The environment variable ``--providers`` is read from when it is not given: a workflow's step (JSON in the arguments
 of a Windows program does not always arrive as written)."""
@@ -71,6 +75,7 @@ Work = (
     | QualityWork
     | PackageWork
     | DeploymentWork
+    | ConsumerWork
     | SmokeWork
     | RecordWork
     | ReleaseWork
@@ -110,10 +115,31 @@ def words(work: Work) -> list[str]:
             found += ["--repo", work.deployment.repo, "--name", work.deployment.name, "--part", work.part]
             found += ["--configurations", *(c.name for c in work.configurations)]
             found += ["--build", str(work.build), "--out", str(work.out)]
+        case ConsumerWork():
+            found = [CONSUMER, "--where", work.where.value, "--name", work.name, "--variant", work.variant]
+            found += ["--project", work.project, "--version", work.version, "--source", str(work.source)]
+            for place, folder in work.checkouts:
+                found += ["--checkout", str(place), str(folder)]
+            for package in work.packages:
+                made = [str(package.released)] if package.released is not None else []
+                found += ["--package", package.name, str(package.install), *made]
+            for command in work.commands:
+                found += ["--run", shlex.join(command)]
+            found += ["--configurations", *(c.name for c in work.configurations), "--build", str(work.build)]
+            if work.deployments:
+                found += ["--deployments", *work.deployments]
+            found += ["--out", str(work.out), "--root", str(work.root), "--workspace", str(work.workspace)]
+            if work.compiler:
+                found += ["--compiler", *work.compiler]
+            if work.apt:
+                found += ["--apt", *work.apt]
+            if work.wanted is not None:
+                found += ["--providers", json.dumps(wanted_data([work.wanted]))]
         case SmokeWork():
             found = [SMOKE, "--where", work.where.value, "--deployment", work.deployment]
             found += ["--archives", str(work.archives), "--project", str(work.project)]
             found += ["--workspace", str(work.workspace), *(("--clean-machine",) if work.clean else ())]
+            found += [] if work.here else ["--not-here"]
             found += ["--exit-code", ANY if work.exit_code is None else str(work.exit_code)]
             found += ["--timeout", f"{work.timeout:g}"]
             if not work.clean_environment:
@@ -124,8 +150,8 @@ def words(work: Work) -> list[str]:
                 found += [f"--clean-machine-env={name}={value}"]
             for file in work.files:
                 found += ["--file", file]
-            for package in work.apt:
-                found += ["--apt", package]
+            for name in work.apt:
+                found += ["--apt", name]
             if work.display:
                 found += ["--display"]
             if work.software_opengl is not None:
@@ -211,6 +237,21 @@ def _parser() -> argparse.ArgumentParser:
     quality.add_argument("--tools", type=PurePosixPath, metavar="FOLDER", help="where to look for it before the PATH")
     package = commands.add_parser(PACKAGE, help="an install folder as a package of a release")
     deployment = commands.add_parser(DEPLOYMENT, help="the archives of a deployment a build made")
+    consumer = commands.add_parser(CONSUMER, help="build a folder as a user of the packages, on a clean machine")
+    for option in ("--name", "--variant", "--project", "--version"):
+        consumer.add_argument(option, required=True)
+    for option in ("--source", "--build", "--out", "--root", "--workspace"):
+        consumer.add_argument(option, required=True, type=PurePosixPath, metavar="FOLDER")
+    consumer.add_argument("--checkout", nargs=2, action="append", default=[], metavar=("PLACE", "FOLDER"))
+    said = "NAME INSTALLED [RELEASED]: the folders of its install and of its archive"
+    consumer.add_argument("--package", nargs="+", action="append", default=[], help=said)
+    consumer.add_argument("--run", action="append", default=[], metavar="COMMAND", help="of its build, in order")
+    consumer.add_argument("--configurations", required=True, nargs="+", metavar="NAME")
+    consumer.add_argument("--deployments", nargs="+", default=[], metavar="NAME")
+    consumer.add_argument("--compiler", nargs="*", default=[], metavar="PACKAGE", help="of Ubuntu")
+    consumer.add_argument("--apt", nargs="*", default=[], metavar="PACKAGE", help="what it needs of the system")
+    said = f"what each variant takes (default: {PROVIDERS} of the environment, or nothing)"
+    consumer.add_argument("--providers", default=os.environ.get(PROVIDERS), metavar="JSON", help=said)
     smoke = commands.add_parser(SMOKE, help="start a program of a deployment, from its archives, and check it")
     smoke.epilog = "then -- and the program with its arguments"
     smoke.add_argument("--deployment", required=True)
@@ -218,6 +259,7 @@ def _parser() -> argparse.ArgumentParser:
     smoke.add_argument("--project", required=True, type=PurePosixPath, metavar="FOLDER", help="of its files")
     smoke.add_argument("--workspace", required=True, type=PurePosixPath, metavar="FOLDER")
     smoke.add_argument("--clean-machine", action="store_true", help="then on a clean machine too")
+    smoke.add_argument("--not-here", action="store_true", help="on the clean machine only")
     smoke.add_argument("--clean-machine-env", action="append", default=[], type=_variable, metavar="NAME=VALUE")
     smoke.add_argument("--exit-code", default="0", type=_exit_code, help=f"the one expected, or {ANY}")
     smoke.add_argument("--timeout", required=True, type=float, metavar="SECONDS")
@@ -241,7 +283,7 @@ def _parser() -> argparse.ArgumentParser:
     for command in (package, deployment, record, promote):
         command.add_argument("--project", required=True)
         command.add_argument("--version", required=True, help="the release's")
-    for command in (record, release, smoke):
+    for command in (record, release, smoke, consumer):
         command.add_argument("--where", required=True, type=Where, choices=list(Where), help="where it runs")
     for command in (package, deployment):
         command.add_argument("--repo", required=True)
@@ -318,6 +360,7 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 project=args.project,
                 workspace=args.workspace,
                 where=args.where,
+                here=not args.not_here,
                 clean=args.clean_machine,
                 clean_variables=tuple(args.clean_machine_env),
                 exit_code=args.exit_code,
@@ -329,6 +372,34 @@ def work_of(argv: Sequence[str] | None) -> Result[Work]:
                 display=args.display,
                 software_opengl=args.software_opengl,
                 assessors=args.assessors,
+            )
+        )
+    if args.command == CONSUMER:
+        taken = wanted_from_data(json.loads(args.providers), args.variant) if args.providers else None
+        if taken is not None and taken.value is None:
+            return Result.failure(taken.diagnostics)
+        if any(len(said) not in (2, 3) for said in args.package):
+            parser.error("--package NAME INSTALLED [RELEASED]")
+        return Result.success(
+            ConsumerWork(
+                name=args.name,
+                variant=args.variant,
+                project=args.project,
+                version=args.version,
+                source=args.source,
+                checkouts=tuple((PurePosixPath(place), PurePosixPath(folder)) for place, folder in args.checkout),
+                packages=tuple(OwnPackage(name, *(PurePosixPath(f) for f in places)) for name, *places in args.package),
+                commands=tuple(tuple(shlex.split(command)) for command in args.run),
+                configurations=tuple(Configuration(c) for c in args.configurations),
+                build=args.build,
+                deployments=tuple(args.deployments),
+                out=args.out,
+                root=args.root,
+                workspace=args.workspace,
+                where=args.where,
+                compiler=tuple(args.compiler),
+                apt=tuple(args.apt),
+                wanted=taken.value if taken is not None else None,
             )
         )
     if args.command == PROVIDE:
@@ -441,10 +512,15 @@ def do(work: Work, token: CancellationToken, say: Callable[[str], object]) -> Re
         case QualityWork():
             checked = make_quality(work, token, say, summary)
             return Result.success((), checked.diagnostics) if checked.ok else Result.failure(checked.diagnostics)
+        case ConsumerWork():
+            made = make_consumer(work, token, say)
+            if summary is not None and not made.ok:
+                add(summary, failed_text(f"Consumer {work.name}", made.errors))
+            return Result.success((), made.diagnostics) if made.ok else Result.failure(made.diagnostics)
         case SmokeWork():
             tried = make_smoke(work, token, say)
             if summary is not None and not tried.ok:
-                add(summary, smoke_failed_text(work.deployment, tried.errors))
+                add(summary, failed_text(f"Smoke test of {work.deployment}", tried.errors))
             return Result.success((), tried.diagnostics) if tried.ok else Result.failure(tried.diagnostics)
         case PackageWork():
             return make_package(work)

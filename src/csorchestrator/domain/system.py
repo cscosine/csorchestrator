@@ -198,6 +198,12 @@ def needed_by(needs: Iterable[SystemNeed], platform: Platform | None, by: str) -
     return found
 
 
+def not_on_a_clean_machine(who: str, needed: Needed) -> str:
+    """The message for what needs software: a clean machine gets packages of the system only."""
+    names = ", ".join(s.describe() for s in needed.software)
+    return f"{who}: it needs {names}, and a clean machine has no software but packages of the system"
+
+
 def each_once(packages: Iterable[SystemPackage]) -> tuple[SystemPackage, ...]:
     """Each package by its first need, in the order given."""
     found: dict[str, SystemPackage] = {}

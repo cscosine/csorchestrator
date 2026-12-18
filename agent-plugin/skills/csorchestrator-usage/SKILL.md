@@ -1,6 +1,6 @@
 ---
 name: csorchestrator-usage
-description: Using csorchestrator 1.x in a project (a <name>_project.py recipe with create_recipe() on csorchestrator.api, a generated .github/workflows/<name>.yml and <name>-retry.yml, a _csw workspace, a cs-workspace.local.toml). Use when changing what a project builds, downloads or releases (repositories, refs, configurations, providers and their versions, variants, system packages, quality checks, deployments and their smoke tests, triggers), regenerating the workflow, building or working on a library locally, making a release candidate or a final, choosing the csorchestrator version of a project, or reading a failure of a run or of the generated CI. Not for developing csorchestrator itself.
+description: Using csorchestrator 1.x in a project (a <name>_project.py recipe with create_recipe() on csorchestrator.api, a generated .github/workflows/<name>.yml and <name>-retry.yml, a _csw workspace, a cs-workspace.local.toml). Use when changing what a project builds, downloads or releases (repositories, refs, configurations, providers and their versions, variants, system packages, quality checks, deployments and their smoke tests, samples built as a user of the packages would, triggers), regenerating the workflow, building or working on a library locally, making a release candidate or a final, choosing the csorchestrator version of a project, or reading a failure of a run or of the generated CI. Not for developing csorchestrator itself.
 ---
 
 # Using csorchestrator
@@ -74,6 +74,12 @@ def create_recipe() -> Recipe:
   one only: the deployment needs something it does not say (the message names the library); add it to the deployment, never
   to the test's `apt`, which is for the test alone. On GitHub the clean Windows is the
   one of the `windows-2022` variants, when there are any. `clean=False`: the first run only. Needs csCMake 2.0 or later.
+- A sample of a library (since 1.1) is a `consumer`: `s = p.consumer("csLieSample", folder=lie.folder("sample"),
+  checkouts=[cs_cmake])`, then `s.build(CsCMake(RELEASE)).depends_on(lie)` and
+  `s.deployment("sample").smoke("bin/csLieSample")`. Built alone on a clean machine with the packages of `depends_on` and
+  what they declare, started on another one; never released. `p.folder("samples/fmt")`: sources in the project itself. Its
+  `CMakePresets.json` is of the layout `standalone`. It does not find a library of the system: the package that needs it
+  does not say so; add it to that repository's `.system(apt=[...])`, not to the consumer's, which is for its own sources.
 - Not built with csCMake: `.build(Commands(...))` (csqt6). A variant a provider has not: the most compatible one is taken;
   `provider(variant=...)` or `Project(avoid=...)` change the choice.
 

@@ -8,7 +8,10 @@ machine it is looked for, and nothing is installed. A screen and the software Op
 
 Then the same again on a clean machine (``ci.clean_machine``), unless the test is not for one, whatever the first run
 said: failed on both, the deployment is wrong; on the clean one only, it needs something it does not say. Without one,
-an error on GitHub, a warning on a developer's machine."""
+an error on GitHub, a warning on a developer's machine.
+
+A consumer's deployment (``ci.consumer_work``) was built on a clean machine already: on another one only; here when
+there is none."""
 
 import contextlib
 import importlib.util
@@ -35,7 +38,7 @@ from csorchestrator.ci.smoke import SmokeRun, file_written, opengl, output_has
 from csorchestrator.ci.software_work import this_host
 from csorchestrator.ci.system_work import install, install_command, installed, missing
 from csorchestrator.domain.configuration import Configuration
-from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.diagnostic import Diagnostic, Level
 from csorchestrator.domain.platform import Host
 from csorchestrator.domain.release import DEPLOYMENT_SUFFIX, DeploymentBuilt, Where, deployment_from_data
 from csorchestrator.domain.result import Result
@@ -91,7 +94,8 @@ class SmokeCode(StrEnum):
 class SmokeWork:
     """``command`` of ``deployment``, of its archives in ``archives``; the rest as in ``domain.smoke.SmokeTest``.
     ``project``: the folder of its files and of the assessor's. ``where``: on GitHub the system's packages are
-    installed. ``clean``: then on a clean machine too, the ``workspace`` out of its reach."""
+    installed. ``here``: on this machine; ``clean``: then on a clean machine, the ``workspace`` out of its reach; not
+    ``here``, and no clean machine on a developer's one: here all the same."""
 
     deployment: str
     command: tuple[str, ...]
@@ -99,6 +103,7 @@ class SmokeWork:
     project: PurePath
     workspace: PurePath
     where: Where
+    here: bool = True
     clean: bool = False
     exit_code: int | None = 0
     timeout: float
@@ -161,22 +166,28 @@ def make_smoke(work: SmokeWork, token: CancellationToken, say: Say) -> Result[No
         if check.value is None:
             return Result.failure(check.errors)
         checks.append((assessor, check.value))
-    problems: list[Diagnostic] = []
-    ready = _ready(work, token, say)
-    if ready.value is None:
-        problems += ready.errors
-    else:
-        here = ready.value
-        problems += _every(
-            work, archives.value, tuple(checks), lambda e: _here(work, e, here, token, say), "", token, say
-        )
+    problems = _all_here(work, archives.value, tuple(checks), token, say) if work.here else []
     if work.clean and not token.cancelled:
         on = " on a clean machine"
         there = replace(work, environment=(*work.environment, *work.clean_variables))
-        problems += _every(there, archives.value, tuple(checks), lambda e: _clean(work, e, token, say), on, token, say)
+        found = _every(there, archives.value, tuple(checks), lambda e: _clean(work, e, token, say), on, token, say)
+        problems += found
+        if not work.here and any(d.code == SmokeCode.CLEAN_MACHINE and d.level is Level.WARNING for d in found):
+            problems += _all_here(work, archives.value, tuple(checks), token, say)
     if token.cancelled:
         return Result.failure([_problem(SmokeCode.STOPPED, "stopped on request")])
     return Result(None, tuple(problems))  # failed when one of them is an error
+
+
+def _all_here(
+    work: SmokeWork, archives: Sequence[DeploymentBuilt], checks: Checks, token: CancellationToken, say: Say
+) -> list[Diagnostic]:
+    """Every configuration on this machine."""
+    ready = _ready(work, token, say)
+    if ready.value is None:
+        return list(ready.errors)
+    here = ready.value
+    return _every(work, archives, checks, lambda e: _here(work, e, here, token, say), "", token, say)
 
 
 _OF_THE_MACHINE = frozenset(

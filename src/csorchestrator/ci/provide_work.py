@@ -48,11 +48,13 @@ class ProvideCode(StrEnum):
 
 @dataclass(frozen=True, kw_only=True)
 class ProvideWork:
-    """The packages ``wanted``, into the ``workspace``; ``folders``: the releases of this machine, by provider."""
+    """The packages ``wanted``, into the ``workspace``; ``folders``: the releases of this machine, by provider;
+    ``downloads``: the workspace the other releases are downloaded in (``None``: the same)."""
 
     wanted: Wanted
     workspace: PurePath
     folders: tuple[tuple[str, Path], ...] = ()
+    downloads: PurePath | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,10 @@ class _Doing:
     @property
     def workspace(self) -> Path:
         return Path(self.work.workspace)
+
+    def downloaded(self, provider: str, version: str) -> Path:
+        """The folder of a release of GitHub."""
+        return Path(self.work.downloads or self.work.workspace) / download_folder(provider, version)
 
     def folder(self, provider: str) -> Path | None:
         return dict(self.work.folders).get(provider)
@@ -121,7 +127,7 @@ def make_provide(work: ProvideWork, token: CancellationToken, say: Callable[[str
         version = versions[unpack.provider]
         folder = doing.folder(unpack.provider)
         if folder is None:
-            folder = doing.workspace / download_folder(unpack.provider, version)
+            folder = doing.downloaded(unpack.provider, version)
             problems = _downloaded_archive(doing, unpack, version)
             if problems:
                 return Result.failure(problems)
@@ -151,7 +157,7 @@ def _manifest(doing: _Doing, provider: str, version: str) -> Result[Manifest]:
             version = candidate.final
             name = manifest_file_name(provider, version)
     else:
-        folder = doing.workspace / download_folder(provider, version)
+        folder = doing.downloaded(provider, version)
         with _DOWNLOADING:
             problem = None if (folder / name).is_file() else _download(doing, provider, version, name)
         if problem is not None:
@@ -189,7 +195,7 @@ def _download(doing: _Doing, provider: str, version: str, file: str) -> Diagnost
         )
     url = release_url(host, provider, version, file)
     doing.say(f"downloading {url}")
-    found = download(url, doing.workspace / download_folder(provider, version) / file, doing.token)
+    found = download(url, doing.downloaded(provider, version) / file, doing.token)
     match found:
         case Downloaded():
             return None
@@ -207,7 +213,7 @@ def _download(doing: _Doing, provider: str, version: str, file: str) -> Diagnost
 
 def _downloaded_archive(doing: _Doing, unpack: Unpack, version: str) -> list[Diagnostic]:
     """The archive of ``unpack`` in the downloads, checked: downloaded unless the right one is there."""
-    folder = doing.workspace / download_folder(unpack.provider, version)
+    folder = doing.downloaded(unpack.provider, version)
     with _DOWNLOADING:
         if not _archive(unpack, folder):
             return []

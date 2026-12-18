@@ -25,8 +25,9 @@ class ProvideSetting(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ProvideStep(Step):
-    """The providers' packages of this variant: the recipe's ``requests``, and through them the chain."""
+class TakesProviders(Step):
+    """A step of one variant that takes packages of providers: the recipe's ``requests``, and through them the
+    chain."""
 
     requests: tuple[ProviderRequest, ...]
     system: str
@@ -51,6 +52,11 @@ class ProvideStep(Step):
         """What its variant takes."""
         assert self.variant is not None  # validate says so before any run
         return Wanted(self.variant, self.requests, self.system, self.avoid, self.host)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProvideStep(TakesProviders):
+    """The providers' packages the repositories of this variant are built against, in the workspace."""
 
     def validate(self) -> tuple[Diagnostic, ...]:
         if self.variant is not None:
@@ -80,4 +86,4 @@ def choose_providers(steps: Sequence[Step], folders: Mapping[str, Path]) -> tupl
     """The steps with the developer's release folders (by provider) applied: every one, a provider of the chain's
     too."""
     chosen = tuple(sorted(folders.items()))
-    return tuple(replace(s, folders=chosen) if isinstance(s, ProvideStep) else s for s in steps)
+    return tuple(replace(s, folders=chosen) if isinstance(s, TakesProviders) else s for s in steps)

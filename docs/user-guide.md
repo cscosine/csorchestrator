@@ -9,6 +9,7 @@ same recipe runs on your machine and as a GitHub workflow, which csorchestrator 
 - [Choose what runs](#choose-what-runs)
 - [Work on a library](#work-on-a-library)
 - [Write a recipe](#write-a-recipe)
+- [Try a library as its users do](#try-a-library-as-its-users-do)
 - [The workflow on GitHub](#the-workflow-on-github)
 - [Make a release](#make-a-release)
 - [When something fails](#when-something-fails)
@@ -64,7 +65,7 @@ show --log` shows the output of the last run.
 | `build` | Providers and builds, of the sources as they are |
 | `release` | The packages and the release, from what is installed |
 | `quality` | clang-tidy, coverage, sanitizers, of what is built |
-| `smoke` | The deployments, each started here and on a clean machine |
+| `smoke` | The deployments, each started here and on a clean machine; the samples of the libraries, built on a clean machine |
 
 Fewer variants: `--compiler gcc`, or `--variant <name>`; both can be repeated. `csorchestrator describe -p <profile>` says
 what would run, and why the rest would not.
@@ -213,6 +214,44 @@ def create_recipe() -> Recipe:
   which.
 
 After a change, `csorchestrator describe` checks the recipe without building anything.
+
+## Try a library as its users do
+
+Since 1.1. The tests of a library run where it was built, with everything that machine has. A **consumer** is a small
+program, with a `CMakeLists.txt` of its own, built as the user of the released packages builds it: alone, on a clean
+machine with the build tools and what the packages declare. Its deployment is then started on another clean machine.
+A package of the system the library needs and its recipe does not name fails the first, one the program needs to run fails
+the second.
+
+```python
+from csorchestrator.api import DEBUG, RELEASE, CsCMake, Project, Recipe, cscmake
+
+
+def create_recipe() -> Recipe:
+    p = Project("mylibs", variants=cscmake.default_variants(), git="https://github.com/cscosine", version="1.0.0")
+    cs_cmake = p.repo("csCMake", ref="v2.0.0")
+    libs = p.provider("third_party_base_libs", version="0.2.0")
+    core = p.repo("myCore", ref="main").build(CsCMake(DEBUG, RELEASE)).depends_on(libs["eigen3"]).publish()
+
+    sample = p.consumer("myCoreSample", folder=core.folder("sample"), checkouts=[cs_cmake])
+    sample.build(CsCMake(RELEASE)).depends_on(core)
+    sample.deployment("sample").smoke("bin/myCoreSample")
+    return p.recipe()
+```
+
+- **`folder=`**: where its sources are: `core.folder("sample")` in a repository of the recipe, `p.folder("samples/fmt")` in
+  the project itself.
+- **`checkouts=`**: the sources it needs beside its own, csCMake first of all. Nothing else is there.
+- **`depends_on`**: the packages it uses, of this project (published ones) and of its providers. Those they depend on come
+  with them. A provider that only consumers use does not become one of the release.
+- **`system(apt=[...])`**: only what its own sources need. What a package needs is declared where the package is made.
+- **Its `CMakePresets.json`** includes csCMake's presets of the layout `standalone`, as a project cloned alone has them.
+- **Its deployment** is not released.
+
+It is built in every variant: on GitHub, and here with `csorchestrator run -p smoke`, after a `run`. The clean machine is a
+container of the bare system on Ubuntu, which needs Docker here: without it the sample is built as the machine is, with a
+warning. On macOS it is the same machine with Homebrew, `/opt`, `/usr/local` and the project out of reach. On Windows the
+sample is built on the runner with the environment reduced to the build tools, and started in a container.
 
 ## The workflow on GitHub
 

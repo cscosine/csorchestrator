@@ -8,11 +8,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
-from csorchestrator.ci.archive import file_sha256
+from csorchestrator.ci.pinned import Why, fetch_pinned
 from csorchestrator.domain.diagnostic import Diagnostic
 from csorchestrator.domain.result import Result
 from csorchestrator.foundation.cancel import CancellationToken
-from csorchestrator.foundation.download import Downloaded, DownloadFailed, NotThere, download
 from csorchestrator.foundation.process import Exited, Stopped, run_process
 from csorchestrator.foundation.stream import Stream
 
@@ -30,27 +29,21 @@ class MesaCode(StrEnum):
     STOPPED = "mesa.stopped"
 
 
+_CODES = {
+    Why.NOT_DOWNLOADED: MesaCode.DOWNLOAD,
+    Why.ANOTHER_FILE: MesaCode.ARCHIVE,
+    Why.STOPPED: MesaCode.STOPPED,
+}
+
+
 def fetch(token: CancellationToken, say: Callable[[str], object], folder: Path | None = None) -> Result[Path]:
     """The folder with ``OPENGL`` and ``GALLIUM``: ``folder``, by default one of the machine's temporary folder, which
     the next smoke test finds."""
     folder = folder or Path(tempfile.gettempdir()) / f"csorchestrator-mesa-{VERSION}"
     archive = folder / "mesa.7z"
-    if not archive.is_file() or file_sha256(archive) != SHA256:
-        say(f"downloading {URL}")
-        match download(URL, archive, token):
-            case Downloaded():
-                pass
-            case NotThere():
-                return _failed(MesaCode.DOWNLOAD, f"Mesa {VERSION} is not at {URL}")
-            case DownloadFailed(why=why):
-                return _failed(MesaCode.DOWNLOAD, f"cannot download {URL}: {why}")
-            case Stopped():
-                return _failed(MesaCode.STOPPED, "download stopped on request")
-            case other:  # pragma: no cover - every outcome is matched above
-                assert_never(other)
-        found = file_sha256(archive)
-        if found != SHA256:
-            return _failed(MesaCode.ARCHIVE, f"{URL}: its sha256 is {found}, expected {SHA256}")
+    problem = fetch_pinned(URL, SHA256, archive, token, say)
+    if problem is not None:
+        return _failed(_CODES[problem.why], f"Mesa {VERSION}: {problem.message}")
     command = ["7z", "e", str(archive), f"x64/{OPENGL}", f"x64/{GALLIUM}", f"-o{folder}", "-y"]
     lines: list[str] = []
 

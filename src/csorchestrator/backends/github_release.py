@@ -20,7 +20,6 @@ import shlex
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import PurePath, PurePosixPath
-from typing import Any
 
 from csorchestrator.backends.github import (
     THE_TAGS_VERSION,
@@ -31,6 +30,7 @@ from csorchestrator.backends.github import (
     WorkflowStep,
     matrix_field,
     on_runner,
+    readable,
 )
 from csorchestrator.backends.release_steps import Places, deployment_work, package_work, record_work, release_work
 from csorchestrator.ci.command_line import PROVIDERS, SOFTWARE, Work, words
@@ -99,7 +99,9 @@ def deployment_fragment(step: DeploymentStep, context: GitHubContext) -> Result[
     if isinstance(build, CsCMakeBuild) and build.short_variant is not None:  # one step for every variant
         parts = [matrix_field(SHORT) if part == build.short_variant else part for part in found.build.parts]
         found, fields = replace(found, build=PurePosixPath(*parts)), {SHORT: build.short_variant}
-    context.add(_command(f"Archive deployment {step.deployment.name}", found), needs=NEEDS, matrix=fields)
+    context.add(
+        _command(f"Archive deployment {step.deployment.named_in(step.project)}", found), needs=NEEDS, matrix=fields
+    )
     return Result.success(None)
 
 
@@ -139,7 +141,7 @@ def release_fragment(step: ReleaseStep, context: GitHubContext) -> Result[None]:
     run = {
         "name": f"Assemble release {step.version} (check and merge)",
         "shell": "bash",
-        "env": {EXPECTED: _readable(json.loads(expected))},
+        "env": {EXPECTED: readable(json.loads(expected))},
         "run": f'{shlex.join(command)} "${EXPECTED}"',
     }
     released = _upload(step.folder.name, str(work.value.out), {"overwrite": True})
@@ -189,18 +191,6 @@ def _create(step: ReleaseStep, version: str, folder: PurePath, *more: str) -> Wo
     }
 
 
-def _readable(data: dict[str, Any]) -> str:
-    """JSON, an entry of each table on a line of its own."""
-    parts = []
-    for key, value in data.items():
-        if isinstance(value, dict) and value:
-            lines = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in value.items()]
-            parts.append(f"  {json.dumps(key)}: {{\n" + ",\n".join(lines) + "\n  }")
-        else:
-            parts.append(f"  {json.dumps(key)}: {json.dumps(value)}")
-    return "{\n" + ",\n".join(parts) + "\n}\n"
-
-
 def _upload(name: str, folder: str, more: dict[str, object]) -> WorkflowStep:
     with_: dict[str, object] = {"name": name, "path": folder, "if-no-files-found": "error", "compression-level": "0"}
     return {"name": f"Upload artifact {name}", "uses": UPLOAD, "with": {**with_, **more}}
@@ -228,7 +218,7 @@ def provide_fragment(step: ProvideStep, context: GitHubContext) -> Result[None]:
     run = {
         "name": "Download packages of " + ", ".join(f"{r.name} {r.version}" for r in step.requests),
         "shell": "bash",
-        "env": {PROVIDERS: _readable(wanted_data(together))},
+        "env": {PROVIDERS: readable(wanted_data(together))},
         "run": shlex.join(command),
     }
     context.add(run, needs=NEEDS)

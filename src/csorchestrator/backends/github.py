@@ -6,11 +6,13 @@ A runner has the folders of a project on a developer's machine: the project's re
 the workspace in its ``_csw``. A handler whose step is csorchestrator's own work (a package, a record, a release)
 says that its fragment needs csorchestrator there (``RunnerNeed``)."""
 
+import json
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import PurePosixPath
+from typing import Any
 
 from csorchestrator.backends.backend import Backend, BackendRun, Handlers, RunInfo, StepContext
 from csorchestrator.domain.configuration import Configuration
@@ -33,6 +35,18 @@ def on_runner(folder: PurePosixPath) -> str:
 def matrix_field(name: str) -> str:
     """The value of a field of the variant's matrix entry, in a workflow step."""
     return f"${{{{ matrix.{name} }}}}"
+
+
+def readable(data: dict[str, Any]) -> str:
+    """JSON, an entry of each table on a line of its own."""
+    parts = []
+    for key, value in data.items():
+        if isinstance(value, dict) and value:
+            lines = [f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in value.items()]
+            parts.append(f"  {json.dumps(key)}: {{\n" + ",\n".join(lines) + "\n  }")
+        else:
+            parts.append(f"  {json.dumps(key)}: {json.dumps(value)}")
+    return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
 TAG_JOB = "tag"

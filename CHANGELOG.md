@@ -15,6 +15,13 @@ with the `csorchestrator_version` answer of its template.
 - **Changed: the smoke test of a deployment for Linux needs csCMake 2.0**, whose deployments have a `README.md` and an
   `install-system-packages.sh` instead of `system-requirements.txt`. A project with one moves to csCMake 2.0 together with
   csorchestrator 1.1, then `csorchestrator generate github`.
+- **Consumers: a library tried as its users do.** `p.consumer("csLieSample", folder=lie.folder("sample"),
+  checkouts=[cs_cmake])` builds a sample alone, on a clean machine with the build tools and what the packages declare, then
+  starts its deployment on another clean machine. A library of the system a package needs and its recipe does not name fails
+  there, not at the first user. Nothing of it is released, and a provider only consumers use is not in the manifest. The
+  [user guide](docs/user-guide.md#try-a-library-as-its-users-do) has an example.
+- **Changed: the names of deployments are unique in a repository**, not in the whole project. One of the project's own
+  repository keeps its name; one of another repository is now `<repository>-<name>` in the steps and the manifest.
 - The message of a smoke test that fails for a missing library names it.
 - A build by the recipe's own commands (`Commands`) that runs csCMake can have a `deployment(...)` too.
 - The folders in the commands of `Commands` have `/` on the Windows runners too, as in a local build.

@@ -3,6 +3,7 @@ notes what it is asked; the real one: ``slow``), macOS without what was added to
 
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -257,3 +258,11 @@ def test_a_real_container(tmp_path: Path) -> None:
         assert written.startswith("file-") and written.splitlines()[-1] == clean._user().split(":")[0]
         name = made.start(["true"], {}, out)[-2]
     assert name not in subprocess.run(["docker", "ps", "-a"], capture_output=True, text=True, check=False).stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the shell of an Ubuntu container")
+def test_an_install_that_hangs_is_stopped_and_tried_again(tmp_path: Path) -> None:
+    hangs_once = f"test -e {tmp_path}/tried || {{ touch {tmp_path}/tried; exec sleep 60; }}"
+    script = f"{clean._again(limit=0.5, pause=0)}\nagain sh -c {shlex.quote(hangs_once)}\necho done"
+    ran = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert (ran.returncode, ran.stdout) == (0, "done\n")

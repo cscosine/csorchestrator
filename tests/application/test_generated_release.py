@@ -143,7 +143,7 @@ def test_a_deployment_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     text = _generate(tmp_path, project.recipe()).value
     assert text is not None
     build = text.split("\n  release:\n")[0]
-    assert build.count("name: Archive deployment app") == 1
+    assert build.count("name: Archive deployment fmt-app") == 1
     deployment, record = _commands(build, CLANG)
     runner = tmp_path / "runner"
     _workspace(runner).rename(runner / "_csw")
@@ -158,8 +158,8 @@ def test_a_deployment_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     assert "fmt makes the deployment sample, which the recipe does not name" in out.getvalue()
     part = runner / "_csw/release" / CLANG.name
     found = record_from_data(json.loads((part / f"libs-1.2.0-{CLANG.name}.csOrchestratorManifestPart").read_text()))
-    assert found.value is not None and list(found.value.deployments) == ["app"]
-    assert (part / "deployments/app" / f"libs-1.2.0-fmt-app-release-{CLANG.name}{SUFFIX}").is_file()
+    assert found.value is not None and list(found.value.deployments) == ["fmt-app"]
+    assert (part / "deployments/fmt-app" / f"libs-1.2.0-fmt-app-release-{CLANG.name}{SUFFIX}").is_file()
 
 
 def test_the_project_itself_on_a_runner(tmp_path: Path) -> None:

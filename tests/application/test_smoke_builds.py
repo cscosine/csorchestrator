@@ -28,7 +28,7 @@ pytestmark = [
 ]
 
 
-def _a_variant_here() -> Variant:
+def a_variant_here() -> Variant:
     """The first of the smoke builds' variants that runs on this host (a skip without one)."""
     variants = cscmake.default_variants(smoke_recipe.this_system())
     here = [v for v, why in runnable_here(variants, host_probe.probe()).items() if why is None]
@@ -41,7 +41,7 @@ def test_the_smoke_projects_build_in_the_order_of_their_needs(tmp_path: Path) ->
     project, workspace = tmp_path / "project", tmp_path / "workspace"
     project.mkdir()
     out = io.StringIO()
-    chosen = _a_variant_here()  # one, of those of this host
+    chosen = a_variant_here()  # one, of those of this host
     variant = chosen.name
     multi_config = chosen.platform is not None and chosen.platform.generator.multi_config
     # a multi-config build configures every configuration of the project: its needs installed in each of them
@@ -72,7 +72,7 @@ def test_the_smoke_projects_build_in_the_order_of_their_needs(tmp_path: Path) ->
 def test_a_deployment_released_runs_from_its_archive(tmp_path: Path) -> None:
     """D1, D2: ``smokeApp`` built, its deployment archived, in the release; extracted elsewhere, it runs; its smoke
     test."""
-    remotes, project, variant = tmp_path / "remotes", tmp_path / "project", _a_variant_here()
+    remotes, project, variant = tmp_path / "remotes", tmp_path / "project", a_variant_here()
     project.mkdir()
     script = [sys.executable, str(smoke_recipe.HERE / "remotes.py"), "projects", str(smoke_recipe.PROJECTS)]
     subprocess.run([*script, str(remotes)], check=True)

@@ -19,7 +19,7 @@ steps, extensions, rules and profiles a recipe writes by hand (``Project.recipe(
 profiles=)``), made of their types; and ``csorchestrator-ci``, the command of the generated workflows, which install
 the csorchestrator that reads it as they write it."""
 
-from csorchestrator.api.project import Project, ProjectError, Provider, Repo
+from csorchestrator.api.project import Consumer, Folder, Project, ProjectError, Provider, Repo
 from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_retry import Every, Retry, WatchedWorkflow
 from csorchestrator.backends.github_workflow import FromGit, Triggers
@@ -61,9 +61,11 @@ __all__ = [
     "Compiler",
     "CompilerVersion",
     "Configuration",
+    "Consumer",
     "CsCMake",
     "Difference",
     "Every",
+    "Folder",
     "FromGit",
     "Generator",
     "Host",

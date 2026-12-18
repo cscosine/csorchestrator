@@ -15,6 +15,8 @@ class Area(Enum):
     DEPLOY = "deploy"
     RELEASE = "release"
     """The archives and the record of each variant, before a release is made of them: ``release/<variant>``."""
+    CONSUMERS = "consumers"
+    """What the project's consumers made, built against its packages: never released."""
     DOWNLOADS = "downloads"
     """The providers' releases downloaded, what was needed of each: ``downloads/<project>-<version>``."""
 

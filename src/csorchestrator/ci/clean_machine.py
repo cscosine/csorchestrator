@@ -44,6 +44,8 @@ SCREEN = ":99"
 XVFB = ("Xvfb", SCREEN, "-screen", "0", "1280x1024x24", "-nolisten", "tcp", "-ac")
 LIFE = "7200"
 """Seconds a container lasts at most, when nothing is left to remove it."""
+TRY_LIMIT = 600.0
+"""Seconds for one try: apt-get waits for ever on a connection its server closed."""
 TRIES, PAUSE = 4, 3.0
 """Of what needs the network, and the seconds between two."""
 APT_SETTINGS = 'Acquire::Retries "3";\nAPT::Update::Error-Mode "any";\n'
@@ -221,8 +223,13 @@ def _prepared(*installs: str) -> str:
     """The shell commands ``installs``, each tried again when it fails: the names of the network may not be resolved for
     a moment."""
     settings = f"printf %s {shlex.quote(APT_SETTINGS)} > /etc/apt/apt.conf.d/80-csorchestrator"
-    tries = f'again() {{ n=1; until "$@"; do [ $n -lt {TRIES} ] || exit 1; n=$((n + 1)); sleep {PAUSE:g}; done; }}'
-    return "\n".join(("set -e", settings, tries, *(f"again {command}" for command in installs)))
+    return "\n".join(("set -e", settings, _again(), *(f"again {command}" for command in installs)))
+
+
+def _again(limit: float = TRY_LIMIT, pause: float = PAUSE) -> str:
+    """The shell function ``again``: a command, tried ``TRIES`` times, each one stopped after ``limit`` seconds."""
+    one = f'timeout --kill-after=10 {limit:g} "$@"'
+    return f"again() {{ n=1; until {one}; do [ $n -lt {TRIES} ] || exit 1; n=$((n + 1)); sleep {pause:g}; done; }}"
 
 
 def _root(docker: "_Docker", name: str, commands: str) -> None:

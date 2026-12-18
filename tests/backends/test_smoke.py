@@ -130,13 +130,13 @@ def test_a_test_in_every_variant_that_runs_it() -> None:
     )
     steps = [s for s in p.steps() if isinstance(s, SmokeStep)]
     assert [(s.id, s.variant, s.command) for s in steps] == [
-        ("smoke/app", LINUX, ("bin/app", "--smoke")),
-        ("smoke/app/solve", LINUX, ("bin/app", "-s")),
-        ("smoke/app", CLANG, ("bin/app", "--smoke")),
-        ("smoke/app/solve", CLANG, ("bin/app", "-s")),
-        ("smoke/app", WINDOWS, ("bin/app", "--smoke")),
+        ("smoke/viewer-app", LINUX, ("bin/app", "--smoke")),
+        ("smoke/viewer-app/solve", LINUX, ("bin/app", "-s")),
+        ("smoke/viewer-app", CLANG, ("bin/app", "--smoke")),
+        ("smoke/viewer-app/solve", CLANG, ("bin/app", "-s")),
+        ("smoke/viewer-app", WINDOWS, ("bin/app", "--smoke")),
     ]
-    assert steps[0].needs == ("deployment/app",)
+    assert steps[0].needs == ("deployment/viewer-app",)
 
 
 def test_on_request_here_always_in_a_workflow() -> None:
@@ -641,13 +641,13 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     build = generated.value.split("\n  release:\n")[0]
     assert "Checkout the project" in build  # for the assessor
     assert build.index("Upload artifact") < build.index(
-        "Smoke test of deployment app, on the runner and on a clean machine"
+        "Smoke test of deployment viewer-app, on the runner and on a clean machine"
     )
     assert (
-        build.count("- name: Smoke test of deployment app, on the runner and on a clean machine\n") == 1
+        build.count("- name: Smoke test of deployment viewer-app, on the runner and on a clean machine\n") == 1
     )  # one step for every variant
-    second = build.split('- name: "Smoke test of deployment app (version)"')
-    second = second if len(second) == 2 else build.split("- name: Smoke test of deployment app (version)")
+    second = build.split('- name: "Smoke test of deployment viewer-app (version)"')
+    second = second if len(second) == 2 else build.split("- name: Smoke test of deployment viewer-app (version)")
     assert "if: " in second[1].split("\n      - ")[0]  # not on Windows
 
     shutil.copytree(workspace, project / "_csw")
@@ -667,11 +667,25 @@ def test_a_smoke_test_in_a_generated_workflow(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv(SUMMARY, str(summary))
     assert main(said, out=out, err=out) == 0 and not summary.exists()  # one that passes says nothing
     assert main([w.replace("--env=N=42", "--env=N=41") for w in said], out=out, err=out) == 1
-    assert summary.read_text().startswith("### ❌ Smoke test of app\n\n```text\napp (")
+    assert summary.read_text().startswith("### ❌ Smoke test of viewer-app\n\n```text\nviewer-app (")
 
     os.remove(project / "tests/assess.py")
     refused = generate_github(session, "all", "1.0.0")
     assert SmokeCode.PROJECT_FILE in _codes(refused.errors)
+
+
+@posix
+def test_a_consumer_on_another_clean_machine_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Built on one already; here only when a developer's machine has none."""
+    tried = Tried(tmp_path, 'echo "clean: $CLEAN"')
+    assert tried.run(here=False, clean=True).ok
+    assert "clean: 1" in tried.lines and "clean: " not in tried.lines
+    _a_clean_machine(NoMachine("no docker here"), monkeypatch)
+    tried.lines.clear()
+    done = tried.run(here=False, clean=True)
+    assert done.ok and _codes(done.diagnostics) == [SmokeCode.CLEAN_MACHINE]
+    assert "clean: " in tried.lines
+    assert _codes(tried.run(here=False, clean=True, where=Where.GITHUB).errors) == [SmokeCode.CLEAN_MACHINE]
 
 
 def test_one_clean_windows_in_a_workflow(tmp_path: Path) -> None:

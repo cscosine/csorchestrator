@@ -31,12 +31,13 @@ variant's part of the release (``domain.packaging``), tagged ``release``: the pa
 the variant makes (``package/<name>``, after its build), the archives of each deployment named (``Repo.deployment``,
 ``deployment/<name>``; its smoke tests, ``smoke/<name>``, on request), then the variant's part of the release manifest,
 its record (``release-manifest``); then, common, the release made of every variant's part (``release``, in
-``<workspace>/release/<project>-<version>``).
+``<workspace>/release/<project>-<version>``). A consumer (``Project.consumer``) is a step of each variant
+(``consumer/<name>``), on request, with the smoke tests of its deployments.
 """
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -46,10 +47,10 @@ from csorchestrator.api.recipe import Recipe
 from csorchestrator.backends.github_retry import RETRIED, Retry
 from csorchestrator.backends.github_workflow import ON_DEMAND, InstallFrom, Triggers
 from csorchestrator.domain.checkout import Checkout
+from csorchestrator.domain.consumer_step import CONSUMER_PREFIX, ConsumerStep, FolderOf
 from csorchestrator.domain.cscmake_build import BUILD_PREFIX, THE_PROJECT, BuildSource, FromCheckout
 from csorchestrator.domain.package import Deployment, Package, Published, Use
 from csorchestrator.domain.packaging import (
-    DEPLOYMENT_GROUP,
     DEPLOYMENT_PREFIX,
     PACKAGE_PREFIX,
     RECORD_ID,
@@ -62,7 +63,7 @@ from csorchestrator.domain.packaging import (
 )
 from csorchestrator.domain.plan import PlanRule
 from csorchestrator.domain.platform import Difference, Host, avoid_order
-from csorchestrator.domain.profile import GroupTarget, Profile, Selection, TagTarget
+from csorchestrator.domain.profile import Profile, Selection, TagTarget
 from csorchestrator.domain.provide_step import PROVIDE_ID, ProvideStep
 from csorchestrator.domain.providing import ProviderRequest
 from csorchestrator.domain.quality import Check, can_check, workflow_variant
@@ -76,6 +77,7 @@ from csorchestrator.domain.system import ANY, Needed, On, SystemNeed, SystemSoft
 from csorchestrator.domain.system_step import SYSTEM_ID, SystemStep
 from csorchestrator.domain.workspace import CSCMAKE, Area
 from csorchestrator.foundation.git import web_url
+from csorchestrator.toolbox.cscmake import CsCMake
 
 
 class ProjectTag(StrEnum):
@@ -135,14 +137,17 @@ def standard_profiles() -> tuple[Profile, ...]:
         ),
         Profile(
             name=StandardProfile.SMOKE.value,
-            description="the deployments' archives, of what is installed, and their smoke tests",
-            selections=(Selection(target=GroupTarget(DEPLOYMENT_GROUP)), *tags(ProjectTag.SMOKE)),
+            description="the deployments' archives and the consumers, of what is installed, and their smoke tests",
+            selections=tags(ProjectTag.SMOKE),
         ),
     )
 
 
 _DEPLOYMENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 """csCMake's rule (``cs_deployment``)."""
+_CONSUMER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+NO_VERSION = "0.0.0"
+"""In the names of the archives of a consumer, never released, of a project that has none."""
 
 
 class ProjectError(ValueError):
@@ -177,7 +182,7 @@ class Builder(Protocol):
 
 
 class DeploymentOf:
-    """A deployment a project releases (``Repo.deployment``), and its smoke tests."""
+    """A deployment, released (``Repo.deployment``) or of a consumer (``Consumer.deployment``), and its smoke tests."""
 
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
@@ -210,6 +215,7 @@ class DeploymentOf:
         Two runs: on the machine that built it, then, unless ``clean=False``, on a clean one, with only what the
         deployment says to install (Ubuntu and Windows: a container of the bare system, Docker needed; macOS: this
         machine, what was added to it out of reach). Failed on the second only, it needs something it does not say.
+        A consumer's, built on a clean machine already: on another one only; with ``clean=False``, on this one.
 
         In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
         where = f"{self.deployment.repo}: smoke test of {self.deployment.name}"
@@ -235,6 +241,41 @@ class DeploymentOf:
             raise ProjectError(f"{where}: " + (f"{name!r} said twice" if name else "a second one needs a name (name=)"))
         self.tests.append(test)
         return self
+
+
+@dataclass(frozen=True)
+class Folder:
+    """A folder of a repository (``Repo.folder``) or of the project (``Project.folder``), to take as a project of its
+    own (``Project.consumer``)."""
+
+    project: "Project"
+    repo: "Repo | None"
+    path: PurePosixPath
+
+
+def _folder(project: "Project", repo: "Repo | None", path: str) -> Folder:
+    found = PurePosixPath(path)
+    if not found.parts or found.is_absolute() or ".." in found.parts or "\\" in path:
+        whose = repo.name if repo is not None else project.name
+        raise ProjectError(f"{whose}: folder {path!r}: relative to it, with /, without ..")
+    return Folder(project, repo, found)
+
+
+def _deployment(owner: str, name: str, others: "list[DeploymentOf]") -> DeploymentOf:
+    """One more of ``owner``'s."""
+    if _DEPLOYMENT_NAME.fullmatch(name) is None:
+        raise ProjectError(f"{owner}: deployment {name!r}: a letter, then letters, digits and _ (csCMake's)")
+    if any(d.deployment.name == name for d in others):
+        raise ProjectError(f"{owner}: the deployment {name!r} said twice")
+    others.append(DeploymentOf(Deployment(name, owner)))
+    return others[-1]
+
+
+def _apt_names(owner: str, apt: Sequence[str]) -> tuple[str, ...]:
+    wrong = next((name for name in apt if not is_apt_name(name)), None)
+    if wrong is not None:
+        raise ProjectError(f"{owner}: system: {wrong!r} is not a name of an apt package")
+    return tuple(dict.fromkeys(apt))
 
 
 class Repo:
@@ -335,13 +376,11 @@ class Repo:
             raise ProjectError(f"{self.name}: system(apt=[...], software=[...]): a list of packages, or of software")
         if use is Use.SOURCE:
             raise ProjectError(f"{self.name}: system(use=Use.SOURCE): packages have no sources here")
-        wrong = [name for name in apt if not is_apt_name(name)]
-        if wrong:
-            raise ProjectError(f"{self.name}: system: {wrong[0]!r} is not a name of an apt package")
+        names = _apt_names(self.name, apt)
         problem = next((found for s in software if (found := s.problem()) is not None), None)
         if problem is not None:
             raise ProjectError(f"{self.name}: system: {problem}")
-        self._system.append((SystemNeed(tuple(dict.fromkeys(apt)), when, tuple(software)), use))
+        self._system.append((SystemNeed(names, when, tuple(software)), use))
         return self
 
     def _needs(self) -> tuple[str, ...]:
@@ -371,15 +410,72 @@ class Repo:
     def deployment(self, name: str) -> DeploymentOf:
         """In the project's release, the deployment ``name`` its build makes with csCMake (``cs_deployment(<name>
         ...)``): an archive per variant and configuration it is made in (``CONFIGS``), for the machines that run it.
-        With or without ``publish``: that is for who builds against it. Its name is unique in the project. Its smoke
+        With or without ``publish``: that is for who builds against it. Its name is unique in the repository. Its smoke
         tests: ``.smoke(...)``."""
-        if _DEPLOYMENT_NAME.fullmatch(name) is None:
-            raise ProjectError(f"{self.name}: deployment {name!r}: a letter, then letters, digits and _ (csCMake's)")
-        other = next((d for d in self._project.deployments() if d.name == name), None)
-        if other is not None:
-            raise ProjectError(f"{self.name}: the deployment {name!r} is already one of {other.repo}")
-        self._deployments.append(DeploymentOf(Deployment(name, self.name)))
-        return self._deployments[-1]
+        return _deployment(self.name, name, self._deployments)
+
+    def folder(self, path: str) -> Folder:
+        """A folder of it, for a consumer: ``p.consumer("fmtSample", folder=fmt.folder("sample"), ...)``."""
+        return _folder(self._project, self if self._checkout is not None else None, path)
+
+
+class Consumer:
+    """A consumer of the project's packages (``Project.consumer``). Its methods return it, so they chain."""
+
+    def __init__(self, project: "Project", name: str, source: Folder, checkouts: tuple[Repo, ...]) -> None:
+        self._project = project
+        self.name = name
+        self._source = source
+        self._checkouts = checkouts
+        self._builder: CsCMake | None = None
+        self._depends_on: list[Repo] = []
+        self._provided: list[tuple[str, str]] = []  # (provider, package), in the order said
+        self._system: list[SystemNeed] = []
+        self._deployments: list[DeploymentOf] = []
+
+    def build(self, builder: CsCMake) -> "Consumer":
+        """Built with csCMake in every variant of the project: ``CsCMake(RELEASE)``, the layout ``standalone``."""
+        if self._builder is not None:
+            raise ProjectError(f"{self.name}: build() said twice")
+        if not isinstance(builder, CsCMake):
+            raise ProjectError(f"{self.name}: a consumer is built with CsCMake")
+        if builder.checks:
+            raise ProjectError(f"{self.name}: no quality checks of a consumer (checks=)")
+        if all(r._checkout is None or r._checkout.folder not in builder.requires for r in self._checkouts):
+            raise ProjectError(
+                f"{self.name}: built with {builder.name}, which needs <workspace>/{builder.requires[0]}: the repository"
+                " there is not one of its checkouts= (Project.consumer)"
+            )
+        self._builder = builder
+        return self
+
+    def depends_on(self, *items: "Repo | Provided") -> "Consumer":
+        """What it is built against: packages of this project (each one published) and of its providers
+        (``tpl["fmt"]``). Those they depend on come with them, and what each declares it needs of the system; nothing
+        else is there."""
+        for item in items:
+            project = item.provider._project if isinstance(item, Provided) else item._project
+            if project is not self._project:
+                name = item.provider.name if isinstance(item, Provided) else item.name
+                raise ProjectError(f"{self.name}: depends on {name}, of another project")
+            if isinstance(item, Provided):
+                self._provided += [(item.provider.name, p) for p in item.packages]
+            elif item not in self._depends_on:
+                self._depends_on.append(item)
+        return self
+
+    def system(self, *, apt: Sequence[str], when: On = ANY) -> "Consumer":
+        """What its own sources need of the system, beside what its packages declare: packages of Ubuntu, by their exact
+        names. ``when``: for the builds it matches only, ``On(compiler=Compiler.CLANG)``. One call per condition."""
+        if isinstance(apt, str) or not apt:
+            raise ProjectError(f"{self.name}: system(apt=[...]): a list of packages")
+        self._system.append(SystemNeed(_apt_names(self.name, apt), when))
+        return self
+
+    def deployment(self, name: str) -> DeploymentOf:
+        """The deployment ``name`` its build makes with csCMake (``cs_deployment(<name> ...)``): not released, started
+        by its smoke tests, ``.smoke(...)``. Its name is unique in the consumer."""
+        return _deployment(self.name, name, self._deployments)
 
 
 @dataclass(frozen=True)
@@ -442,6 +538,7 @@ class Project:
         self._git = git.rstrip("/") if git is not None else None
         self._depth = depth
         self._repos: list[Repo] = []
+        self._consumers: list[Consumer] = []
         self._providers: list[Provider] = []
         self._avoid = avoid_order(avoid)
 
@@ -483,8 +580,42 @@ class Project:
         """The project's own source, the folder of its script: built in place, not checked out."""
         return self._add(Repo(self, self.name, THE_PROJECT, None))
 
+    def folder(self, path: str) -> Folder:
+        """A folder of the project, for a consumer: ``p.folder("samples/fmt")``."""
+        return _folder(self, None, path)
+
+    def consumer(self, name: str, *, folder: Folder, checkouts: Sequence[Repo]) -> Consumer:
+        """A folder taken as a CMake project of its own, as a user of the project's packages has it: a library's sample.
+        Can it be built with what they declare, and does the result run? ``folder``: of a repository
+        (``fmt.folder("sample")``) or of the project (``p.folder("samples/fmt")``). ``checkouts``: the repositories
+        in its workspace's ``src/``, csCMake first of all; nothing is there but what is said here and in
+        ``depends_on``.
+
+        It is copied out of its repository, the project's packages taken as just made, and built on a clean machine with
+        its compiler, CMake and Ninja (Ubuntu: a container of the bare system, Docker needed; macOS: this machine, what
+        was added to it out of reach; Windows: the runner, without what it adds to the environment). The deployments it
+        makes run on another one. It is never released, nor a provider only consumers use said in the release.
+
+        In a generated workflow always, before the release; on a developer's machine with ``run -p smoke``."""
+        if _CONSUMER_NAME.fullmatch(name) is None:
+            raise ProjectError(f"{self.name}: consumer {name!r}: letters, digits, . - and _")
+        if (
+            name == self.name
+            or any(o.name == name for o in self._repos)
+            or any(c.name == name for c in self._consumers)
+        ):
+            raise ProjectError(f"{self.name}: the name of the consumer {name!r} is taken")
+        for other in (folder.project, *(r._project for r in checkouts)):
+            if other is not self:
+                raise ProjectError(f"{name}: a folder or a checkout of another project, {other.name}")
+        own = next((r.name for r in checkouts if r._checkout is None), None)
+        if own is not None:
+            raise ProjectError(f"{name}: checkouts={own}, the project itself: not a checkout")
+        self._consumers.append(Consumer(self, name, folder, tuple(dict.fromkeys(checkouts))))
+        return self._consumers[-1]
+
     def _add(self, repo: Repo) -> Repo:
-        if any(r.name == repo.name for r in self._repos):
+        if any(r.name == repo.name for r in self._repos) or any(c.name == repo.name for c in self._consumers):
             raise ProjectError(f"{self.name}: the repository {repo.name!r} is declared twice")
         self._repos.append(repo)
         return repo
@@ -536,6 +667,7 @@ class Project:
             *self._provide_steps(),
             *builds.values(),
             *self._release_steps(),
+            *self._consumer_steps(),
             *self._smoke_steps(),
             *self._quality_steps(),
         )
@@ -544,20 +676,27 @@ class Project:
         """The smoke tests of each deployment, in every variant whose system has a program to start."""
         steps = []
         for variant in self._variants:
-            for d in (d for r in self._repos for d in r._deployments):
+            for d, consumer in (
+                *((d, None) for r in self._repos for d in r._deployments),
+                *((d, CONSUMER_PREFIX + c.name) for c in self._consumers for d in c._deployments),
+            ):
                 for test in d.tests:
                     command = test.command if variant.platform is None else test.command_on(variant.platform.host)
                     if command is None:
                         continue
+                    name = d.deployment.named_in(self.name)
+                    machines = ", here and on a clean machine" if consumer is None else ", on another clean machine"
                     steps.append(
                         SmokeStep(
-                            id=smoke_id(d.deployment.name, test),
-                            title=f"smoke test of {d.deployment.name}"
+                            id=smoke_id(name, test),
+                            title=f"smoke test of {name}"
                             + (f", {test.name}" if test.name else "")
-                            + (", here and on a clean machine" if test.clean else ""),
+                            + (machines if test.clean else ""),
                             scope=PerVariant(variant),
                             tags=frozenset({ProjectTag.SMOKE}),
+                            project=self.name,
                             deployment=d.deployment,
+                            consumer=consumer,
                             test=test,
                             command=command,
                         )
@@ -594,36 +733,93 @@ class Project:
             for repo, checks in asking
         ]
 
+    def _consumer_steps(self) -> list[ConsumerStep]:
+        """Each consumer in every variant, with the packages of the project it is built against and, of the providers,
+        those it names and those they need."""
+        published = {p.repo: p for p in self.published()}
+        builds = {r.name: r.build_id for r in self._repos}
+        steps = []
+        for variant in self._variants:
+            for c in self._consumers:
+                assert c._builder is not None  # checked
+                packages = _closure([r.name for r in c._depends_on], published)
+                provided = [*c._provided, *(u for p in packages for u in p.uses)]
+                needed = needed_by(c._system, variant.platform, c.name)
+                for p in packages:
+                    needed += needed_by(p.system, variant.platform, p.repo)
+                checkout = c._source.repo.checkout_id if c._source.repo is not None else None
+                build = c._builder.step(
+                    id=CONSUMER_PREFIX + c.name, source=THE_PROJECT, variant=variant, needs=(), tags=frozenset()
+                )
+                steps.append(
+                    ConsumerStep(
+                        id=CONSUMER_PREFIX + c.name,
+                        title=f"consumer {c.name}, built on a clean machine",
+                        scope=PerVariant(variant),
+                        tags=frozenset({ProjectTag.SMOKE}),
+                        project=self.name,
+                        version=self.version or NO_VERSION,
+                        name=c.name,
+                        source=FolderOf(checkout, c._source.path),
+                        build=replace(build, source_name=c._source.path.name),
+                        checkouts=tuple(i for r in c._checkouts if (i := r.checkout_id) is not None),
+                        packages=tuple((p.repo, builds[p.repo]) for p in packages),
+                        needed=needed,
+                        deployments=tuple(d.deployment.name for d in c._deployments),
+                        requests=self._requests(variant, self._providers, provided),
+                        system=system_of(variant),
+                        avoid=self._avoid,
+                        host=self._host,
+                    )
+                )
+        return steps
+
+    @property
+    def _host(self) -> str | None:
+        """Where the providers' repositories are."""
+        return web_url(self._git) if self._git is not None else None
+
+    def _requests(
+        self, variant: Variant, providers: Sequence[Provider], packages: Sequence[tuple[str, str]]
+    ) -> tuple[ProviderRequest, ...]:
+        """``packages``, ``(provider, package)``, of ``providers``: one without any is asked for its version and its
+        variants, when the chain reaches it."""
+        return tuple(
+            ProviderRequest(
+                provider.name,
+                provider.version,
+                tuple(dict.fromkeys(package for name, package in packages if name == provider.name)),
+                tuple(provider._variant(variant)) if provider._variant is not None else None,
+            )
+            for provider in providers
+        )
+
+    def _providers_built_with(self) -> list[Provider]:
+        """Those of the repositories, and those nobody names (of the chain): not the ones only consumers use."""
+        named = {name for r in self._repos for name, _ in r._provided}
+        tried = {name for c in self._consumers for name, _ in c._provided}
+        return [p for p in self._providers if p.name in named or p.name not in tried]
+
     def _provide_steps(self) -> list[Step]:
         """Per variant, one step for every provider: the packages the repositories name, the recipe's choice of
         variant."""
-        if not self._providers:
+        providers = self._providers_built_with()
+        if not providers:
             return []
-        steps: list[Step] = []
-        for variant in self._variants:
-            requests = tuple(
-                ProviderRequest(
-                    provider.name,
-                    provider.version,
-                    tuple(dict.fromkeys(k[1] for r in self._repos for k in r._provided if k[0] == provider.name)),
-                    tuple(provider._variant(variant)) if provider._variant is not None else None,
-                )
-                for provider in self._providers
+        packages = [k for r in self._repos for k in r._provided]
+        return [
+            ProvideStep(
+                id=PROVIDE_ID,
+                title=f"providers: {', '.join(p.name for p in providers)}",
+                scope=PerVariant(variant),
+                tags=frozenset({ProjectTag.PROVIDE}),
+                requests=self._requests(variant, providers, packages),
+                system=system_of(variant),
+                avoid=self._avoid,
+                host=self._host,
             )
-            names = ", ".join(p.name for p in self._providers)
-            steps.append(
-                ProvideStep(
-                    id=PROVIDE_ID,
-                    title=f"providers: {names}",
-                    scope=PerVariant(variant),
-                    tags=frozenset({ProjectTag.PROVIDE}),
-                    requests=requests,
-                    system=system_of(variant),
-                    avoid=self._avoid,
-                    host=web_url(self._git) if self._git is not None else None,
-                )
-            )
-        return steps
+            for variant in self._variants
+        ]
 
     def _system_steps(self) -> list[SystemStep]:
         """Per variant, what the repositories need of the system for it; a project with providers has the step anyway:
@@ -633,7 +829,7 @@ class Project:
             own = Needed()
             for repo in self._repos:
                 own += needed_by((need for need, _ in repo._system), variant.platform, repo.name)
-            if not own and not self._providers:
+            if not own and not self._providers_built_with():
                 continue
             steps.append(
                 SystemStep(
@@ -661,7 +857,7 @@ class Project:
         folder = f"{self.name}-{self.version}"
         if any(v.name == folder for v in self._variants):
             raise ProjectError(f"{self.name}: the release folder {folder!r} is a variant's: another name or version")
-        providers = tuple((p.name, p.version) for p in self._providers)
+        providers = tuple((p.name, p.version) for p in self._providers_built_with())
         expected = expected_release(self.name, self.version, published, self._variants, dict(providers), deployments)
         if expected.value is None:
             error = expected.errors[0]
@@ -692,10 +888,10 @@ class Project:
             ]
             steps += [
                 DeploymentStep(
-                    id=DEPLOYMENT_PREFIX + d.name,
+                    id=DEPLOYMENT_PREFIX + d.named_in(self.name),
                     title=f"deployment {d.name} of {d.repo}",
                     scope=PerVariant(variant),
-                    tags=tags,
+                    tags=tags | {ProjectTag.SMOKE},
                     project=self.name,
                     version=self.version,
                     deployment=d,
@@ -715,7 +911,7 @@ class Project:
                     packages=tuple(p.repo for p in made),
                     sources=sources,
                     cscmake=cscmake,
-                    deployments=tuple(d.name for d in deployments),
+                    deployments=tuple(d.named_in(self.name) for d in deployments),
                 )
             )
         steps.append(
@@ -810,9 +1006,30 @@ class Project:
                     f"{repo.name}: built with {builder.name}, which needs <workspace>/{missing[0]}, and no"
                     f" repository is there (repo(..., folder={str(missing[0])!r}))"
                 )
+        for consumer in self._consumers:
+            if consumer._builder is None:
+                raise ProjectError(f"{consumer.name}: a consumer not built (build(CsCMake(RELEASE)))")
+            private = [r.name for r in consumer._depends_on if r._published is None]
+            if private:
+                raise ProjectError(
+                    f"{consumer.name}: depends on {', '.join(private)}, not published (publish()): a user has no"
+                    " package of it"
+                )
         cycle = _a_cycle(self._repos)
         if cycle:
             raise ProjectError(f"{self.name}: a cycle of dependencies: {' -> '.join(r.name for r in cycle)}")
+
+
+def _closure(names: Sequence[str], published: Mapping[str, Published]) -> list[Published]:
+    """The packages ``names`` and those they are built against, each once."""
+    found: dict[str, Published] = {}
+    waiting = list(names)
+    while waiting:
+        name = waiting.pop(0)
+        if name not in found and name in published:  # one not published is an error of the release
+            found[name] = published[name]
+            waiting += published[name].depends
+    return list(found.values())
 
 
 def _a_cycle(repos: Sequence[Repo]) -> list[Repo]:

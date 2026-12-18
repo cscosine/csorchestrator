@@ -4,9 +4,9 @@
   and what is known of it (its version, configurations, sha256: ``<archive's name>.csOrchestratorPackage``), in
   ``release/<variant>/<repo>``. A binaries package in every variant; a headers package in the first variant of each
   system only (``release.Expected.headers_from``).
-- ``DeploymentStep`` (``deployment/<name>``): a deployment its build made (csCMake's ``cs_deployment``), an archive per
-  configuration it lists, and what is known of them (``.csOrchestratorDeployment``), in
-  ``release/<variant>/deployments/<name>``. In every variant.
+- ``DeploymentStep`` (``deployment/<name>``, its repository before the name when it is not the project itself): a
+  deployment its build made (csCMake's ``cs_deployment``), an archive per configuration it lists, and what is known of
+  them (``.csOrchestratorDeployment``), in ``release/<variant>/deployments/<name>``. In every variant.
 - ``RecordStep`` (``release-manifest``): the variant's part of the release manifest, its record (``release.Record``),
   from its packages, its deployments and the sources built:
   ``release/<variant>/<project>-<version>-<variant>.csOrchestratorManifestPart``. Not drawn in the graph: it needs
@@ -177,7 +177,7 @@ class DeploymentStep(Step):
     @property
     def folder(self) -> PurePosixPath | None:
         variant = _variant_of(self)
-        return None if variant is None else deployment_folder(variant, self.deployment.name)
+        return None if variant is None else deployment_folder(variant, self.deployment.named_in(self.project))
 
     def validate(self) -> tuple[Diagnostic, ...]:
         return _in_a_variant(self)

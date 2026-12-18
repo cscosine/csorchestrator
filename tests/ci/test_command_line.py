@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from csorchestrator.ci.command_line import PROGRAM, PROVIDERS, Work, main, words, work_of
+from csorchestrator.ci.consumer_work import ConsumerWork, OwnPackage
 from csorchestrator.ci.deployment_work import DeploymentWork
 from csorchestrator.ci.promote_work import PromoteWork, StampWork
 from csorchestrator.ci.provide_work import ProvideWork
@@ -112,6 +113,29 @@ PROMOTE = PromoteWork(
     project="libs", version="1.2.0", repository="https://github.com/org/libs", out=PurePosixPath("r/libs-1.2.0")
 )
 NOTES = PurePosixPath("r/notes.md")
+CONSUMER = ConsumerWork(
+    name="sample",
+    variant=LINUX.name,
+    project="libs",
+    version="1.2.0",
+    source=PurePosixPath("_csw/src/fmt/a sample"),
+    checkouts=((PurePosixPath("src/csCMake"), PurePosixPath("_csw/src/csCMake")),),
+    packages=(
+        OwnPackage("fmt", PurePosixPath("_csw/install/v/fmt"), PurePosixPath("_csw/release/v/fmt")),
+        OwnPackage("eigen3", PurePosixPath("_csw/install/v/eigen3")),
+    ),
+    commands=(("cmake", "--preset", "a b"), ("ctest", "--preset", "v")),
+    configurations=(Configuration("release"),),
+    build=PurePosixPath("build/v/sample"),
+    deployments=("sample", "tool"),
+    out=PurePosixPath("_csw/consumers/v/sample"),
+    root=PurePosixPath("."),
+    workspace=PurePosixPath("_csw"),
+    where=Where.GITHUB,
+    compiler=("g++",),
+    apt=("zlib1g-dev", "libgl-dev"),
+    wanted=PROVIDE.wanted,
+)
 
 
 @pytest.mark.parametrize(
@@ -123,6 +147,9 @@ NOTES = PurePosixPath("r/notes.md")
         DEPLOYMENT,
         SMOKE,
         SMOKED,
+        replace(SMOKE, here=False),
+        CONSUMER,
+        replace(CONSUMER, deployments=(), packages=(), checkouts=(), compiler=(), apt=(), wanted=None),
         RECORD,
         DEPLOYED,
         NOTHING,
@@ -133,7 +160,7 @@ NOTES = PurePosixPath("r/notes.md")
         STAMP,
         PROMOTE,
     ],
-    ids=range(15),
+    ids=range(18),
 )
 def test_a_command_is_its_work(work: Work) -> None:
     program, *argv = words(work)

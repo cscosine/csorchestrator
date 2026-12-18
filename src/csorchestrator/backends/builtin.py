@@ -3,6 +3,7 @@
 
 from csorchestrator.backends.backend import Handlers
 from csorchestrator.backends.command_build import check_commands, commands_fragment, run_commands
+from csorchestrator.backends.consumer import check_consumer, consumer_fragment, run_consumer
 from csorchestrator.backends.github import GitHubContext
 from csorchestrator.backends.github_checkout import checkout_fragment
 from csorchestrator.backends.github_cscmake import cscmake_fragment
@@ -25,6 +26,7 @@ from csorchestrator.backends.local_system import run_system
 from csorchestrator.backends.smoke import check_smoke, run_smoke, smoke_fragment
 from csorchestrator.domain.checkout import Checkout
 from csorchestrator.domain.command_build import CommandBuild
+from csorchestrator.domain.consumer_step import ConsumerStep
 from csorchestrator.domain.cscmake_build import CsCMakeBuild
 from csorchestrator.domain.packaging import DeploymentStep, PackageStep, RecordStep, ReleaseStep
 from csorchestrator.domain.provide_step import ProvideStep
@@ -46,6 +48,8 @@ LOCAL.handles(ProvideStep)(run_provide)
 LOCAL.handles(SystemStep)(run_system)
 LOCAL.handles(QualityStep)(run_quality)
 LOCAL.checks(QualityStep)(check_quality)
+LOCAL.handles(ConsumerStep)(run_consumer)
+LOCAL.checks(ConsumerStep)(check_consumer)
 LOCAL.handles(SmokeStep)(run_smoke)
 LOCAL.checks(SmokeStep)(check_smoke)
 
@@ -60,4 +64,5 @@ GITHUB.handles(ReleaseStep)(release_fragment)
 GITHUB.handles(ProvideStep)(provide_fragment)
 GITHUB.handles(SystemStep)(system_fragment)
 GITHUB.handles(QualityStep)(quality_fragment)
+GITHUB.handles(ConsumerStep)(consumer_fragment)
 GITHUB.handles(SmokeStep)(smoke_fragment)

@@ -121,7 +121,8 @@ class Expected:
     system, the variant whose build makes its headers packages (one archive per system, not per variant: a
     multi-config build installs headers per configuration, a single-config one does not), the system's first.
     ``platforms``: each variant's (a variant that is only a name has none); ``providers``: the releases it is built
-    against, by name, their version; ``deployments``: by name, the repository of each, made in every variant."""
+    against, by name, their version; ``deployments``: by name (``Deployment.named_in``), the repository of each, made
+    in every variant."""
 
     project: str
     version: str
@@ -296,10 +297,8 @@ def package_file_name(archive: str) -> str:
 
 
 def deployment_stem(deployment: Deployment, project: str, version: str) -> str:
-    """The start of the names of a deployment's files: ``<project>-<version>-<name>``, its repository before the name
-    when it is not the project itself."""
-    name = deployment.name if deployment.repo == project else f"{deployment.repo}-{deployment.name}"
-    return f"{project}-{version}-{name}"
+    """The start of the names of a deployment's files: ``<project>-<version>-<its name in the project>``."""
+    return f"{project}-{version}-{deployment.named_in(project)}"
 
 
 def expected_release(
@@ -332,7 +331,7 @@ def expected_release(
         headers_from.setdefault(system_of(variant), variant.name)
     in_order = tuple(dict.fromkeys(v.name for v in variants))
     platforms = {v.name: v.platform for v in variants if v.platform is not None}
-    deployed = {d.name: d.repo for d in deployments}
+    deployed = {d.named_in(project): d.repo for d in deployments}
     return Result.success(
         Expected(project, version, packages, in_order, headers_from, platforms, dict(providers), deployed)
     )

@@ -1,0 +1,6 @@
+{
+  "version": 10,
+  "include": [
+    "${sourceDir}/_csw/src/csCMake/presets/layout/standalone.json"
+  ]
+}

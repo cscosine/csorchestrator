@@ -27,12 +27,14 @@ jobs:
             system_packages: "true"
             apt: libgl-dev libx11-dev
             headers: linux
+            compiler: g++
           - variant: csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja
             runner: ubuntu-24.04-arm
             multi_config: false
             msvc: false
             system_packages: "true"
             apt: libgl-dev libx11-dev
+            compiler: g++
           - variant: csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig
             runner: macos-15
             multi_config: true
@@ -240,14 +242,30 @@ jobs:
           compression-level: "0"
           overwrite: true
           retention-days: "7"
+      - name: Build consumer smokeSample on a clean machine (single-config)
+        if: "${{ !matrix.multi_config }}"
+        shell: bash
+        run: "csorchestrator-ci consumer --where github --name smokeSample --variant ${{ matrix.variant }} --project smoke-github --version 0.0.0-smoke --source tests/github_smoke/sample --checkout src/csCMake _csw/src/csCMake --package fmt-eigen _csw/install/${{ matrix.variant }}/fmt-eigen _csw/release/${{ matrix.variant }}/fmt-eigen --package eigen3 _csw/install/${{ matrix.variant }}/eigen3 _csw/release/${{ matrix.variant }}/eigen3 --package fmt _csw/install/${{ matrix.variant }}/fmt _csw/release/${{ matrix.variant }}/fmt --run 'cmake --preset ${{ matrix.variant }}-release' --run 'cmake --build --preset build-${{ matrix.variant }}-release' --run 'cmake --build --preset install-${{ matrix.variant }}-release' --run 'ctest --preset test-${{ matrix.variant }}-release' --configurations release --build build/${{ matrix.variant }}/sample --deployments sample --out _csw/consumers/${{ matrix.variant }}/smokeSample --root . --workspace _csw --compiler ${{ matrix.compiler }}"
+      - name: Build consumer smokeSample on a clean machine (multi-config)
+        if: "${{ matrix.multi_config }}"
+        shell: bash
+        run: "csorchestrator-ci consumer --where github --name smokeSample --variant ${{ matrix.variant }} --project smoke-github --version 0.0.0-smoke --source tests/github_smoke/sample --checkout src/csCMake _csw/src/csCMake --package fmt-eigen _csw/install/${{ matrix.variant }}/fmt-eigen _csw/release/${{ matrix.variant }}/fmt-eigen --package eigen3 _csw/install/${{ matrix.variant }}/eigen3 _csw/release/${{ matrix.variant }}/eigen3 --package fmt _csw/install/${{ matrix.variant }}/fmt _csw/release/${{ matrix.variant }}/fmt --run 'cmake --preset ${{ matrix.variant }}' --run 'cmake --build --preset build-${{ matrix.variant }}-release' --run 'cmake --build --preset install-${{ matrix.variant }}-release' --run 'ctest --preset test-${{ matrix.variant }}-release' --configurations release --build build/${{ matrix.variant }}/sample --deployments sample --out _csw/consumers/${{ matrix.variant }}/smokeSample --root . --workspace _csw --compiler ${{ matrix.compiler }}"
       - name: Smoke test of deployment opengl, on the runner and on a clean machine
         if: "${{ contains(fromJSON('[\"csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja\", \"csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja\", \"csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig\", \"csv1-windows-v10-x64-generic-msvc-default-msvc2022\"]'), matrix.variant) }}"
         shell: bash
         run: "csorchestrator-ci smoke --where github --deployment opengl --archives _csw/release/${{ matrix.variant }}/deployments/opengl --project . --workspace _csw --clean-machine --exit-code 0 --timeout 120 --env=GALLIUM_DRIVER=llvmpipe --display --software-opengl opengl32.dll --expect-opengl 3 3 -- bin/smokeOpenGL"
+      - name: Smoke test of consumer smokeSample-sample, on another clean machine
+        if: "${{ contains(fromJSON('[\"csv1-linux-ubuntu24.04-x64-generic-gcc-default-ninja\", \"csv1-linux-ubuntu24.04-arm64-orin-gcc-default-ninja\", \"csv1-macos-macos15-arm64-generic-appleclang-default-ninjamulticonfig\", \"csv1-windows-v10-x64-generic-msvc-default-msvc2022\"]'), matrix.variant) }}"
+        shell: bash
+        run: "csorchestrator-ci smoke --where github --deployment smokeSample-sample --archives _csw/consumers/${{ matrix.variant }}/smokeSample/sample --project . --workspace _csw --clean-machine --not-here --exit-code 0 --timeout 120 '--expect-output=sum of' -- bin/smokeSample"
       - name: "Smoke test of deployment opengl, on the runner (clean machine: windows-2022)"
         if: "${{ contains(fromJSON('[\"csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja\"]'), matrix.variant) }}"
         shell: bash
         run: "csorchestrator-ci smoke --where github --deployment opengl --archives _csw/release/${{ matrix.variant }}/deployments/opengl --project . --workspace _csw --exit-code 0 --timeout 120 --env=GALLIUM_DRIVER=llvmpipe --display --software-opengl opengl32.dll --expect-opengl 3 3 -- bin/smokeOpenGL"
+      - name: "Smoke test of consumer smokeSample-sample, on the runner (clean machine: windows-2022)"
+        if: "${{ contains(fromJSON('[\"csv1-windows-v10-x64-generic-msvc-msvc_2026_18-ninja\"]'), matrix.variant) }}"
+        shell: bash
+        run: "csorchestrator-ci smoke --where github --deployment smokeSample-sample --archives _csw/consumers/${{ matrix.variant }}/smokeSample/sample --project . --workspace _csw --exit-code 0 --timeout 120 '--expect-output=sum of' -- bin/smokeSample"
   release:
     name: Assemble release
     needs:

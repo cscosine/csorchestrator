@@ -11,6 +11,8 @@ Ninja Multi-Config, Windows Visual Studio, and Windows Ninja (the Visual Studio 
 Then their packages, each variant's part uploaded, and the release of them all (an artifact of the run), by
 this repository's own ``csorchestrator-ci``.
 
+A consumer of them, ``tests/github_smoke/sample``: built alone on a clean machine, run on another one.
+
 And an application, ``tests/github_smoke/opengl``: the version of the system's OpenGL, asked by a shared library of its
 own, no other library in between. Its deployment is in the release, started where it was built and on a clean machine:
 the smoke tests of the projects, on every system before any of them. It is a folder of this repository, so the recipe
@@ -98,10 +100,14 @@ def opengl(variant: Variant) -> list[BuildCommand]:
 
 def create_recipe() -> Recipe:
     p = Project("smoke-github", variants=VARIANTS, git=GIT, depth=1, version=VERSION)
-    p.repo("csCMake", ref=CSCMAKE_REF)
+    cs_cmake = p.repo("csCMake", ref=CSCMAKE_REF)
     eigen = p.repo("eigen3", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).publish(Package.HEADERS)
     fmt = p.repo("fmt", ref=LIBRARIES_REF).build(CsCMake(DEBUG, RELEASE)).publish()
-    p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt).publish(Package.HEADERS)
+    both = p.repo("fmt-eigen", ref=LIBRARIES_REF).build(CsCMake(RELEASE)).depends_on(eigen, fmt)
+    both.publish(Package.HEADERS)
+    sample = p.consumer("smokeSample", folder=p.folder("tests/github_smoke/sample"), checkouts=[cs_cmake])
+    sample.build(CsCMake(RELEASE)).depends_on(both)
+    sample.deployment("sample").smoke("bin/smokeSample", assessor=smoke.output_has("sum of"))
     app = p.self_repo().build(Commands(opengl)).system(apt=["libgl-dev", "libx11-dev"])
     needs = smoke.display(), smoke.software_opengl(), smoke.runner_env(GALLIUM_DRIVER="llvmpipe")
     app.deployment("opengl").smoke("bin/smokeOpenGL", requires=needs, assessor=smoke.opengl(3, 3))

@@ -31,6 +31,7 @@ from csorchestrator.ci.deployment_work import deployments_made
 from csorchestrator.ci.summary import add, release_text
 from csorchestrator.domain.configuration import Configuration, describe_configurations
 from csorchestrator.domain.diagnostic import Diagnostic
+from csorchestrator.domain.package import Deployment
 from csorchestrator.domain.release import (
     DEPLOYMENT_SUFFIX,
     DEPLOYMENTS,
@@ -282,7 +283,8 @@ def _deployments(folder: Path, work: RecordWork) -> Result[dict[str, tuple[Deplo
 
 
 def _not_named(work: RecordWork, record: Record) -> list[Diagnostic]:
-    """A warning per deployment a build made and the recipe does not name."""
+    """A warning per deployment a build made and the recipe does not name. The project's own source may be in a folder
+    of any name: a deployment of its is known by its name alone."""
     made = deployments_made(Path(work.deploy)) if work.deploy is not None else []
     return [
         Diagnostic.warning(
@@ -291,7 +293,7 @@ def _not_named(work: RecordWork, record: Record) -> list[Diagnostic]:
             hint=f'name it, .deployment("{name}"), or take it out of its CMakeLists.txt',
         )
         for repo, name in made
-        if name not in record.deployments
+        if name not in record.deployments and Deployment(name, repo).named_in(work.project) not in record.deployments
     ]
 
 

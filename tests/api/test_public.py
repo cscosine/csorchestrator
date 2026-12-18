@@ -14,9 +14,9 @@ from csorchestrator.api.project import DeploymentOf
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "public_api.txt"
 UPDATE = "CSORCHESTRATOR_UPDATE_SNAPSHOTS"
-WITH_METHODS = (api.Project, api.Repo, api.Provider, DeploymentOf)
+WITH_METHODS = (api.Project, api.Repo, api.Consumer, api.Provider, DeploymentOf)
 """What a recipe calls the methods of; the others are values it makes or reads: their fields."""
-MADE = (api.Repo, api.Provider, DeploymentOf, api.Recipe, api.BuildCommand)
+MADE = (api.Repo, api.Consumer, api.Folder, api.Provider, DeploymentOf, api.Recipe, api.BuildCommand)
 """What a recipe is given, by a method or a helper: nothing is said of making one."""
 
 

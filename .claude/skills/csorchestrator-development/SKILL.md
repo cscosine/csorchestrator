@@ -146,6 +146,17 @@ foundation    file system, git, hashing, processes
   its sha256). The second run's machine is `ci.clean_machine`: only the program is in it, never csorchestrator, an assessor
   or the screen's packages, which could hide a need; none available is an error on GitHub and a warning here. Its real
   container: `pytest --run=slow tests/ci/test_clean_machine.py`.
+- A consumer (`Project.consumer`, `api.project.Consumer`): a `ConsumerStep` per variant (`domain.consumer_step`,
+  `consumer/<name>`, tagged and `on_request` as the smoke tests), csCMake's build of the layout `standalone` in a
+  workspace made for it alone: its sources, its `checkouts`, the packages it depends on and nothing more. The packages of
+  the project are the archives the release has, unpacked. `ci.consumer_work.make_consumer` is the work, the same locally and
+  on a runner (`backends.consumer`, `csorchestrator-ci consumer`). The clean machine is `ci.clean_machine`'s, with the
+  tools of `ci.build_tools` (the compiler of the system, CMake and Ninja of `ci.pinned`: a new version with its sha256);
+  a Windows runner has instead an environment of the build tools only (`windows_environment`), the project's workspace
+  renamed while it builds. Its deployments go in `consumers/<variant>/<name>` and have `SmokeStep`s on the clean
+  machine only (`SmokeStep.here` false). Providers only consumers use are downloaded, and left out of the manifest.
+- A deployment's name is unique in its repository: elsewhere (step ids, folders, the manifest) it is
+  `Deployment.named_in(project)`, the name alone for the project's own repository, else `<repository>-<name>`.
 - A build is a `SourcedBuild` (`domain.cscmake_build`): csCMake's (`CsCMakeBuild`) or the recipe's own commands
   (`domain.command_build.CommandBuild`, the builder `toolbox.commands.Commands`, both handlers in
   `backends.command_build`).

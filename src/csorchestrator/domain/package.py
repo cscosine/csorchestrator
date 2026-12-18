@@ -51,3 +51,8 @@ class Deployment:
 
     name: str
     repo: str
+
+    def named_in(self, project: str) -> str:
+        """Its name among those of ``project`` (the name alone is unique in its repository only): its repository
+        first, unless it is the project itself."""
+        return self.name if self.repo == project else f"{self.repo}-{self.name}"

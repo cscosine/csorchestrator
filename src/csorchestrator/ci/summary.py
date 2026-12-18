@@ -51,9 +51,9 @@ def contents_text(manifest: Manifest) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-def smoke_failed_text(deployment: str, errors: Iterable[Diagnostic]) -> str:
-    """Why a smoke test failed; it ends with a newline."""
-    return "\n".join((f"### ❌ Smoke test of {deployment}", "", "```text", *(d.message for d in errors), "```", ""))
+def failed_text(title: str, errors: Iterable[Diagnostic]) -> str:
+    """Why a smoke test, or the build of a consumer, failed; it ends with a newline."""
+    return "\n".join((f"### ❌ {title}", "", "```text", *(d.message for d in errors), "```", ""))
 
 
 def _package(name: str, manifest: Manifest, every: str) -> tuple[str, ...]:

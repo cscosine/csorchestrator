@@ -286,10 +286,12 @@ def test_a_deployment_in_every_variant_and_in_the_manifest() -> None:
     expected = expected_release(
         "tpbl", "0.2.0", PUBLISHED, (LINUX_VARIANT, ORIN_VARIANT), PROVIDERS, (Deployment("app", "viewer"),)
     ).value
-    assert expected is not None and expected.deployments == {"app": "viewer"}
+    assert expected is not None and expected.deployments == {"viewer-app": "viewer"}
 
     def record(variant: str) -> Record:
-        return replace(_record(variant), deployments={"app": (DeploymentBuilt(RELEASE, f"app-{variant}.zip", "s"),)})
+        return replace(
+            _record(variant), deployments={"viewer-app": (DeploymentBuilt(RELEASE, f"app-{variant}.zip", "s"),)}
+        )
 
     merged = merge(expected, (record(LINUX), record(ORIN)), Where.GITHUB, sha256_of=lambda _: None)
     assert {d.code for d in merged.errors} == {ReleaseCode.ARCHIVE_MISSING}
